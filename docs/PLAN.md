@@ -264,6 +264,39 @@ Files: `src/xtouch/provisioning.h` (new), `connection.h`, `main.cpp`,
 - Acceptance: status/AMS render from each source; commands route to the active
   source; credentials persist.
 - Files: §4.2.
+- Shipped in `0909286`+:
+  - `datasource.h`: the source choice and the helpers around it. The printer
+    connection always stays open, because the **commands** only the printer
+    accepts; the source only decides where the **status** comes from.
+  - `datasource_bambuddy.hpp`: one mapper for the Bambuddy MQTT status and the
+    Bambuddy REST status. The fields are the ones the printer uses, so the
+    same model fills either way.
+  - `datasource_config.cpp`: the source and its credentials in `settings.json`.
+  - The source is picked in the AMS editor (**STS**): the printer's own MQTT,
+    Bambuddy over MQTT, Bambuddy over REST or a Home Assistant MQTT feed.
+    Only the fields the chosen source needs are shown.
+  - A Home Assistant feed has a topic of its own, so **TOPIC** can be set
+    outright. Without it the Bambuddy default
+    `"<prefix>/printers/<serial>/status"` is used.
+- The bugs this phase uncovered in the existing firmware:
+  - `tray_now` was read as a string although the printer sends a number, so
+    `strlen` ran on a null pointer on every status update.
+  - `m_tray_now` was never assigned, although the load and unload buttons are
+    gated on it. They could therefore never be enabled.
+  - The presence masks (`ams_exist_bits`, `tray_exist_bits`, ...) are
+    hexadecimal strings and were read as decimal, so `"e"` became 0 and every
+    slot looked empty.
+  - The settings document was 256 bytes for 19 keys, so ArduinoJson silently
+    dropped what did not fit and the settings were lost on every save.
+  - The global `tray_exist_bits` mask covers every unit, but every unit read
+    its own bits from it. The layout is now the one Bambu Studio and
+    Bambuddy use: `ams_id * 4 + slot` for a regular AMS, `16 + (ams_id - 128)`
+    for an AMS-HT, `28 + slot` for a rack AMS and `24 + slot` for the A2L AMS
+    Lite, whose physical unit id 16 is folded to 6.
+- The parser and the two AMS commands are covered by a native test
+  (`test/native/run.sh`, 91 checks): the payload shapes of the printer and of
+  Bambuddy, the bit layout, the hexadecimal masks and the addressing of
+  `ams_filament_setting` and `ams_change_filament`.
 
 ### Phase 4 — AP provisioning + HTTPS + QR
 - SoftAP fallback, on-screen QR, HTTPS config portal, credential capture.

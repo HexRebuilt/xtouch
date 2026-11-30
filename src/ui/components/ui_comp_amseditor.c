@@ -1,6 +1,7 @@
 #include "../ui.h"
 #include "ui_comp_amseditor.h"
 #include "xtouch/materials.h"
+#include "xtouch/datasource.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +38,7 @@ typedef enum
     UI_AMS_VIEW_PICKER,
     UI_AMS_VIEW_CUSTOM,
     UI_AMS_VIEW_SOURCE,
+    UI_AMS_VIEW_STATUS,
 } ui_ams_view_t;
 
 static lv_obj_t *ui_amsOverlay = NULL;
@@ -87,6 +89,7 @@ static void ui_amsEditor_buildSlot(lv_obj_t *parent);
 static void ui_amsEditor_buildPicker(lv_obj_t *parent);
 static void ui_amsEditor_buildCustom(lv_obj_t *parent);
 static void ui_amsEditor_buildSource(lv_obj_t *parent);
+static void ui_amsEditor_buildStatus(lv_obj_t *parent);
 static void ui_amsEditor_rebuild(void);
 
 static lv_color_t ui_ams_color_from_hex(const char *hex)
@@ -497,6 +500,12 @@ static void ui_amsEditor_onCustomSaveClicked(lv_event_t *e)
 static void ui_amsEditor_onSourceClicked(lv_event_t *e)
 {
     ui_amsView = UI_AMS_VIEW_SOURCE;
+    ui_amsEditor_rebuild();
+}
+
+static void ui_amsEditor_onStatusClicked(lv_event_t *e)
+{
+    ui_amsView = UI_AMS_VIEW_STATUS;
     ui_amsEditor_rebuild();
 }
 
@@ -1092,6 +1101,196 @@ static void ui_amsEditor_buildCustom(lv_obj_t *parent)
     lv_obj_set_pos(save, 206, 0);
 }
 
+// --- status source -------------------------------------------------------
+
+// The fields of the status source, in the order they appear on screen.
+typedef enum
+{
+    UI_AMS_FIELD_HOST = 0,
+    UI_AMS_FIELD_PORT,
+    UI_AMS_FIELD_USER,
+    UI_AMS_FIELD_PASSWORD,
+    UI_AMS_FIELD_PREFIX,
+    UI_AMS_FIELD_SERIAL,
+    UI_AMS_FIELD_TOPIC,
+    UI_AMS_FIELD_URL,
+    UI_AMS_FIELD_KEY,
+} ui_ams_field_t;
+
+// Copies a field of the source configuration into the settings.
+static void ui_amsEditor_store_field(ui_ams_field_t field, const char *value)
+{
+    switch (field)
+    {
+    case UI_AMS_FIELD_HOST:
+        strncpy(xTouchConfig.xTouchBrokerHost, value, sizeof(xTouchConfig.xTouchBrokerHost) - 1);
+        xTouchConfig.xTouchBrokerHost[sizeof(xTouchConfig.xTouchBrokerHost) - 1] = '\0';
+        break;
+    case UI_AMS_FIELD_PORT:
+        xTouchConfig.xTouchBrokerPort = atoi(value);
+        break;
+    case UI_AMS_FIELD_USER:
+        strncpy(xTouchConfig.xTouchBrokerUser, value, sizeof(xTouchConfig.xTouchBrokerUser) - 1);
+        xTouchConfig.xTouchBrokerUser[sizeof(xTouchConfig.xTouchBrokerUser) - 1] = '\0';
+        break;
+    case UI_AMS_FIELD_PASSWORD:
+        strncpy(xTouchConfig.xTouchBrokerPassword, value, sizeof(xTouchConfig.xTouchBrokerPassword) - 1);
+        xTouchConfig.xTouchBrokerPassword[sizeof(xTouchConfig.xTouchBrokerPassword) - 1] = '\0';
+        break;
+    case UI_AMS_FIELD_PREFIX:
+        strncpy(xTouchConfig.xTouchTopicPrefix, value, sizeof(xTouchConfig.xTouchTopicPrefix) - 1);
+        xTouchConfig.xTouchTopicPrefix[sizeof(xTouchConfig.xTouchTopicPrefix) - 1] = '\0';
+        break;
+    case UI_AMS_FIELD_SERIAL:
+        strncpy(xTouchConfig.xTouchRemoteSerial, value, sizeof(xTouchConfig.xTouchRemoteSerial) - 1);
+        xTouchConfig.xTouchRemoteSerial[sizeof(xTouchConfig.xTouchRemoteSerial) - 1] = '\0';
+        break;
+    case UI_AMS_FIELD_TOPIC:
+        strncpy(xTouchConfig.xTouchStatusTopic, value, sizeof(xTouchConfig.xTouchStatusTopic) - 1);
+        xTouchConfig.xTouchStatusTopic[sizeof(xTouchConfig.xTouchStatusTopic) - 1] = '\0';
+        break;
+    case UI_AMS_FIELD_URL:
+        strncpy(xTouchConfig.xTouchBambuddyUrl, value, sizeof(xTouchConfig.xTouchBambuddyUrl) - 1);
+        xTouchConfig.xTouchBambuddyUrl[sizeof(xTouchConfig.xTouchBambuddyUrl) - 1] = '\0';
+        break;
+    case UI_AMS_FIELD_KEY:
+        strncpy(xTouchConfig.xTouchBambuddyApiKey, value, sizeof(xTouchConfig.xTouchBambuddyApiKey) - 1);
+        xTouchConfig.xTouchBambuddyApiKey[sizeof(xTouchConfig.xTouchBambuddyApiKey) - 1] = '\0';
+        break;
+    default:
+        break;
+    }
+}
+
+static void ui_amsEditor_onStatusFieldChanged(lv_event_t *e)
+{
+    lv_obj_t *target = lv_event_get_target(e);
+    uintptr_t field = (uintptr_t)lv_event_get_user_data(e);
+    const char *text = lv_textarea_get_text(target);
+
+    char buffer[96];
+    strncpy(buffer, text, sizeof(buffer) - 1);
+    buffer[sizeof(buffer) - 1] = '\0';
+
+    ui_amsEditor_store_field((ui_ams_field_t)field, buffer);
+}
+
+static void ui_amsEditor_onStatusModeClicked(lv_event_t *e)
+{
+    int mode = (int)(intptr_t)lv_event_get_user_data(e);
+    xTouchConfig.xTouchDataSource = mode;
+    xtouch_datasource_save_config();
+    ui_amsEditor_rebuild();
+}
+
+static void ui_amsEditor_onStatusDoneClicked(lv_event_t *e)
+{
+    xtouch_datasource_save_config();
+    ui_amsView = UI_AMS_VIEW_MANAGER;
+    ui_amsEditor_rebuild();
+}
+
+// One labelled input row.
+static lv_obj_t *ui_amsEditor_createFieldRow(lv_obj_t *parent, const char *label, const char *value, lv_coord_t labelWidth, lv_coord_t inputWidth, uintptr_t field)
+{
+    lv_obj_t *row = lv_obj_create(parent);
+    lv_obj_set_size(row, 300, 24);
+    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(row, 0, LV_PART_MAIN);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *labelObject = ui_amsEditor_createLabel(row, label, UI_AMS_MUTED);
+    lv_obj_set_width(labelObject, labelWidth);
+
+    lv_obj_t *input = lv_textarea_create(row);
+    lv_obj_set_size(input, inputWidth, 22);
+    lv_textarea_set_one_line(input, true);
+    lv_textarea_set_max_length(input, 95);
+    lv_textarea_set_text(input, value != NULL ? value : "");
+    lv_obj_set_style_text_color(input, lv_color_hex(UI_AMS_TEXT), LV_PART_MAIN);
+    lv_obj_set_style_text_font(input, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_add_event_cb(input, ui_amsEditor_onSourceInputClicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(input, ui_amsEditor_onStatusFieldChanged, LV_EVENT_VALUE_CHANGED, (void *)field);
+
+    return row;
+}
+
+static void ui_amsEditor_buildStatus(lv_obj_t *parent)
+{
+    lv_obj_t *titleLabel = ui_amsEditor_createLabel(parent, "STATUS SOURCE", UI_AMS_TEXT);
+
+    // Source choice
+    lv_obj_t *modes = lv_obj_create(parent);
+    lv_obj_set_size(modes, 300, 24);
+    lv_obj_set_style_bg_opa(modes, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(modes, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(modes, 0, LV_PART_MAIN);
+    lv_obj_set_flex_flow(modes, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(modes, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+    lv_obj_clear_flag(modes, LV_OBJ_FLAG_SCROLLABLE);
+
+    const char *modeNames[] = {"PRINTER", "BAM MQTT", "BAM REST", "HA MQTT"};
+    for (int i = 0; i < 4; i++)
+    {
+        lv_obj_t *chip = ui_amsEditor_createButton(modes, modeNames[i], 72, 22, ui_amsEditor_onStatusModeClicked, (void *)(intptr_t)i);
+        if (xTouchConfig.xTouchDataSource == i)
+        {
+            lv_obj_set_style_bg_color(chip, lv_color_hex(UI_AMS_ACCENT), LV_PART_MAIN);
+        }
+    }
+
+    char port[8];
+    snprintf(port, sizeof(port), "%d", xTouchConfig.xTouchBrokerPort);
+
+    // Only the fields the chosen source needs are shown, so the screen stays
+    // readable on a 2.8 inch display.
+    switch (xTouchConfig.xTouchDataSource)
+    {
+    case XTOUCH_DATASOURCE_BAMBUDDY_MQTT:
+        ui_amsEditor_createFieldRow(parent, "BROKER", xTouchConfig.xTouchBrokerHost, 52, 244, UI_AMS_FIELD_HOST);
+        ui_amsEditor_createFieldRow(parent, "PORT", port, 52, 50, UI_AMS_FIELD_PORT);
+        ui_amsEditor_createFieldRow(parent, "PREFIX", xTouchConfig.xTouchTopicPrefix, 52, 100, UI_AMS_FIELD_PREFIX);
+        ui_amsEditor_createFieldRow(parent, "SERIAL", xTouchConfig.xTouchRemoteSerial, 52, 244, UI_AMS_FIELD_SERIAL);
+        break;
+
+    case XTOUCH_DATASOURCE_BAMBUDDY_REST:
+        ui_amsEditor_createFieldRow(parent, "URL", xTouchConfig.xTouchBambuddyUrl, 52, 244, UI_AMS_FIELD_URL);
+        ui_amsEditor_createFieldRow(parent, "KEY", xTouchConfig.xTouchBambuddyApiKey, 52, 244, UI_AMS_FIELD_KEY);
+        ui_amsEditor_createFieldRow(parent, "SERIAL", xTouchConfig.xTouchRemoteSerial, 52, 244, UI_AMS_FIELD_SERIAL);
+        break;
+
+    case XTOUCH_DATASOURCE_HA_MQTT:
+        ui_amsEditor_createFieldRow(parent, "BROKER", xTouchConfig.xTouchBrokerHost, 52, 244, UI_AMS_FIELD_HOST);
+        ui_amsEditor_createFieldRow(parent, "PORT", port, 52, 50, UI_AMS_FIELD_PORT);
+        ui_amsEditor_createFieldRow(parent, "USER", xTouchConfig.xTouchBrokerUser, 52, 100, UI_AMS_FIELD_USER);
+        ui_amsEditor_createFieldRow(parent, "PASS", xTouchConfig.xTouchBrokerPassword, 52, 100, UI_AMS_FIELD_PASSWORD);
+        ui_amsEditor_createFieldRow(parent, "TOPIC", xTouchConfig.xTouchStatusTopic, 52, 244, UI_AMS_FIELD_TOPIC);
+        break;
+
+    case XTOUCH_DATASOURCE_PRINTER:
+    default:
+    {
+        lv_obj_t *hint = ui_amsEditor_createLabel(parent, "STATUS IS READ FROM THE PRINTER", UI_AMS_MUTED);
+        lv_obj_set_width(hint, 300);
+        lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+        break;
+    }
+    }
+
+    lv_obj_t *actions = lv_obj_create(parent);
+    lv_obj_set_size(actions, 300, 28);
+    lv_obj_set_style_bg_opa(actions, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(actions, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(actions, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(actions, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *done = ui_amsEditor_createButton(actions, "DONE", 90, 26, ui_amsEditor_onStatusDoneClicked, NULL);
+    lv_obj_set_pos(done, 0, 0);
+}
+
 // ---------------------------------------------------------------------------
 // overlay
 
@@ -1153,9 +1352,19 @@ static void ui_amsEditor_rebuild(void)
     lv_obj_clean(ui_amsContent);
 
     // The keyboard belongs to the source view only.
-    if (ui_amsKeyboard != NULL && ui_amsView != UI_AMS_VIEW_SOURCE)
+    if (ui_amsKeyboard != NULL && ui_amsView != UI_AMS_VIEW_SOURCE && ui_amsView != UI_AMS_VIEW_STATUS)
     {
         lv_obj_add_flag(ui_amsKeyboard, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    // While a keyboard is up, the fields keep to the upper half of the screen.
+    if (ui_amsView == UI_AMS_VIEW_STATUS)
+    {
+        lv_obj_set_size(ui_amsContent, 308, 96);
+    }
+    else
+    {
+        lv_obj_set_size(ui_amsContent, 308, 202);
     }
 
     switch (ui_amsView)
@@ -1171,6 +1380,9 @@ static void ui_amsEditor_rebuild(void)
         break;
     case UI_AMS_VIEW_SOURCE:
         ui_amsEditor_buildSource(ui_amsContent);
+        break;
+    case UI_AMS_VIEW_STATUS:
+        ui_amsEditor_buildStatus(ui_amsContent);
         break;
     case UI_AMS_VIEW_MANAGER:
     default:
@@ -1203,9 +1415,11 @@ void ui_amsEditor_open(void)
     lv_obj_t *source = ui_amsEditor_createButton(ui_amsOverlay, "SRC", 34, 22, ui_amsEditor_onSourceClicked, NULL);
     lv_obj_set_pos(source, 242, 0);
 
+    lv_obj_t *status = ui_amsEditor_createButton(ui_amsOverlay, "STS", 34, 22, ui_amsEditor_onStatusClicked, NULL);
+    lv_obj_set_pos(status, 204, 0);
+
     lv_obj_t *close = ui_amsEditor_createButton(ui_amsOverlay, "X", 28, 22, ui_amsEditor_onCloseClicked, NULL);
     lv_obj_set_pos(close, 284, 0);
-
     ui_amsContent = lv_obj_create(ui_amsOverlay);
     lv_obj_set_size(ui_amsContent, 308, 202);
     lv_obj_set_pos(ui_amsContent, 4, 28);

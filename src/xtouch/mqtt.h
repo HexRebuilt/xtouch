@@ -20,6 +20,7 @@ String xtouch_mqtt_report_topic;
 #include "ams.h"
 #include "ams_data.hpp"
 #include "device.h"
+#include "datasource.h"
 #include "config.h"
 
 #define XTOUCH_MQTT_SERVER_TIMEOUT 20
@@ -476,7 +477,8 @@ void xtouch_mqtt_processPushStatus(JsonDocument &incomingJson)
 
             if (incomingJson["ams"].containsKey("ams_exist_bits"))
             {
-                bambuStatus.ams_exist_bits = incomingJson["ams"]["ams_exist_bits"].as<String>().toInt();
+                // The masks are hexadecimal strings.
+                bambuStatus.ams_exist_bits = xtouch_ams_exist_bits(incomingJson["ams"]["ams_exist_bits"]);
             }
 
             if (incomingJson.containsKey("ams_status"))
@@ -491,7 +493,7 @@ void xtouch_mqtt_processPushStatus(JsonDocument &incomingJson)
                 JsonArray array = incomingJson["print"]["ams"]["ams"].as<JsonArray>();
                 bambuStatus.ams = array.size() > 0;
                 xtouch_mqtt_sendMsg(XTOUCH_ON_AMS, array.size() > 0 ? 1 : 0);
-                xtouch_ams_parse_units(array);
+                xtouch_ams_parse_units(array, xtouch_ams_exist_bits(incomingJson["ams"]["tray_exist_bits"]));
 
                 if (incomingJson["print"].containsKey("vt_tray"))
                 {
@@ -510,24 +512,24 @@ void xtouch_mqtt_processPushStatus(JsonDocument &incomingJson)
 
                 if (incomingJson["ams"].containsKey("ams_exist_bits"))
                 {
-                    bambuStatus.ams_exist_bits = incomingJson["ams"]["ams_exist_bits"].as<String>().toInt();
+                    bambuStatus.ams_exist_bits = xtouch_ams_exist_bits(incomingJson["ams"]["ams_exist_bits"]);
                 }
                 if (incomingJson["ams"].containsKey("tray_exist_bits"))
                 {
-                    bambuStatus.tray_exist_bits = incomingJson["ams"]["tray_exist_bits"].as<String>().toInt();
+                    bambuStatus.tray_exist_bits = xtouch_ams_exist_bits(incomingJson["ams"]["tray_exist_bits"]);
                 }
                 if (incomingJson["ams"].containsKey("tray_read_done_bits"))
                 {
-                    bambuStatus.tray_read_done_bits = incomingJson["ams"]["tray_read_done_bits"].as<String>().toInt();
+                    bambuStatus.tray_read_done_bits = xtouch_ams_exist_bits(incomingJson["ams"]["tray_read_done_bits"]);
                 }
                 if (incomingJson["ams"].containsKey("tray_reading_bits"))
                 {
-                    bambuStatus.tray_reading_bits = incomingJson["ams"]["tray_reading_bits"].as<String>().toInt();
+                    bambuStatus.tray_reading_bits = xtouch_ams_exist_bits(incomingJson["ams"]["tray_reading_bits"]);
                     bambuStatus.ams_support_use_ams = true;
                 }
                 if (incomingJson["ams"].containsKey("tray_is_bbl_bits"))
                 {
-                    bambuStatus.tray_is_bbl_bits = incomingJson["ams"]["tray_is_bbl_bits"].as<String>().toInt();
+                    bambuStatus.tray_is_bbl_bits = xtouch_ams_exist_bits(incomingJson["ams"]["tray_is_bbl_bits"]);
                 }
                 if (incomingJson["ams"].containsKey("version"))
                 {
@@ -539,7 +541,7 @@ void xtouch_mqtt_processPushStatus(JsonDocument &incomingJson)
                 }
                 if (incomingJson["ams"].containsKey("tray_now"))
                 {
-                    xtouch_ams_parse_tray_now(incomingJson["ams"]["tray_now"]);
+                    xtouch_ams_parse_tray_now_json(incomingJson["ams"]["tray_now"]);
                 }
                 if (incomingJson["ams"].containsKey("tray_tar"))
                 {
@@ -758,7 +760,13 @@ void xtouch_mqtt_connect()
         {
             ConsoleInfo.println(F("[XTouch][MQTT] ---- CONNECTED ----"));
 
-            xtouch_pubSubClient.subscribe(xtouch_mqtt_report_topic.c_str());
+            // With an external status source the printer connection only
+            // carries commands, so the report topic is left alone.
+            if (!xtouch_datasource_is_external())
+            {
+                xtouch_pubSubClient.subscribe(xtouch_mqtt_report_topic.c_str());
+            }
+
             xtouch_device_pushall();
             xtouch_device_get_version();
             xtouch_mqtt_onMqttReady();

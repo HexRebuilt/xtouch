@@ -13,27 +13,31 @@
 // This header is included from C++ translation units only (the C side of the
 // AMS code lives in ams.h / ams.c and never sees ArduinoJson).
 
-#include <Arduino.h>
 #include <ArduinoJson.h>
+#include <stdlib.h>
 #include <string.h>
 #include "types.h"
 
+// The C side owns the tray that feeds the print.
+extern "C" void xtouch_ams_parse_tray_now(int tray_now);
+
 // AMS payload fields are inconsistently typed between firmware revisions:
-// some report numbers as JSON strings ("3"), others as real numbers.
+// some report numbers as JSON strings ("3"), others as real numbers. The
+// string is read straight from the document, so no copy is made.
 static inline int xtouch_ams_json_int(JsonVariant value)
 {
-    if (value.is<String>())
+    if (value.is<const char *>())
     {
-        return value.as<String>().toInt();
+        return atoi(value.as<const char *>());
     }
     return value.as<int>();
 }
 
 static inline float xtouch_ams_json_float(JsonVariant value)
 {
-    if (value.is<String>())
+    if (value.is<const char *>())
     {
-        return value.as<String>().toFloat();
+        return (float)atof(value.as<const char *>());
     }
     return value.as<float>();
 }
@@ -50,8 +54,8 @@ static inline void xtouch_ams_copy_string(char *destination, size_t size, JsonVa
     destination[size - 1] = '\0';
 }
 
-// The physical presence mask of a unit, as a hexadecimal string ("e" means
-// trays 1, 2 and 3 hold filament). Returns -1 when the unit reports no mask.
+// The presence mask of a unit, as a hexadecimal string ("e" means trays 1, 2
+// and 3 hold filament). Returns -1 when the unit reports no mask.
 static inline int xtouch_ams_exist_bits(JsonVariant value)
 {
     if (value.isNull())
@@ -59,17 +63,54 @@ static inline int xtouch_ams_exist_bits(JsonVariant value)
         return -1;
     }
 
-    if (value.is<String>())
+    if (value.is<const char *>())
     {
-        String text = value.as<String>();
-        if (text.length() == 0)
+        const char *text = value.as<const char *>();
+        if (text == NULL || text[0] == '\0')
         {
             return -1;
         }
-        return (int)strtol(text.c_str(), NULL, 16);
+        return (int)strtol(text, NULL, 16);
     }
 
     return value.as<int>();
+}
+
+// The bit a slot occupies in the global "tray_exist_bits" mask.
+//
+// The layout is the one Bambu Studio and Bambuddy use:
+//   * a regular AMS numbers its four slots after the unit: "ams_id * 4 + slot";
+//   * an AMS-HT (unit id 128 and up) is a single-tray dry box whose bit sits
+//     at "16 + (ams_id - 128)", one consecutive bit per unit;
+//   * a rack AMS (unit 32) starts at global tray 28.
+//
+// Returns -1 for a unit whose layout is unknown, so the caller falls back to
+// what the payload itself says.
+static inline int xtouch_ams_tray_flag_bit(int amsId, int trayId)
+{
+    if (amsId >= 128 && amsId <= 135)
+    {
+        return 16 + (amsId - 128);
+    }
+
+    if (amsId == 32)
+    {
+        return 28 + trayId;
+    }
+
+    // The AMS Lite of the A2L reports the physical unit id 16 but its masks
+    // sit at the position of unit 6, so it is folded to that id here.
+    if (amsId == 16)
+    {
+        amsId = 6;
+    }
+
+    if (amsId >= 0 && amsId <= 7 && trayId >= 0 && trayId < XTOUCH_AMS_MAX_TRAYS)
+    {
+        return amsId * XTOUCH_AMS_MAX_TRAYS + trayId;
+    }
+
+    return -1;
 }
 
 // Fills one tray from its JSON object.
@@ -90,18 +131,22 @@ static inline void xtouch_ams_parse_tray(JsonObject trayObject, XTouchAmsTray *t
     // material without a spool being in it.
     if (existBits >= 0)
     {
-        int bit = (tray->id >= 0 && tray->id < 32) ? (1 << tray->id) : 0;
-        tray->exist = (bit != 0) && ((existBits & bit) != 0);
+        int bit = xtouch_ams_tray_flag_bit(tray->ams_id, tray->id);
+        if (bit >= 0)
+        {
+            tray->exist = ((existBits & (1 << bit)) != 0);
+            return;
+        }
     }
-    else
-    {
-        tray->exist = (tray->tray_type[0] != '\0') || (tray->remain > 0);
-    }
+
+    tray->exist = (tray->tray_type[0] != '\0') || (tray->remain > 0);
 }
 
 // Parses every AMS unit and its trays. Safe to call on every status update:
 // the inventory is rebuilt from scratch each time.
-static inline void xtouch_ams_parse_units(JsonArray units)
+//
+// existBits is the global "tray_exist_bits" mask, which covers every unit.
+static inline void xtouch_ams_parse_units(JsonArray units, int existBits)
 {
     memset(bambuStatus.ams_units, 0, sizeof(bambuStatus.ams_units));
     bambuStatus.ams_unit_count = 0;
@@ -120,8 +165,6 @@ static inline void xtouch_ams_parse_units(JsonArray units)
         unit.humidity = xtouch_ams_json_int(unitObject["humidity"]);
         unit.temp = xtouch_ams_json_float(unitObject["temp"]);
 
-        int existBits = xtouch_ams_exist_bits(unitObject["tray_exist_bits"]);
-
         int trayIndex = 0;
         JsonArray trays = unitObject["tray"].as<JsonArray>();
         for (JsonObject trayObject : trays)
@@ -131,7 +174,24 @@ static inline void xtouch_ams_parse_units(JsonArray units)
                 break;
             }
 
-            xtouch_ams_parse_tray(trayObject, &unit.trays[trayIndex], existBits);
+            XTouchAmsTray tray;
+            memset(&tray, 0, sizeof(tray));
+            tray.ams_id = unit.id;
+            xtouch_ams_parse_tray(trayObject, &tray, existBits);
+
+            // The trays are placed by their own id, so a payload that leaves
+            // out an empty slot still lands on the right one.
+            int target = trayIndex;
+            if (trayObject.containsKey("id"))
+            {
+                int id = xtouch_ams_json_int(trayObject["id"]);
+                if (id >= 0 && id < XTOUCH_AMS_MAX_TRAYS)
+                {
+                    target = id;
+                }
+            }
+
+            unit.trays[target] = tray;
             trayIndex++;
         }
 
@@ -158,7 +218,7 @@ static inline void xtouch_ams_parse_vt_tray(JsonVariant vtTray)
         JsonObject trayObject = vtTray.as<JsonObject>();
         XTouchAmsTray *tray = &bambuStatus.vt_tray[0];
         xtouch_ams_parse_tray(trayObject, tray, -1);
-        tray->exist = true;
+        tray->ams_id = tray->id;
         bambuStatus.vt_tray_count = 1;
         return;
     }
@@ -173,15 +233,32 @@ static inline void xtouch_ams_parse_vt_tray(JsonVariant vtTray)
                 break;
             }
             xtouch_ams_parse_tray(trayObject, &bambuStatus.vt_tray[index], -1);
-            bambuStatus.vt_tray[index].exist = true;
+            bambuStatus.vt_tray[index].ams_id = bambuStatus.vt_tray[index].id;
             index++;
         }
         bambuStatus.vt_tray_count = index;
     }
 }
 
+// The tray that feeds the print, read from a JSON value that may be a number
+// or a string.
+static inline void xtouch_ams_parse_tray_now_json(JsonVariant value)
+{
+    if (value.isNull())
+    {
+        return;
+    }
+
+    xtouch_ams_parse_tray_now(xtouch_ams_json_int(value));
+}
+
 // Finds the AMS section in a status payload and fills the model. Works for the
 // printer's push_status and for a Bambuddy status alike.
+//
+// The two shapes differ in where the pieces sit:
+//   * the printer keeps the units under "print"."ams"."ams", the external
+//     spool under "print"."vt_tray" and the masks under "ams";
+//   * a Bambuddy status carries "ams" and "vt_tray" at its root.
 static inline void xtouch_ams_parse_status_payload(JsonVariant root)
 {
     if (root.isNull())
@@ -193,12 +270,26 @@ static inline void xtouch_ams_parse_status_payload(JsonVariant root)
     bool hasPrintSection = !printSection.isNull();
 
     JsonVariant amsSection = hasPrintSection ? printSection["ams"] : root["ams"];
+
+    // The presence mask covers every unit, so it is read before the units.
+    int existBits = -1;
+    if (hasPrintSection)
+    {
+        existBits = xtouch_ams_exist_bits(root["ams"]["tray_exist_bits"]);
+    }
+    else
+    {
+        existBits = xtouch_ams_exist_bits(root["tray_exist_bits"]);
+    }
+
     if (!amsSection.isNull())
     {
-        JsonArray units = amsSection["ams"].as<JsonArray>();
+        // The printer nests the units one level deeper than Bambuddy.
+        JsonArray units = amsSection.is<JsonArray>() ? amsSection.as<JsonArray>()
+                                                     : amsSection["ams"].as<JsonArray>();
         if (!units.isNull())
         {
-            xtouch_ams_parse_units(units);
+            xtouch_ams_parse_units(units, existBits);
         }
     }
 

@@ -45,7 +45,7 @@ extern "C" void xtouch_materials_set_source(const char *url, const char *key)
 
     // The settings file holds more than the source address, so it is read,
     // updated and written back.
-    DynamicJsonDocument settings = xtouch_filesystem_readJson(LittleFS, xtouch_paths_settings, false, 1024);
+    DynamicJsonDocument settings = xtouch_filesystem_readJson(LittleFS, xtouch_paths_settings, false, 2048);
     settings["bambuddyUrl"] = xTouchConfig.xTouchBambuddyUrl;
     settings["bambuddyKey"] = xTouchConfig.xTouchBambuddyApiKey;
     xtouch_filesystem_writeJson(LittleFS, xtouch_paths_settings, settings);

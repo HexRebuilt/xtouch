@@ -24,6 +24,7 @@ extern "C"
     typedef struct XTouchAmsTrayStruct
     {
         int id;
+        int ams_id;      // the unit the tray belongs to
         bool exist;
         bool is_bbl;
         int remain;      // filament remaining, percent
@@ -229,6 +230,19 @@ extern "C"
         // printer status. Defaults to the mDNS name of a local instance.
         char xTouchBambuddyUrl[64];
         char xTouchBambuddyApiKey[64];
+
+        // Status source and its credentials.
+        int xTouchDataSource;
+        char xTouchBrokerHost[64];
+        int xTouchBrokerPort;
+        char xTouchBrokerUser[32];
+        char xTouchBrokerPassword[32];
+        char xTouchTopicPrefix[24];
+        char xTouchRemoteSerial[24];
+        // The exact topic to subscribe to. It overrides the Bambuddy default
+        // ("<prefix>/printers/<serial>/status"), which is what a Home
+        // Assistant feed needs, because its layout is the user's own.
+        char xTouchStatusTopic[96];
         int xTouchBacklightLevel;
         int xTouchTFTOFFValue;
         bool xTouchWakeOnPrint;
@@ -236,6 +250,16 @@ extern "C"
     } XTouchConfig;
 
     extern XTouchConfig xTouchConfig;
+
+    // Where the printer status comes from. Commands always go to the printer
+    // itself, over its own MQTT connection.
+    enum XTouchDataSource
+    {
+        XTOUCH_DATASOURCE_PRINTER = 0, // the printer's own MQTT (LAN mode)
+        XTOUCH_DATASOURCE_BAMBUDDY_MQTT = 1,
+        XTOUCH_DATASOURCE_BAMBUDDY_REST = 2,
+        XTOUCH_DATASOURCE_HA_MQTT = 3,
+    };
 
     /* HMS */
 

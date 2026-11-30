@@ -9,8 +9,11 @@ extern "C"
 #include <Arduino.h>
 #include "xtouch/bbl/bbl-errors.h"
 #include <pgmspace.h>
-    // Function to retrieve a value by key
-    extern void xtouch_ams_parse_tray_now(const char *tray_now);
+    // The tray that feeds the print. The numbering is the one Bambu Studio
+    // uses: a regular AMS numbers its slots "ams_id * 4 + slot" (0-15), an
+    // AMS-HT its own unit id (128 and up), the external spool 254, or 255 for
+    // the second one of a dual-nozzle printer.
+    extern void xtouch_ams_parse_tray_now(int tray_now);
     extern void xtouch_ams_parse_status(int ams_status);
     extern bool xtouch_has_ams();
     extern bool xtouch_can_load_filament();

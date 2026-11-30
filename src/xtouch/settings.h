@@ -3,7 +3,9 @@
 
 void xtouch_settings_save(bool onlyRoot = false)
 {
-    DynamicJsonDocument doc(256);
+    // The document has to hold every setting, including the source
+    // credentials. A smaller document silently drops what does not fit.
+    DynamicJsonDocument doc(2048);
     doc["backlight"] = xTouchConfig.xTouchBacklightLevel;
     doc["tftOff"] = xTouchConfig.xTouchTFTOFFValue;
     doc["tftInvert"] = xTouchConfig.xTouchTFTInvert;
@@ -15,6 +17,14 @@ void xtouch_settings_save(bool onlyRoot = false)
     doc["chamberFan"] = xTouchConfig.xTouchChamberFanEnabled;
     doc["bambuddyUrl"] = xTouchConfig.xTouchBambuddyUrl;
     doc["bambuddyKey"] = xTouchConfig.xTouchBambuddyApiKey;
+    doc["dataSource"] = xTouchConfig.xTouchDataSource;
+    doc["brokerHost"] = xTouchConfig.xTouchBrokerHost;
+    doc["brokerPort"] = xTouchConfig.xTouchBrokerPort;
+    doc["brokerUser"] = xTouchConfig.xTouchBrokerUser;
+    doc["brokerPassword"] = xTouchConfig.xTouchBrokerPassword;
+    doc["topicPrefix"] = xTouchConfig.xTouchTopicPrefix;
+    doc["remoteSerial"] = xTouchConfig.xTouchRemoteSerial;
+    doc["statusTopic"] = xTouchConfig.xTouchStatusTopic;
 
     xtouch_filesystem_writeJson(LittleFS, xtouch_paths_settings, doc);
 }
@@ -23,7 +33,6 @@ void xtouch_settings_loadSettings()
 {
     if (!xtouch_filesystem_exist(LittleFS, xtouch_paths_settings))
     {
-        DynamicJsonDocument doc(256);
         xTouchConfig.xTouchBacklightLevel = 128;
         xTouchConfig.xTouchTFTOFFValue = 15;
         xTouchConfig.xTouchTFTInvert = false;
@@ -36,7 +45,7 @@ void xtouch_settings_loadSettings()
         xtouch_settings_save(true);
     }
 
-    DynamicJsonDocument settings = xtouch_filesystem_readJson(LittleFS, xtouch_paths_settings);
+    DynamicJsonDocument settings = xtouch_filesystem_readJson(LittleFS, xtouch_paths_settings, false, 2048);
 
     xTouchConfig.xTouchBacklightLevel = settings.containsKey("backlight") ? settings["backlight"].as<int>() : 128;
     xTouchConfig.xTouchTFTOFFValue = settings.containsKey("tftOff") ? settings["tftOff"].as<int>() : 15;
@@ -49,18 +58,51 @@ void xtouch_settings_loadSettings()
     xTouchConfig.xTouchChamberFanEnabled = settings.containsKey("chamberFan") ? settings["chamberFan"].as<bool>() : false;
     xTouchConfig.xTouchBambuddyUrl[0] = '\0';
     xTouchConfig.xTouchBambuddyApiKey[0] = '\0';
+    xTouchConfig.xTouchDataSource = XTOUCH_DATASOURCE_PRINTER;
+    xTouchConfig.xTouchBrokerHost[0] = '\0';
+    xTouchConfig.xTouchBrokerPort = 1883;
+    xTouchConfig.xTouchBrokerUser[0] = '\0';
+    xTouchConfig.xTouchBrokerPassword[0] = '\0';
+    xTouchConfig.xTouchTopicPrefix[0] = '\0';
+    xTouchConfig.xTouchRemoteSerial[0] = '\0';
+    xTouchConfig.xTouchStatusTopic[0] = '\0';
 
-    if (settings.containsKey("bambuddyUrl"))
+    if (settings.containsKey("dataSource"))
     {
-        String url = settings["bambuddyUrl"].as<String>();
-        strncpy(xTouchConfig.xTouchBambuddyUrl, url.c_str(), sizeof(xTouchConfig.xTouchBambuddyUrl) - 1);
-        xTouchConfig.xTouchBambuddyUrl[sizeof(xTouchConfig.xTouchBambuddyUrl) - 1] = '\0';
+        xTouchConfig.xTouchDataSource = settings["dataSource"].as<int>();
     }
-    if (settings.containsKey("bambuddyKey"))
+
+    struct
     {
-        String key = settings["bambuddyKey"].as<String>();
-        strncpy(xTouchConfig.xTouchBambuddyApiKey, key.c_str(), sizeof(xTouchConfig.xTouchBambuddyApiKey) - 1);
-        xTouchConfig.xTouchBambuddyApiKey[sizeof(xTouchConfig.xTouchBambuddyApiKey) - 1] = '\0';
+        const char *key;
+        char *target;
+        size_t size;
+    } stringSettings[] = {
+        {"bambuddyUrl", xTouchConfig.xTouchBambuddyUrl, sizeof(xTouchConfig.xTouchBambuddyUrl)},
+        {"bambuddyKey", xTouchConfig.xTouchBambuddyApiKey, sizeof(xTouchConfig.xTouchBambuddyApiKey)},
+        {"brokerHost", xTouchConfig.xTouchBrokerHost, sizeof(xTouchConfig.xTouchBrokerHost)},
+        {"brokerUser", xTouchConfig.xTouchBrokerUser, sizeof(xTouchConfig.xTouchBrokerUser)},
+        {"brokerPassword", xTouchConfig.xTouchBrokerPassword, sizeof(xTouchConfig.xTouchBrokerPassword)},
+        {"topicPrefix", xTouchConfig.xTouchTopicPrefix, sizeof(xTouchConfig.xTouchTopicPrefix)},
+        {"remoteSerial", xTouchConfig.xTouchRemoteSerial, sizeof(xTouchConfig.xTouchRemoteSerial)},
+        {"statusTopic", xTouchConfig.xTouchStatusTopic, sizeof(xTouchConfig.xTouchStatusTopic)},
+    };
+
+    for (size_t i = 0; i < sizeof(stringSettings) / sizeof(stringSettings[0]); i++)
+    {
+        if (!settings.containsKey(stringSettings[i].key))
+        {
+            continue;
+        }
+
+        String value = settings[stringSettings[i].key].as<String>();
+        strncpy(stringSettings[i].target, value.c_str(), stringSettings[i].size - 1);
+        stringSettings[i].target[stringSettings[i].size - 1] = '\0';
+    }
+
+    if (settings.containsKey("brokerPort"))
+    {
+        xTouchConfig.xTouchBrokerPort = settings["brokerPort"].as<int>();
     }
 
     bool isTFTFlipped = xtouch_screen_getTFTFlip();

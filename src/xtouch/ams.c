@@ -1,25 +1,34 @@
 #include <Arduino.h>
 #include "types.h"
 
-void xtouch_ams_parse_tray_now(const char *tray_now)
+// The tray that feeds the print.
+//
+// The numbering is the one Bambu Studio uses: a regular AMS numbers its slots
+// "ams_id * 4 + slot" (0-15), an AMS-HT its own unit id (128 and up), the
+// external spool 254, or 255 for the second one of a dual-nozzle printer.
+// 255 means "no spool" on a printer with a single external spool.
+void xtouch_ams_parse_tray_now(int tray_now)
 {
-    if (strlen(tray_now) == 0)
+    // The raw value decides whether a spool is loaded at all, so it is kept.
+    bambuStatus.m_tray_now = tray_now;
+
+    if (tray_now >= 0 && tray_now < 16)
     {
-        return;
+        // Regular AMS: the unit id is in the high bits, the slot in the low.
+        bambuStatus.m_ams_id = tray_now >> 2;
+        bambuStatus.m_tray_id = tray_now & 0x3;
+    }
+    else if (tray_now == XTOUCH_AMS_EXTERNAL_DEPUTY_ID || tray_now == XTOUCH_AMS_EXTERNAL_MAIN_ID)
+    {
+        // The external spool is a virtual unit with its own id.
+        bambuStatus.m_ams_id = tray_now;
+        bambuStatus.m_tray_id = 0;
     }
     else
     {
-        int tray_now_int = atoi(tray_now);
-        if (tray_now_int >= 0 && tray_now_int < 16)
-        {
-            bambuStatus.m_ams_id = tray_now_int >> 2;
-            bambuStatus.m_tray_id = tray_now_int & 0x3;
-        }
-        else if (tray_now_int == 255)
-        {
-            bambuStatus.m_ams_id = 0;
-            bambuStatus.m_tray_id = 0;
-        }
+        // An AMS-HT reports its own unit id and holds a single tray.
+        bambuStatus.m_ams_id = tray_now;
+        bambuStatus.m_tray_id = 0;
     }
 }
 
