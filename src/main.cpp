@@ -24,6 +24,8 @@
 #include "xtouch/events.h"
 #include "xtouch/connection.h"
 #include "xtouch/coldboot.h"
+#include "xtouch/materials.h"
+#include "xtouch/materials.hpp"
 
 void xtouch_intro_show(void)
 {
@@ -52,6 +54,11 @@ void setup()
   xtouch_coldboot_check();
 
   xtouch_settings_loadSettings();
+
+  // Material library: the built-in generic presets plus the catalogue cached
+  // from the remote source (Bambuddy / Bambu Cloud).
+  xtouch_materials_init();
+  xtouch_materials_load_cache();
 
   xtouch_touch_setup();
 

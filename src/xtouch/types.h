@@ -1,12 +1,47 @@
 #ifndef _XLCD_TYPES
 #define _XLCD_TYPES
 
+#include <stdint.h>
+
 #define XTOUCH_LCD_MIN_SLEEP_TIME 5
+
+// AMS inventory limits. The 2.8 supports up to 4 AMS units with 4 trays each.
+#define XTOUCH_AMS_MAX_UNITS 4
+#define XTOUCH_AMS_MAX_TRAYS 4
+
+// Reserved ids of the external spool (the printer calls it the virtual tray).
+// ams_id 255 is the main external spool, 254 the deputy one; both are sent
+// with tray_id 254.
+#define XTOUCH_AMS_EXTERNAL_MAIN_ID 255
+#define XTOUCH_AMS_EXTERNAL_DEPUTY_ID 254
+#define XTOUCH_AMS_EXTERNAL_TRAY_ID 254
 
 #ifdef __cplusplus
 extern "C"
 {
 #endif
+
+    typedef struct XTouchAmsTrayStruct
+    {
+        int id;
+        bool exist;
+        bool is_bbl;
+        int remain;      // filament remaining, percent
+        char tray_type[12];       // "PLA", "PETG", "ABS", ...
+        char tray_color[10];      // "RRGGBBAA"
+        char tray_info_idx[16];   // Bambu filament id, e.g. "GFL99"
+        int nozzle_temp_min;
+        int nozzle_temp_max;
+    } XTouchAmsTray;
+
+    typedef struct XTouchAmsUnitStruct
+    {
+        int id;
+        bool exist;
+        int humidity;
+        float temp;
+        XTouchAmsTray trays[XTOUCH_AMS_MAX_TRAYS];
+    } XTouchAmsUnit;
 
     enum XTouchPrinterSeries {
         SERIES_X1 = 0,
@@ -120,9 +155,45 @@ extern "C"
         int m_tray_now; // tray_now : "0" ~ "15" or "254", "255"
         int m_tray_tar; // tray_tar : "0" ~ "15" or "255"
 
+        // Full AMS inventory: one entry per AMS unit, each holding its trays.
+        // Populated from the "print"."ams"."ams" array of push_status.
+        XTouchAmsUnit ams_units[XTOUCH_AMS_MAX_UNITS];
+        int ams_unit_count;
+
+        // External spool(s). The printer reports these in "vt_tray" with the
+        // reserved ids 254 (deputy) and 255 (main).
+        XTouchAmsTray vt_tray[2];
+        int vt_tray_count;
+
     } XTouchBambuStatus;
 
-    XTouchBambuStatus bambuStatus;
+    // Payload of an "ams_filament_setting" command. The UI fills it in and the
+    // device layer turns it into the MQTT message.
+    typedef struct XTouchAmsFilamentSettingStruct
+    {
+        int ams_id;  // 0-3 for a physical AMS, 254/255 for the external spool
+        int slot_id; // slot inside the unit, always 0 for the external spool
+        char tray_info_idx[16];
+        char tray_id_name[28];
+        char tray_type[12];
+        char tray_color[10];
+        char setting_id[16];
+        int nozzle_temp_min;
+        int nozzle_temp_max;
+    } XTouchAmsFilamentSetting;
+
+    extern XTouchAmsFilamentSetting xTouchAmsFilamentSetting;
+
+    // Slot a load/unload command applies to.
+    typedef struct XTouchAmsSlotTargetStruct
+    {
+        int ams_id;
+        int slot_id;
+    } XTouchAmsSlotTarget;
+
+    extern XTouchAmsSlotTarget xTouchAmsSlotTarget;
+
+    extern XTouchBambuStatus bambuStatus;
 
     enum XTouchControlAxis
     {
@@ -138,7 +209,7 @@ extern "C"
         int target_nozzle_temper;
     } XtouchControlMode;
 
-    XtouchControlMode controlMode;
+    extern XtouchControlMode controlMode;
 
     typedef struct XTouchTouchConfigStruct
     {
@@ -154,13 +225,17 @@ extern "C"
         char xTouchSerialNumber[16];
         char xTouchPrinterModel[32];
         char xTouchPrinterName[32];
+        // Bambuddy instance used for the material library and, later, for the
+        // printer status. Defaults to the mDNS name of a local instance.
+        char xTouchBambuddyUrl[64];
+        char xTouchBambuddyApiKey[64];
         int xTouchBacklightLevel;
         int xTouchTFTOFFValue;
         bool xTouchWakeOnPrint;
         int currentScreenIndex;
     } XTouchConfig;
 
-    XTouchConfig xTouchConfig;
+    extern XTouchConfig xTouchConfig;
 
     /* HMS */
 

@@ -219,11 +219,44 @@ Files: `src/xtouch/provisioning.h` (new), `connection.h`, `main.cpp`,
   OTA; `pio run` still green.
 - Files: §4.1.
 
-### Phase 2 — Full AMS editing (multi-AMS)
+### Phase 2 — Full AMS editing (multi-AMS) — **done**
 - AMS model + `ams` array parsing + `ams_filament_setting` + edit UI + presets.
 - Acceptance: set type/colour/temps on any slot of any AMS unit from the 2.8
   screen; printer reflects it; multiple AMS units listed and editable.
 - Files: §4.3.
+- Shipped in `0909286`+:
+  - `types.h`: `XTouchAmsUnit` / `XTouchAmsTray` (up to 4 units × 4 trays),
+    the external spool (`vt_tray`, ids 254/255) and the pending
+    `ams_filament_setting` payload.
+  - `ams_data.hpp`: one parser for the printer's `push_status` **and** a
+    Bambuddy MQTT status (same field shape), including the per-unit
+    `tray_exist_bits` presence mask.
+  - `device.h`: `ams_filament_setting` with Bambu Studio's addressing
+    (`ams_id` = unit, `slot_id`/`tray_id` = local slot; external spool =
+    `ams_id` 255 + `tray_id` 254) and `ams_change_filament` to load a slot.
+  - `materials.h` / `materials.c` / `materials.hpp`: the material library
+    (generic presets + remote catalogue + manual entries) with a LittleFS cache.
+  - `ui_comp_amseditor.c`: the AMS manager (one unit per page), the slot view
+    (choose / load / clear), the material picker (type filters, paging) and the
+    manual material editor. Reached from the filament screen via **AMS SLOTS**.
+  - `materials_remote.cpp`: pulls the catalogue from a Bambuddy instance
+    (`GET /api/v1/printers/inventory-filaments`), configured from the editor's
+    **SRC** view (address + optional API key, persisted in `settings.json`).
+- Verified command shape (Bambu Studio `command_ams_filament_settings` and the
+  Bambu Studio → printer captures quoted by Bambuddy):
+  `{"print":{"command":"ams_filament_setting","ams_id":0,"slot_id":1,"tray_id":1,
+  "tray_info_idx":"GFA00","tray_type":"PLA","tray_color":"C8A26BFF",
+  "nozzle_temp_min":200,"nozzle_temp_max":230,"sequence_id":"…"}}`
+- Generic filament ids (the ones the printer resolves by material) are taken
+  from Bambuddy's `GENERIC_FILAMENT_IDS`: PLA `GFL99`, PETG `GFG99`, ABS
+  `GFB99`, ASA `GFB98`, TPU `GFU99`, PA `GFN99`, PC `GFC99`, PLA-CF `GFL98`,
+  PETG-CF `GFG98`, PA-CF `GFN98`, PLA Silk `GFL96`, PLA High Speed `GFL95`,
+  PETG HF `GFG96`, PCTG `GFG97`, PVA `GFS99`, HIPS `GFS98`, PE `GFP99`,
+  PP `GFP97`.
+- Note for the slicer side: `tray_info_idx` must be an id the **printer**
+  knows (Bambu catalogue). OrcaSlicer 2.4+ stopped syncing custom filaments to
+  Bambu Cloud, so an Orca-only preset cannot reach the printer — Orca Cloud is
+  therefore useful for *type and temperatures*, not for the slot id.
 
 ### Phase 3 — Data-source abstraction + HA MQTT + Bambuddy
 - `DataSource` interface; refactor PrinterLocal; add HA MQTT and Bambuddy REST;

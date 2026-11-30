@@ -18,6 +18,7 @@ String xtouch_mqtt_request_topic;
 String xtouch_mqtt_report_topic;
 
 #include "ams.h"
+#include "ams_data.hpp"
 #include "device.h"
 #include "config.h"
 
@@ -490,6 +491,16 @@ void xtouch_mqtt_processPushStatus(JsonDocument &incomingJson)
                 JsonArray array = incomingJson["print"]["ams"]["ams"].as<JsonArray>();
                 bambuStatus.ams = array.size() > 0;
                 xtouch_mqtt_sendMsg(XTOUCH_ON_AMS, array.size() > 0 ? 1 : 0);
+                xtouch_ams_parse_units(array);
+
+                if (incomingJson["print"].containsKey("vt_tray"))
+                {
+                    xtouch_ams_parse_vt_tray(incomingJson["print"]["vt_tray"]);
+                }
+                else if (incomingJson.containsKey("vt_tray"))
+                {
+                    xtouch_ams_parse_vt_tray(incomingJson["vt_tray"]);
+                }
 
                 long int last_ams_exist_bits = bambuStatus.ams_exist_bits;
                 long int last_tray_exist_bits = bambuStatus.tray_exist_bits;
@@ -743,7 +754,7 @@ void xtouch_mqtt_connect()
     while (!xtouch_pubSubClient.connected())
     {
         String clientId = "XTOUCH-CLIENT-" + String(xtouch_mqtt_generateRandomKey(16));
-        if (xtouch_pubSubClient.connect("clientId.c_str()", "bblp", xTouchConfig.xTouchAccessCode))
+        if (xtouch_pubSubClient.connect(clientId.c_str(), "bblp", xTouchConfig.xTouchAccessCode))
         {
             ConsoleInfo.println(F("[XTouch][MQTT] ---- CONNECTED ----"));
 
@@ -863,6 +874,8 @@ void xtouch_mqtt_setup()
     lv_msg_subscribe(XTOUCH_COMMAND_UNLOAD_FILAMENT, (lv_msg_subscribe_cb_t)xtouch_device_onUnloadFilament, NULL);
     lv_msg_subscribe(XTOUCH_COMMAND_LOAD_FILAMENT, (lv_msg_subscribe_cb_t)xtouch_device_onLoadFilament, NULL);
     lv_msg_subscribe(XTOUCH_COMMAND_AMS_CONTROL, (lv_msg_subscribe_cb_t)xtouch_device_command_ams_control, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_AMS_SET_FILAMENT, (lv_msg_subscribe_cb_t)xtouch_device_command_ams_set_filament, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_AMS_LOAD_SLOT, (lv_msg_subscribe_cb_t)xtouch_device_command_ams_load_slot, NULL);
     lv_msg_subscribe(XTOUCH_COMMAND_CLEAN_PRINT_ERROR, (lv_msg_subscribe_cb_t)xtouch_device_command_clean_print_error, NULL);
 
     /* filament */

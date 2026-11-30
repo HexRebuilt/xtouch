@@ -6,22 +6,22 @@
 #include <ArduinoJson.h>
 #include <Arduino.h>
 
-bool xtouch_filesystem_exist(fs::FS &fs, const char *path)
+inline bool xtouch_filesystem_exist(fs::FS &fs, const char *path)
 {
     return fs.exists(path);
 }
 
-File xtouch_filesystem_open(fs::FS &fs, const char *path)
+inline File xtouch_filesystem_open(fs::FS &fs, const char *path)
 {
     return fs.open(path);
 }
 
-bool xtouch_filesystem_deleteFile(fs::FS &fs, const char *path)
+inline bool xtouch_filesystem_deleteFile(fs::FS &fs, const char *path)
 {
     return fs.remove(path);
 }
 
-bool xtouch_filesystem_mkdir(fs::FS &fs, const char *path)
+inline bool xtouch_filesystem_mkdir(fs::FS &fs, const char *path)
 {
     if (!fs.exists(path))
     {
@@ -30,12 +30,12 @@ bool xtouch_filesystem_mkdir(fs::FS &fs, const char *path)
     return true;
 }
 
-bool xtouch_filesystem_rmdir(fs::FS &fs, const char *path)
+inline bool xtouch_filesystem_rmdir(fs::FS &fs, const char *path)
 {
     return fs.rmdir(path);
 }
 
-void xtouch_filesystem_writeJson(fs::FS &fs, const char *filename, DynamicJsonDocument json, bool defaultsToArray = false, int size = 1024)
+inline void xtouch_filesystem_writeJson(fs::FS &fs, const char *filename, DynamicJsonDocument json, bool defaultsToArray = false, int size = 1024)
 {
     ConsoleDebug.print(F("[XTouch][SD] Writting JSON file: "));
     ConsoleDebug.println(filename);
@@ -51,7 +51,7 @@ void xtouch_filesystem_writeJson(fs::FS &fs, const char *filename, DynamicJsonDo
     configFile.close();
 }
 
-DynamicJsonDocument xtouch_filesystem_readJson(fs::FS &fs, const char *filename, bool defaultsToArray = false, int size = 1024)
+inline DynamicJsonDocument xtouch_filesystem_readJson(fs::FS &fs, const char *filename, bool defaultsToArray = false, int size = 1024)
 {
     ConsoleDebug.print(F("[XTouch][SD] Reading JSON file: "));
     ConsoleDebug.println(filename);

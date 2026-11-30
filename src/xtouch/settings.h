@@ -13,6 +13,8 @@ void xtouch_settings_save(bool onlyRoot = false)
     doc["chamberTemp"] = xTouchConfig.xTouchChamberSensorEnabled;
     doc["auxFan"] = xTouchConfig.xTouchAuxFanEnabled;
     doc["chamberFan"] = xTouchConfig.xTouchChamberFanEnabled;
+    doc["bambuddyUrl"] = xTouchConfig.xTouchBambuddyUrl;
+    doc["bambuddyKey"] = xTouchConfig.xTouchBambuddyApiKey;
 
     xtouch_filesystem_writeJson(LittleFS, xtouch_paths_settings, doc);
 }
@@ -45,6 +47,21 @@ void xtouch_settings_loadSettings()
     xTouchConfig.xTouchChamberSensorEnabled = settings.containsKey("chamberTemp") ? settings["chamberTemp"].as<bool>() : false;
     xTouchConfig.xTouchAuxFanEnabled = settings.containsKey("auxFan") ? settings["auxFan"].as<bool>() : false;
     xTouchConfig.xTouchChamberFanEnabled = settings.containsKey("chamberFan") ? settings["chamberFan"].as<bool>() : false;
+    xTouchConfig.xTouchBambuddyUrl[0] = '\0';
+    xTouchConfig.xTouchBambuddyApiKey[0] = '\0';
+
+    if (settings.containsKey("bambuddyUrl"))
+    {
+        String url = settings["bambuddyUrl"].as<String>();
+        strncpy(xTouchConfig.xTouchBambuddyUrl, url.c_str(), sizeof(xTouchConfig.xTouchBambuddyUrl) - 1);
+        xTouchConfig.xTouchBambuddyUrl[sizeof(xTouchConfig.xTouchBambuddyUrl) - 1] = '\0';
+    }
+    if (settings.containsKey("bambuddyKey"))
+    {
+        String key = settings["bambuddyKey"].as<String>();
+        strncpy(xTouchConfig.xTouchBambuddyApiKey, key.c_str(), sizeof(xTouchConfig.xTouchBambuddyApiKey) - 1);
+        xTouchConfig.xTouchBambuddyApiKey[sizeof(xTouchConfig.xTouchBambuddyApiKey) - 1] = '\0';
+    }
 
     bool isTFTFlipped = xtouch_screen_getTFTFlip();
     tft.setRotation(isTFTFlipped ? 3 : 1);

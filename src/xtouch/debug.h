@@ -22,7 +22,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 
-void xtouch_debug_json(const JsonDocument &doc)
+inline void xtouch_debug_json(const JsonDocument &doc)
 {
 #if XTOUCH_DEBUG_DEBUG == true
     String output;

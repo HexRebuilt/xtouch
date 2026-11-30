@@ -67,6 +67,110 @@ void xtouch_device_get_version()
     xtouch_device_publish(result);
 }
 
+// Writes the filament profile of one AMS tray. The printer accepts this for
+// any slot of any connected AMS unit.
+//
+// Addressing follows what Bambu Studio sends (command_ams_filament_settings):
+// a physical AMS uses ams_id for the unit and the local slot index for both
+// slot_id and tray_id, while the external spool is a virtual unit addressed
+// by ams_id 255 (main) or 254 (deputy) with tray_id 254.
+void xtouch_device_set_ams_filament(int amsId, int slotId, const char *trayInfoIdx, const char *trayType, const char *trayColor, const char *trayIdName, const char *settingId, int nozzleTempMin, int nozzleTempMax)
+{
+    DynamicJsonDocument json(512);
+
+    bool isExternal = (amsId >= XTOUCH_AMS_EXTERNAL_DEPUTY_ID);
+
+    json["print"]["command"] = "ams_filament_setting";
+    json["print"]["sequence_id"] = xtouch_device_next_sequence();
+    json["print"]["ams_id"] = amsId;
+    json["print"]["slot_id"] = isExternal ? 0 : slotId;
+    json["print"]["tray_id"] = isExternal ? XTOUCH_AMS_EXTERNAL_TRAY_ID : slotId;
+    json["print"]["tray_info_idx"] = trayInfoIdx != NULL ? trayInfoIdx : "";
+    json["print"]["tray_type"] = trayType != NULL ? trayType : "";
+    json["print"]["tray_color"] = trayColor != NULL ? trayColor : "FFFFFFFF";
+    json["print"]["nozzle_temp_min"] = nozzleTempMin;
+    json["print"]["nozzle_temp_max"] = nozzleTempMax;
+
+    if (trayIdName != NULL && trayIdName[0] != '\0')
+    {
+        json["print"]["tray_id_name"] = trayIdName;
+    }
+
+    if (settingId != NULL && settingId[0] != '\0')
+    {
+        json["print"]["setting_id"] = settingId;
+    }
+
+    String result;
+    serializeJson(json, result);
+    xtouch_device_publish(result);
+}
+
+// Publishes the pending filament assignment. The UI fills in
+// xTouchAmsFilamentSetting and sends the XTOUCH_COMMAND_AMS_SET_FILAMENT
+// message.
+void xtouch_device_command_ams_set_filament(void *s, lv_msg_t *m)
+{
+    XTouchAmsFilamentSetting *setting = &xTouchAmsFilamentSetting;
+
+    xtouch_device_set_ams_filament(setting->ams_id, setting->slot_id, setting->tray_info_idx,
+                                   setting->tray_type, setting->tray_color, setting->tray_id_name,
+                                   setting->setting_id, setting->nozzle_temp_min, setting->nozzle_temp_max);
+}
+
+// Loads a specific AMS slot. The target is the flat tray number
+// (ams_id * 4 + slot); the external spool uses the reserved target 255.
+void xtouch_device_ams_load_slot(int amsId, int slotId)
+{
+    DynamicJsonDocument json(320);
+
+    bool isExternal = (amsId >= XTOUCH_AMS_EXTERNAL_DEPUTY_ID);
+    int target = isExternal ? XTOUCH_AMS_EXTERNAL_MAIN_ID : (amsId * XTOUCH_AMS_MAX_TRAYS + slotId);
+
+    // The printer heats to the middle of the slot's temperature range.
+    int temp = 210;
+    if (!isExternal)
+    {
+        for (int index = 0; index < bambuStatus.ams_unit_count; index++)
+        {
+            XTouchAmsUnit *unit = &bambuStatus.ams_units[index];
+            if (unit->id != amsId)
+            {
+                continue;
+            }
+
+            if (slotId >= 0 && slotId < XTOUCH_AMS_MAX_TRAYS)
+            {
+                XTouchAmsTray *tray = &unit->trays[slotId];
+                if (tray->nozzle_temp_max > 0)
+                {
+                    temp = (tray->nozzle_temp_min + tray->nozzle_temp_max) / 2;
+                }
+            }
+            break;
+        }
+    }
+
+    json["print"]["command"] = "ams_change_filament";
+    json["print"]["sequence_id"] = xtouch_device_next_sequence();
+    json["print"]["ams_id"] = amsId;
+    json["print"]["slot_id"] = isExternal ? XTOUCH_AMS_EXTERNAL_MAIN_ID : slotId;
+    json["print"]["target"] = target;
+    json["print"]["curr_temp"] = 0;
+    json["print"]["tar_temp"] = temp;
+
+    String result;
+    serializeJson(json, result);
+    xtouch_device_publish(result);
+}
+
+// Loads a specific AMS slot. The UI fills in xTouchAmsSlotTarget and sends the
+// XTOUCH_COMMAND_AMS_LOAD_SLOT message.
+void xtouch_device_command_ams_load_slot(void *s, lv_msg_t *m)
+{
+    xtouch_device_ams_load_slot(xTouchAmsSlotTarget.ams_id, xTouchAmsSlotTarget.slot_id);
+}
+
 void xtouch_device_pushall()
 {
     DynamicJsonDocument json(256);
