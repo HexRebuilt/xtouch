@@ -3,90 +3,126 @@
 
 #include <WiFi.h>
 #include <WiFiClient.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
+#include <Update.h>
 #include <MD5Builder.h>
 #include "bbl-certs.h"
 
-int downloadFileToSDCard(const char *url, const char *fileName, void (*onProgress)(int) = NULL, void (*onMD5Check)(int) = NULL, const char *otaMD5 = NULL)
+// All firmware/OTA traffic is pinned to the xperiments.in certificate. This is
+// the only host the OTA endpoints point at.
+static void xtouch_net_begin_pinned(HTTPClient &http, WiFiClientSecure &client, const char *url, String &normalizedUrl)
 {
+    client.setCACert(xperiments_in);
+    normalizedUrl = url;
+    normalizedUrl.replace("http://", "https://");
+    http.begin(client, normalizedUrl);
+}
 
-    WiFiClientSecure wifiClient;
-    wifiClient.setCACert(xperiments_in);
-
+// Fetch a small text resource (e.g. ota.json) into a String.
+bool xtouch_net_get_string(const char *url, String &out)
+{
+    WiFiClientSecure client;
     HTTPClient http;
+    String normalized;
 
-    String forceHttpsUrl = url;
-    forceHttpsUrl.replace("http://", "https://");
-
-    // Begin the HTTP request
-    http.begin(wifiClient, forceHttpsUrl);
-
+    xtouch_net_begin_pinned(http, client, url, normalized);
     int httpCode = http.GET();
-
-    // Check for successful HTTP request
-    bool success = false;
-    MD5Builder md5Checker;
-
-    if (httpCode == HTTP_CODE_OK)
+    bool ok = (httpCode == HTTP_CODE_OK);
+    if (ok)
     {
-        File file = SD.open(fileName, FILE_WRITE);
-        if (file)
+        out = http.getString();
+    }
+    http.end();
+    return ok;
+}
+
+// Stream a firmware image straight into the OTA partition and verify its MD5.
+// Returns 0 on success, negative on failure. No file is written to LittleFS,
+// because the 128 KB data partition cannot hold a ~1.5 MB image.
+int xtouch_net_install_firmware(const char *url, const char *md5, void (*onProgress)(int) = NULL)
+{
+    WiFiClientSecure client;
+    HTTPClient http;
+    String normalized;
+
+    xtouch_net_begin_pinned(http, client, url, normalized);
+    int httpCode = http.GET();
+    if (httpCode != HTTP_CODE_OK)
+    {
+        http.end();
+        return -1;
+    }
+
+    int totalSize = http.getSize();
+    size_t expected = (totalSize > 0) ? (size_t)totalSize : 0;
+
+    if (!Update.begin(totalSize > 0 ? totalSize : UPDATE_SIZE_UNKNOWN, U_FLASH))
+    {
+        http.end();
+        return -2;
+    }
+
+    if (md5 != NULL && strlen(md5) > 0)
+    {
+        Update.setMD5(md5);
+    }
+
+    Stream *stream = &http.getStream();
+    uint8_t buffer[1024];
+    size_t written = 0;
+    int lastProgress = -1;
+
+    while (true)
+    {
+        size_t available = stream->available();
+        if (available == 0)
         {
-            Stream *response = &http.getStream();
-            int responseTotalSize = http.getSize();
-            int responseSize = 0;
-            int lastProgress = 0;
-
-            // Define a buffer size (e.g., 512 bytes)
-            const int bufferSize = 512;
-            uint8_t buffer[bufferSize];
-            int bytesRead;
-
-            while ((bytesRead = response->readBytes(buffer, bufferSize)) > 0)
+            if (!http.connected())
             {
-                int progress = (responseSize * 100) / responseTotalSize;
-                if (onProgress && progress != lastProgress)
-                {
-                    onProgress(progress);
-                }
+                break;
+            }
+            delay(2);
+            continue;
+        }
 
-                file.write(buffer, bytesRead);
-                responseSize += bytesRead;
+        int toRead = (int)((available < sizeof(buffer)) ? available : sizeof(buffer));
+        int bytesRead = stream->readBytes(buffer, toRead);
+        if (bytesRead <= 0)
+        {
+            break;
+        }
+
+        if (Update.write(buffer, bytesRead) != (size_t)bytesRead)
+        {
+            Update.abort();
+            http.end();
+            return -3;
+        }
+
+        written += bytesRead;
+
+        if (onProgress != NULL && expected > 0)
+        {
+            int progress = (int)((written * 100) / expected);
+            if (progress != lastProgress)
+            {
+                onProgress(progress);
                 lastProgress = progress;
             }
-
-            file.close();
-            success = true;
-        }
-        else
-        {
-            Serial.println("Failed to open file for writing");
-        }
-
-        if (otaMD5 != NULL && onMD5Check != NULL)
-        {
-            onMD5Check(-1);
-
-            File fileMD5 = SD.open(fileName, FILE_READ);
-            md5Checker.begin();
-            md5Checker.addStream(fileMD5, fileMD5.size());
-            md5Checker.calculate();
-            fileMD5.close();
-
-            success = strcmp(otaMD5, md5Checker.toString().c_str()) == 0;
-
-            onMD5Check(success);
-        }
-        else
-        {
-            success = true;
         }
     }
 
-    // End the HTTP request
+    bool sizeOk = (expected == 0) || (written == expected);
+    bool endOk = Update.end(true);
     http.end();
 
-    return success;
+    if (!sizeOk || !endOk || !Update.isFinished())
+    {
+        return -4;
+    }
+
+    return 0;
 }
 
 #endif

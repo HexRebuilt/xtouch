@@ -1,0 +1,298 @@
+# XTouch 2.8 — Feature-Parity, HA Integration & SD-less Plan
+
+Status: proposal for sign-off. No feature code written yet; only build fixes.
+
+---
+
+## 1. Baseline (done)
+
+The clone now builds cleanly from a fresh checkout.
+
+Fixes applied to reach a green build:
+
+- `platformio.ini`: pinned `platform = espressif32@6.9.0` (the floating
+  `espressif32` pulled an ESP32 core whose `WebServer` needs `WiFiServer.h`,
+  and whose compiler treats the existing warnings as errors).
+- Removed `FS`, `SD`, `ESPAsyncWebServer` from `lib_deps` (unused; the async
+  web server dragged in the broken `WebServer` library).
+- `src/ui/components/ui_comp_homecomponent.c`: added the missing `default`
+  return in `printingLevelToIndex` (was `-Werror=return-type`).
+- `src/ui/ui_events.c`: `onTemperatureNozzle(int32_t)` → `(int)` to match its
+  declaration.
+- `src/xtouch/net.h`: include `WiFiClientSecure.h` (used by the HTTPS download
+  path).
+- `resources/lv_conf.h` and `resources/User_Setup.h` must be copied into
+  `.pio/libdeps/esp32dev/` before the first build (documented; will be
+  automated with a pre-build step so a fresh clone builds without manual copy).
+- `scripts/post-build.py`: writes release artifacts to repo-local `dist/`
+  instead of `../xtouch-bin/`, resolves `esptool` from the PlatformIO
+  toolchain, and only bumps `version.json` when `XTOUCH_BUMP_VERSION=1`.
+
+Current size (release, `min_spiffs.csv`):
+
+| Resource | Used | Total | Free |
+|---|---|---|---|
+| Flash (app0) | 1,580,629 B (80.4%) | 1,966,080 B | **385,451 B (~376 KB)** |
+| RAM (static) | 108,412 B (33.1%) | 327,680 B | **219,268 B (~214 KB)** |
+| FS (`spiffs` part) | — | 131,072 B (128 KB) | 128 KB |
+
+Hardware: ESP32-2432S028R, classic ESP32, **4 MB flash, ~320 KB RAM, no PSRAM**,
+240×320 TFT, XPT2046 touch.
+
+---
+
+## 2. The two hard constraints
+
+Everything below is shaped by these:
+
+1. **Flash is nearly full.** ~376 KB headroom on the current partition. Any
+   meaningful feature set needs either aggressive pruning or a partition change.
+2. **No PSRAM.** LVGL already reserves 28 KB (`LV_MEM_SIZE`). A TLS server plus
+   async networking plus LVGL must fit in ~214 KB of static-free RAM.
+
+### 2.1 Partition decision (needs sign-off)
+
+`min_spiffs.csv` gives two 1.875 MB OTA slots and a 128 KB FS. Two viable paths:
+
+- **A — Keep OTA (recommended for "retain all functionality").** Stay on
+  `min_spiffs`, keep the app under ~1.85 MB by pruning (see §2.2), store only
+  JSON in the 128 KB FS. In-device OTA keeps working.
+- **B — Full feature set (no in-device OTA).** Switch to `huge_app.csv`
+  (~3 MB app, ~0.9 MB FS) or a custom single-app table. More room for
+  multi-printer, Klipper, previews, material DB — but in-device OTA is lost;
+  updates go through USB / web flasher only.
+
+A hybrid is possible: ship **two build environments** — `xtouch28-ota`
+(compact, path A) and `xtouch28-full` (path B) — from the same sources behind
+`build_flags` feature switches.
+
+### 2.2 Flash pruning candidates (to buy room under path A)
+
+- `src/xtouch/bbl/bbl-errors.c` is a generated error database compiled into the
+  image. Measure its size; if large, move to FS or trim to codes actually
+  surfaced.
+- Unused LVGL fonts/widgets: only `MONTSERRAT_14` and `_28` are enabled today —
+  keep it that way; enable `LV_USE_QRCODE` (small) but avoid extra fonts.
+- Compile-time feature flags so disabled modules cost zero flash.
+
+---
+
+## 3. Gap analysis: 2.8 today vs 5" Pro
+
+Sources: public repo (`src/devices/2.8` only) and archived `xperiments.in/xtouch-pro`.
+
+| Capability | 5" Pro | 2.8 today | Target here | Feasible on 2.8? |
+|---|---|---|---|---|
+| Local Bambu printer control | yes | yes (`mqtt.h`, `device.h`) | keep | yes |
+| Bambu Cloud printers | up to 10 | no (develop branch has login/pair) | optional, 1–3 | partial (RAM/flash) |
+| Multi-printer (local) | up to 10 | 1 | 3–5 | yes with refactor |
+| Klipper printers | up to 10 | no | phase 6, optional | yes, large effort |
+| AMS status | full | presence + active tray | keep | yes |
+| AMS per-slot filament editing | full | **none** | full, multi-AMS | **yes** |
+| Custom material presets | yes | no | yes (JSON DB) | yes |
+| Temp / fan profiles | yes | no | yes | yes |
+| Skip objects | yes | no | yes (MQTT) | yes |
+| Preview images | yes | no | optional | tight (no PSRAM) |
+| HA direct integration | n/a | no | **yes** | yes |
+| Bambuddy | n/a | no | **yes** | yes |
+| SD card | not required | **required at boot** | **removed** | yes (128 KB FS + NVS) |
+| AP provisioning + QR | n/a | no | **yes** | yes |
+| HTTPS config portal | n/a | no | **yes** | tight but yes |
+
+Note: ESPHome is **not** an option — this is an Arduino/C++ firmware, not an
+ESPHome YAML project. The correct flashing paths are USB and the browser
+**ESP Web Tools** flasher (§7).
+
+---
+
+## 4. Architecture changes
+
+### 4.1 Storage abstraction (remove SD)
+
+Today every config/settings/touch/OTA artifact lives on `SD`
+(`filesystem.h`, `paths.h`, `settings.h`, `sdcard.h`, `net.h`, `firmware.h`).
+Boot hard-loops until an SD card mounts (`main.cpp` → `xtouch_sdcard_setup`).
+
+Plan:
+
+- Introduce `src/xtouch/storage.h` with a thin API over **LittleFS**
+  (`xtouch_fs_read/write/exists/remove`, `xtouch_fs_json_read/write`).
+- Migrate: `config.json`, settings, touch calibration, cloud cache → LittleFS.
+  These are all small (KB), so the 128 KB partition is sufficient.
+- Small scalars (TFT flip, brightness, calibration magic) → **NVS**
+  (`Preferences`), which survives OTA and is more robust than a file.
+- OTA download: stream directly into `Update` (no SD staging file), verify MD5
+  on the fly.
+- `main.cpp`: remove the SD hard-loop; boot from LittleFS, and if LittleFS is
+  empty, enter provisioning (§6).
+- Keep an optional SD path behind a flag for users who still want it.
+
+Note: `platformio.ini` says `board_build.filesystem = littlefs` but the code
+uses `SPIFFS`. Standardize on **LittleFS** (mounts the `spiffs`-subtype
+partition fine) and drop `SPIFFS` calls.
+
+Files: `storage.h` (new), `filesystem.h`, `paths.h`, `settings.h`, `sdcard.h`,
+`net.h`, `firmware.h`, `eeprom.h`, `main.cpp`, `devices/2.8/touch.h`.
+
+### 4.2 Data-source abstraction (printer / HA / Bambuddy)
+
+Today `mqtt.h` talks directly to one printer as `bblp` + access code, parsing
+`push_status` into `bambuStatus`.
+
+Plan: a `DataSource` interface with three implementations, all writing into the
+same `bambuStatus` + a new AMS model:
+
+- **PrinterLocal** (existing): direct printer MQTT.
+- **HomeAssistantMQTT**: subscribe to the user's HA broker; map HA entity topics
+  (or a documented topic contract) → `bambuStatus`. Configurable host, port,
+  user, pass, base topic. This is the "pull data from the MQTT channel" option.
+- **BambuddyREST**: poll Bambuddy HTTP API for status; POST commands back.
+  Configurable base URL + API key. (Bambuddy also publishes MQTT; support its
+  topic contract as a variant.)
+
+UI: a Settings → Data Source screen to pick source and enter credentials,
+persisted in LittleFS.
+
+Files: `src/xtouch/datasource/` (new), `mqtt.h` (refactor into PrinterLocal),
+`config.h`, `settings.h`, new settings screen.
+
+### 4.3 Full AMS model + editing
+
+Today `types.h` stores only `m_ams_id` / `m_tray_id` / status bits — no per-slot
+filament data, and `ams.c` only parses `tray_now`/status.
+
+Plan:
+
+- Extend `types.h` with `XTouchAmsUnit[]` → `XTouchAmsTray[]`:
+  `tray_type`, `tray_color` (RRGGBBAA), `tray_info_idx`, `nozzle_temp_min/max`,
+  `remain`, `exist`, per unit `id`, `humidity`, `temp`.
+- Parse the `ams` array from `push_status` (multiple units, each `tray[]`).
+- Add `xtouch_device_set_ams_filament(ams_id, tray_id, tray_type, color,
+  tray_info_idx, temp_min, temp_max)` emitting the `ams_filament_setting`
+  command (verified payload shape below).
+- UI (240×320): AMS slot grid → tap slot → edit sheet (type picker, colour,
+  temp min/max, preset picker) → apply. Scroll for multi-AMS.
+- Preset list: built-in Bambu/Generic presets as a JSON table in LittleFS;
+  custom presets editable on-device or via the web portal.
+
+Verified command shape:
+
+```json
+{"print":{"sequence_id":"0","command":"ams_filament_setting",
+ "ams_id":0,"tray_id":0,"tray_info_idx":"GFL99","tray_color":"FF0000FF",
+ "nozzle_temp_min":190,"nozzle_temp_max":230,"tray_type":"PLA"}}
+```
+
+Files: `types.h`, `ams.c`, `device.h`, `mqtt.h`, `ui/components/ui_comp_filamentcomponent.c`,
+new `ui/components/ui_comp_amsedit.c`, `ui/screens/ui_filamentScreen.c`,
+`ui_msgs.h`, `ui_loaders.c`.
+
+### 4.4 Provisioning (no WiFi → AP + QR + HTTPS)
+
+Boot logic: if no valid WiFi config in LittleFS → start SoftAP.
+
+- SSID: `XTouch-XXXX` (last MAC bytes). Password: generated, stored in NVS.
+- On-screen: SSID, password, and a **QR code** encoding
+  `WIFI:T:WPA;S:<ssid>;P:<pass>;;` so phones join in one scan. Enable
+  `LV_USE_QRCODE` in `lv_conf.h` (currently `0`).
+- Captive portal page over **HTTPS** with a self-signed certificate:
+  - Ship a per-build self-signed cert/key pair in firmware (simple, unique per
+    build not per device), **or**
+  - Generate a per-device cert at first boot with mbedTLS and store in NVS
+    (better; ~1–3 s one-time cost, more code).
+  - Page collects SSID/password → writes LittleFS → reboot into normal mode.
+- Use a TLS-capable server sized for no-PSRAM (single concurrent client). If
+  full async TLS is too heavy, use the synchronous `WiFiServerSecure`-based
+  server during provisioning only, with LVGL in a reduced mode.
+
+Files: `src/xtouch/provisioning.h` (new), `connection.h`, `main.cpp`,
+`ui/screens/ui_provisioningScreen.c` (new), `lv_conf.h`.
+
+---
+
+## 5. Phased plan (each phase is independently shippable)
+
+### Phase 1 — Storage foundation + SD removal
+- `storage.h` over LittleFS + NVS; migrate config/settings/touch/cloud.
+- Remove SD hard-loop; OTA streams to `Update`.
+- Acceptance: boots and runs with **no SD card**; settings survive reboot and
+  OTA; `pio run` still green.
+- Files: §4.1.
+
+### Phase 2 — Full AMS editing (multi-AMS)
+- AMS model + `ams` array parsing + `ams_filament_setting` + edit UI + presets.
+- Acceptance: set type/colour/temps on any slot of any AMS unit from the 2.8
+  screen; printer reflects it; multiple AMS units listed and editable.
+- Files: §4.3.
+
+### Phase 3 — Data-source abstraction + HA MQTT + Bambuddy
+- `DataSource` interface; refactor PrinterLocal; add HA MQTT and Bambuddy REST;
+  Settings UI to choose + configure.
+- Acceptance: status/AMS render from each source; commands route to the active
+  source; credentials persist.
+- Files: §4.2.
+
+### Phase 4 — AP provisioning + HTTPS + QR
+- SoftAP fallback, on-screen QR, HTTPS config portal, credential capture.
+- Acceptance: fresh device with no config shows QR; phone joins and submits
+  WiFi; device reboots online; HTTPS page served with self-signed cert.
+- Files: §4.4.
+
+### Phase 5 — Flashing & delivery
+- Auto-copy `lv_conf.h`/`User_Setup.h` in pre-build (fresh-clone builds).
+- GitHub Actions: build `xtouch28-ota` + `xtouch28-full`, publish `dist/` to
+  GitHub Pages with an **ESP Web Tools** page (`manifest.json` already produced).
+- Acceptance: one-click browser flash from the Pages URL; CI builds both envs.
+- Files: `scripts/pre-build.py`, `.github/workflows/`, `webflash/` (new).
+
+### Phase 6 — Pro extras (optional, prioritized after sign-off)
+- Skip objects (MQTT `skip_objects`), temp/fan profiles, custom material presets,
+  multi-printer (3–5), Bambu Cloud (reuse develop branch), Klipper (Moonraker).
+- Each behind a build flag; path B (no OTA) if flash demands it.
+
+---
+
+## 6. Risks
+
+- **Flash ceiling**: path A caps added features; path B loses OTA. Mitigation:
+  dual build environments.
+- **RAM / TLS**: HTTPS + async + LVGL on 214 KB free is tight. Mitigation:
+  provisioning-only synchronous TLS, single client, reduced LVGL.
+- **Self-signed cert UX**: browsers warn; document the bypass and/or generate
+  per-device certs.
+- **Bambuddy/HA topic contracts** may differ by version; pin to documented
+  topics and make them configurable.
+- **Cloud/Klipper scope** is large; treat as phase 6.
+
+---
+
+## 7. Flashing (ESPHome clarification)
+
+ESPHome cannot build this firmware. The supported paths are:
+
+1. **USB** via PlatformIO (`pio run -t upload`) or `esptool`.
+2. **Browser** via ESP Web Tools using `dist/webusb/webusb.manifest.json` +
+   `xtouch.web.<version>.bin` — hostable on GitHub Pages and embeddable in a
+   Home Assistant dashboard (iframe / local page). This satisfies "Git-hosted
+   webpage to flash".
+
+---
+
+## 8. Decisions (locked)
+
+1. Partition strategy: **both build variants if space allows** — `xtouch28-ota`
+   (compact, keeps in-device OTA) and `xtouch28-full` (large single app, no
+   OTA). Same sources behind feature flags. If the compact variant cannot hold
+   a feature, that feature is `full`-only and documented as such.
+2. Data sources: **both in Phase 3** — DataSource abstraction, then HA MQTT and
+   Bambuddy REST, selectable in settings.
+3. HTTPS cert: **per-device generated** at first boot with mbedTLS, stored in
+   NVS.
+4. Klipper: **in scope, Phase 6** (Moonraker), `full` build only.
+
+### Immediate execution order
+
+Phase 1 (storage foundation + SD removal) starts now. Phase 1 must keep a green
+build and working local printer control at every step; HA/Bambuddy reconnection
+is re-validated after each storage change.
+

@@ -2,10 +2,9 @@
 #define _XLCD_FIRMWARE
 
 #include <Arduino.h>
+#include <ArduinoJson.h>
 #include <Update.h>
-#include <SD.h>
 #include <stdio.h>
-// #include <semver.h>
 
 struct SemVer
 {
@@ -71,14 +70,15 @@ bool xtouch_firmware_semverNeedsUpdate(const char *compare)
     return false;
 }
 
-void xtouch_firmware_onProgress(size_t currSize, size_t totalSize)
+void xtouch_firmware_onProgress(int progress)
 {
-    int16_t progress = (currSize * 100) / totalSize;
     lv_label_set_text_fmt(introScreenCaption, LV_SYMBOL_CHARGE " Updating %d%%", progress);
     lv_timer_handler();
     lv_task_handler();
 }
 
+// Downloads and flashes an OTA update directly into the inactive app partition,
+// then reboots. The image is never staged on the data partition.
 void xtouch_firmware_checkOnlineFirmwareUpdate(void)
 {
     if (!xTouchConfig.xTouchOTAEnabled)
@@ -90,134 +90,70 @@ void xtouch_firmware_checkOnlineFirmwareUpdate(void)
     lv_timer_handler();
     lv_task_handler();
 
-    bool hasOTAConfigFile = downloadFileToSDCard(xtouch_paths_firmware_ota_file, xtouch_paths_firmware_ota_json);
-
-    if (hasOTAConfigFile)
-    {
-
-        DynamicJsonDocument doc = xtouch_filesystem_readJson(SD, xtouch_paths_firmware_ota_json);
-        if (xtouch_firmware_semverNeedsUpdate(doc["version"]))
-        {
-
-            lv_label_set_text_fmt(introScreenCaption, LV_SYMBOL_CHARGE " Downloading Update %d%%", 0);
-            lv_timer_handler();
-            lv_task_handler();
-
-            bool xtouch_firmware_hasFirmwareUpdate = downloadFileToSDCard(
-                doc["url"],
-                xtouch_paths_firmware_ota_fw,
-                [](int progress)
-                {
-                    lv_label_set_text_fmt(introScreenCaption, LV_SYMBOL_CHARGE " Downloading Update %d%%", progress);
-                    lv_timer_handler();
-                    lv_task_handler();
-                },
-                [](int state)
-                {
-                    switch (state)
-                    {
-                    case -1:
-                        lv_label_set_text(introScreenCaption, LV_SYMBOL_CHARGE " Verifying Update");
-                        break;
-                    case 0:
-                        lv_label_set_text(introScreenCaption, LV_SYMBOL_CHARGE " Invalid Update MD5");
-                        break;
-                    case 1:
-                        lv_label_set_text(introScreenCaption, LV_SYMBOL_CHARGE " Update Verified");
-                        break;
-                    }
-                    lv_timer_handler();
-                    lv_task_handler();
-                },
-                doc["md5"]);
-
-            if (xtouch_firmware_hasFirmwareUpdate)
-            {
-                lv_label_set_text(introScreenCaption, LV_SYMBOL_OK " Update downloaded");
-                lv_timer_handler();
-                lv_task_handler();
-                delay(3000);
-                ESP.restart();
-            }
-            else
-            {
-                lv_label_set_text_fmt(introScreenCaption, LV_SYMBOL_WARNING " Failed to download update. Retry (%d/%d)", xtouch_firmware_updateDownloadRetries + 1, XTOUCH_FIRMWARE_DOWNLOAD_RETRIES);
-                lv_timer_handler();
-                lv_task_handler();
-                delay(32);
-                lv_timer_handler();
-                lv_task_handler();
-                delay(3000);
-                xtouch_firmware_updateDownloadRetries++;
-                if (xtouch_firmware_updateDownloadRetries == XTOUCH_FIRMWARE_DOWNLOAD_RETRIES)
-                {
-                    // we are unable to download correctly the file
-                    // disable OTA to be able to boot
-                    xTouchConfig.xTouchOTAEnabled = false;
-                    xtouch_settings_save();
-                    xtouch_filesystem_deleteFile(SD, xtouch_paths_firmware_ota_fw);
-                    xtouch_filesystem_deleteFile(SD, xtouch_paths_firmware_ota_json);
-                    ESP.restart();
-                }
-                else
-                {
-                    xtouch_firmware_checkOnlineFirmwareUpdate();
-                }
-            }
-        }
-        else
-        {
-            xtouch_filesystem_deleteFile(SD, xtouch_paths_firmware_ota_json);
-        }
-    }
-    else
+    String otaJson;
+    if (!xtouch_net_get_string(xtouch_paths_firmware_ota_file, otaJson))
     {
         lv_label_set_text(introScreenCaption, LV_SYMBOL_WARNING " Failed to download update");
         lv_timer_handler();
         lv_task_handler();
         delay(3000);
+        return;
     }
-}
 
-void xtouch_firmware_checkFirmwareUpdate(void)
-{
-
-    if (xtouch_filesystem_exist(SD, xtouch_paths_firmware_ota_fw))
+    DynamicJsonDocument doc(1024);
+    if (deserializeJson(doc, otaJson) != DeserializationError::Ok)
     {
-        DynamicJsonDocument doc = xtouch_filesystem_readJson(SD, xtouch_paths_firmware_ota_json);
-        File firmware = xtouch_filesystem_open(SD, xtouch_paths_firmware_ota_fw);
-        Update.onProgress(xtouch_firmware_onProgress);
-        Update.begin(firmware.size(), U_FLASH);
-        if (doc.containsKey("md5"))
-        {
-            Update.setMD5(doc["md5"]);
-        }
-        Update.writeStream(firmware);
-        bool updateSucceeded = Update.end();
-        firmware.close();
+        lv_label_set_text(introScreenCaption, LV_SYMBOL_WARNING " Invalid OTA manifest");
+        lv_timer_handler();
+        lv_task_handler();
+        delay(3000);
+        return;
+    }
 
-        if (updateSucceeded)
-        {
-            lv_label_set_text(introScreenCaption, LV_SYMBOL_OK " Update finished");
-            lv_timer_handler();
-            lv_task_handler();
-        }
-        else
-        {
-            lv_label_set_text(introScreenCaption, LV_SYMBOL_WARNING " Update error");
-            lv_timer_handler();
-            lv_task_handler();
-            delay(3000);
-            lv_label_set_text(introScreenCaption, LV_SYMBOL_TRASH " Deleting firmware file");
-            lv_timer_handler();
-            lv_task_handler();
-        }
+    const char *version = doc["version"] | "";
+    if (version[0] == '\0' || !xtouch_firmware_semverNeedsUpdate(version))
+    {
+        return;
+    }
 
-        xtouch_filesystem_deleteFile(SD, xtouch_paths_firmware_ota_json);
-        xtouch_filesystem_deleteFile(SD, xtouch_paths_firmware_ota_fw);
+    lv_label_set_text_fmt(introScreenCaption, LV_SYMBOL_CHARGE " Downloading Update %d%%", 0);
+    lv_timer_handler();
+    lv_task_handler();
 
+    const char *url = doc["url"] | "";
+    const char *md5 = doc["md5"] | "";
+    int result = xtouch_net_install_firmware(url, md5, xtouch_firmware_onProgress);
+
+    if (result == 0)
+    {
+        lv_label_set_text(introScreenCaption, LV_SYMBOL_OK " Update installed, rebooting");
+        lv_timer_handler();
+        lv_task_handler();
         delay(2000);
         ESP.restart();
+        return;
     }
+
+    lv_label_set_text_fmt(introScreenCaption, LV_SYMBOL_WARNING " Failed to install update. Retry (%d/%d)",
+                          xtouch_firmware_updateDownloadRetries + 1, XTOUCH_FIRMWARE_DOWNLOAD_RETRIES);
+    lv_timer_handler();
+    lv_task_handler();
+    delay(3000);
+
+    xtouch_firmware_updateDownloadRetries++;
+    if (xtouch_firmware_updateDownloadRetries >= XTOUCH_FIRMWARE_DOWNLOAD_RETRIES)
+    {
+        // Repeated failures: disable OTA so the device can always boot.
+        xTouchConfig.xTouchOTAEnabled = false;
+        xtouch_settings_save();
+        lv_label_set_text(introScreenCaption, LV_SYMBOL_WARNING " OTA disabled after repeated failures");
+        lv_timer_handler();
+        lv_task_handler();
+        delay(3000);
+        return;
+    }
+
+    xtouch_firmware_checkOnlineFirmwareUpdate();
 }
+
 #endif

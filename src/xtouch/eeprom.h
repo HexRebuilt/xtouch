@@ -1,55 +1,71 @@
 #ifndef _XLCD_EEPROM
 #define _XLCD_EEPROM
 
-#define XTOUCH_EEPROM_SIZE 12
+// Small persistent scalars (e.g. TFT flip) live in NVS rather than a file:
+// they survive a filesystem reformat and cost no data-partition space.
 
-#include <EEPROM.h>
-#include "SPIFFS.h"
+#include <Arduino.h>
+#include <Preferences.h>
+#include "debug.h"
+
+#define XTOUCH_EEPROM_SIZE 12
 
 #define XTOUCH_EEPROM_POS_TFTFLIP 0
 
+#define XTOUCH_EEPROM_NAMESPACE "xtouch"
+
 void xtouch_eeprom_setup()
 {
-    SPIFFS.begin(true);
-    delay(200);
-
-    if (!SPIFFS.exists(xtouch_paths_eeprom))
+    Preferences preferences;
+    if (preferences.begin(XTOUCH_EEPROM_NAMESPACE, true))
     {
-        byte inputBuffer[XTOUCH_EEPROM_SIZE];
-        const uint8_t *outputBuffer = inputBuffer;
-
-        for (int i = 0; i < XTOUCH_EEPROM_SIZE; i++)
-        {
-            inputBuffer[i] = 0;
-        }
-
-        File eepromFile = SPIFFS.open(xtouch_paths_eeprom, "w+");
-        eepromFile.write(outputBuffer, XTOUCH_EEPROM_SIZE);
-        eepromFile.close();
+        preferences.clear();
+        preferences.end();
+    }
+    else
+    {
+        ConsoleError.println("[XTouch][EEPROM] NVS namespace unavailable");
     }
 }
 
 void xtouch_eeprom_write(int address, byte value)
 {
-    byte inputBuffer[XTOUCH_EEPROM_SIZE];
-    const uint8_t *outputBuffer = inputBuffer;
+    if (address < 0 || address >= XTOUCH_EEPROM_SIZE)
+    {
+        return;
+    }
 
-    File eepromFile = SPIFFS.open(xtouch_paths_eeprom, "w+");
-    eepromFile.read(inputBuffer, XTOUCH_EEPROM_SIZE);
-    inputBuffer[address] = value;
-    eepromFile.write(outputBuffer, XTOUCH_EEPROM_SIZE);
+    Preferences preferences;
+    if (!preferences.begin(XTOUCH_EEPROM_NAMESPACE, false))
+    {
+        ConsoleError.println("[XTouch][EEPROM] NVS write failed");
+        return;
+    }
 
-    eepromFile.close();
+    char key[8];
+    snprintf(key, sizeof(key), "v%d", address);
+    preferences.putUChar(key, value);
+    preferences.end();
 }
 
 uint8_t xtouch_eeprom_read(int address)
 {
-    byte inputBuffer[XTOUCH_EEPROM_SIZE];
-    File eepromFile = SPIFFS.open(xtouch_paths_eeprom, FILE_READ);
+    if (address < 0 || address >= XTOUCH_EEPROM_SIZE)
+    {
+        return 0;
+    }
 
-    eepromFile.read(inputBuffer, XTOUCH_EEPROM_SIZE);
-    uint8_t result = inputBuffer[address];
-    eepromFile.close();
+    Preferences preferences;
+    if (!preferences.begin(XTOUCH_EEPROM_NAMESPACE, true))
+    {
+        ConsoleError.println("[XTouch][EEPROM] NVS read failed");
+        return 0;
+    }
+
+    char key[8];
+    snprintf(key, sizeof(key), "v%d", address);
+    uint8_t result = preferences.getUChar(key, 0);
+    preferences.end();
 
     return result;
 }

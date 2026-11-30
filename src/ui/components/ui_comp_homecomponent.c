@@ -223,6 +223,8 @@ int printingLevelToIndex(int lvl)
         return 2;
     case XTOUCH_SPEED_LEVEL_RAMPAGE:
         return 3;
+    default:
+        return 1;
     }
 }
 

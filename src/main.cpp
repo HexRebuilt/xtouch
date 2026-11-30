@@ -9,7 +9,7 @@
 #include "xtouch/globals.h"
 #include "xtouch/filesystem.h"
 #include "ui/ui.h"
-#include "xtouch/sdcard.h"
+#include "xtouch/storage.h"
 #include "xtouch/hms.h"
 
 #if defined(__XTOUCH_SCREEN_28__)
@@ -41,16 +41,17 @@ void setup()
 
   xtouch_eeprom_setup();
   xtouch_globals_init();
+
+  // Mount the internal filesystem before anything reads config or settings.
+  while (!xtouch_storage_setup())
+    ;
+
   xtouch_screen_setup();
   xtouch_intro_show();
-  while (!xtouch_sdcard_setup())
-    ;
 
   xtouch_coldboot_check();
 
   xtouch_settings_loadSettings();
-
-  xtouch_firmware_checkFirmwareUpdate();
 
   xtouch_touch_setup();
 

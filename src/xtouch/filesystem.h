@@ -2,7 +2,7 @@
 #define _XLCD_SD
 
 #include "FS.h"
-#include "SD.h"
+#include <LittleFS.h>
 #include <ArduinoJson.h>
 #include <Arduino.h>
 
@@ -23,7 +23,7 @@ bool xtouch_filesystem_deleteFile(fs::FS &fs, const char *path)
 
 bool xtouch_filesystem_mkdir(fs::FS &fs, const char *path)
 {
-    if (!xtouch_filesystem_exist(SD, path))
+    if (!fs.exists(path))
     {
         return fs.mkdir(path);
     }
