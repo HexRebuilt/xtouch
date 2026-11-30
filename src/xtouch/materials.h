@@ -72,8 +72,8 @@ void xtouch_materials_clear_remote(void);
 // unreachable.
 int xtouch_materials_refresh_remote(void);
 
-// Stores the address of the remote source and persists the settings.
-void xtouch_materials_set_source_url(const char *url);
+// Stores the address and the key of the remote source and persists them.
+void xtouch_materials_set_source(const char *url, const char *key);
 
 #ifdef __cplusplus
 } /*extern "C"*/

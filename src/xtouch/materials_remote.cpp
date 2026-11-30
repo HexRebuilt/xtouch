@@ -21,7 +21,7 @@ extern "C" int xtouch_materials_refresh_remote(void)
     return xtouch_materials_refresh_bambuddy(xTouchConfig.xTouchBambuddyUrl, xTouchConfig.xTouchBambuddyApiKey);
 }
 
-extern "C" void xtouch_materials_set_source_url(const char *url)
+extern "C" void xtouch_materials_set_source(const char *url, const char *key)
 {
     if (url == NULL)
     {
@@ -31,6 +31,16 @@ extern "C" void xtouch_materials_set_source_url(const char *url)
     {
         strncpy(xTouchConfig.xTouchBambuddyUrl, url, sizeof(xTouchConfig.xTouchBambuddyUrl) - 1);
         xTouchConfig.xTouchBambuddyUrl[sizeof(xTouchConfig.xTouchBambuddyUrl) - 1] = '\0';
+    }
+
+    if (key == NULL)
+    {
+        xTouchConfig.xTouchBambuddyApiKey[0] = '\0';
+    }
+    else
+    {
+        strncpy(xTouchConfig.xTouchBambuddyApiKey, key, sizeof(xTouchConfig.xTouchBambuddyApiKey) - 1);
+        xTouchConfig.xTouchBambuddyApiKey[sizeof(xTouchConfig.xTouchBambuddyApiKey) - 1] = '\0';
     }
 
     // The settings file holds more than the source address, so it is read,

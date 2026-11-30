@@ -57,8 +57,9 @@ static int ui_amsFilter = -1;
 static int ui_amsPage = 0;
 static int ui_amsManagerPage = 0;
 
-// Material library filter types, rebuilt whenever the picker opens.
-static const char *ui_amsFilterTypes[12];
+// Material library filter types, rebuilt whenever the picker opens. They are
+// copies, because the library store may change underneath them.
+static char ui_amsFilterTypes[12][XTOUCH_MATERIAL_TYPE_MAX];
 static int ui_amsFilterTypeCount = 0;
 
 // Form state of the custom material.
@@ -279,7 +280,8 @@ static void ui_amsEditor_onChooseClicked(lv_event_t *e)
         }
         if (!known)
         {
-            ui_amsFilterTypes[ui_amsFilterTypeCount++] = material->type;
+            ui_amsEditor_copy(ui_amsFilterTypes[ui_amsFilterTypeCount], XTOUCH_MATERIAL_TYPE_MAX, material->type);
+            ui_amsFilterTypeCount++;
         }
     }
 
@@ -532,7 +534,9 @@ static void ui_amsEditor_onSourceSaveClicked(lv_event_t *e)
 
     char address[64];
     snprintf(address, sizeof(address), "http://%s", host);
-    xtouch_materials_set_source_url(address);
+
+    const char *key = (ui_amsKeyInput != NULL) ? lv_textarea_get_text(ui_amsKeyInput) : "";
+    xtouch_materials_set_source(address, key);
 
     ui_amsView = UI_AMS_VIEW_MANAGER;
     ui_amsEditor_rebuild();
@@ -1147,6 +1151,12 @@ static void ui_amsEditor_rebuild(void)
     }
 
     lv_obj_clean(ui_amsContent);
+
+    // The keyboard belongs to the source view only.
+    if (ui_amsKeyboard != NULL && ui_amsView != UI_AMS_VIEW_SOURCE)
+    {
+        lv_obj_add_flag(ui_amsKeyboard, LV_OBJ_FLAG_HIDDEN);
+    }
 
     switch (ui_amsView)
     {
