@@ -7,9 +7,18 @@
 set -e
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-ARDUINO_JSON="$ROOT/.pio/libdeps/esp32dev/ArduinoJson/src"
 
-if [ ! -d "$ARDUINO_JSON" ]; then
+# The library of the firmware is found wherever the build put it. The name of
+# the build changes (there is more than one), the library does not.
+ARDUINO_JSON=""
+for candidate in "$ROOT"/.pio/libdeps/*/ArduinoJson/src; do
+    if [ -d "$candidate" ]; then
+        ARDUINO_JSON="$candidate"
+        break
+    fi
+done
+
+if [ -z "$ARDUINO_JSON" ]; then
     echo "ArduinoJson is not in the library dependencies yet. Run 'pio run' first." >&2
     exit 1
 fi
@@ -111,3 +120,7 @@ if command -v openssl > /dev/null 2>&1; then
     openssl pkey -in "$ROOT/test/native/out-key.pem" -noout -check
     echo "openssl accepted the certificate"
 fi
+
+# The list of the updates is written by a script of the build, so it has a
+# test of its own.
+python3 "$ROOT/test/native/ota_manifest_test.py"

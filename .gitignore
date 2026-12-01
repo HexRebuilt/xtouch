@@ -10,6 +10,8 @@ dist
 # disk, and the harness of the user interface writes the screens it draws.
 test/native/out-*
 test/host/ui/out
+test/host/ui/out-no-ota
+test/host/site/out
 
 # The library the host tests are built against. It is downloaded and built
 # by the script of the tests, so it is not part of the sources.

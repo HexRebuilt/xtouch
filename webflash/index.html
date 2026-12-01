@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>xTouch 2.8 — install the firmware</title>
+    <meta
+      name="description"
+      content="Install the firmware of the xTouch 2.8 display of your printer, straight from the browser. No tools, no files."
+    />
+
+    <!--
+      The button of the page. The version is pinned, so the page always
+      flashes with the same tool.
+    -->
+    <script
+      type="module"
+      src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"
+    ></script>
+
+    <style>
+      :root {
+        --space-1: 4px;
+        --space-2: 8px;
+        --space-3: 12px;
+        --space-4: 16px;
+        --space-5: 20px;
+        --space-6: 24px;
+        --space-8: 32px;
+        --space-10: 40px;
+        --space-12: 48px;
+        --space-16: 64px;
+
+        --text-display: clamp(2rem, 5vw, 3rem);
+        --text-h2: clamp(1.25rem, 2.5vw, 1.5rem);
+        --text-body: 1rem;
+        --text-body-sm: 0.875rem;
+        --text-caption: 0.8125rem;
+
+        --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
+          Roboto, Helvetica, Arial, sans-serif;
+
+        --bg: #000000;
+        --surface: #1c1c1e;
+        --surface-raised: #2c2c2e;
+        --border: rgba(255, 255, 255, 0.1);
+        --text: #ffffff;
+        --text-muted: #98989d;
+        --accent: #0a84ff;
+        --accent-hover: #409cff;
+        --warning: #ff9f0a;
+
+        --radius-md: 12px;
+        --radius-lg: 18px;
+        --radius-full: 999px;
+
+        --ease-out: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+        --duration-fast: 150ms;
+        --duration-normal: 250ms;
+
+        --shadow-lg: 0 18px 40px -12px rgba(0, 0, 0, 0.7);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font-sans);
+        font-size: var(--text-body);
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+        min-height: 100vh;
+      }
+
+      .page {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: var(--space-16) var(--space-6) var(--space-12);
+      }
+
+      .eyebrow {
+        font-size: var(--text-caption);
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+        margin: 0 0 var(--space-3);
+      }
+
+      h1 {
+        font-size: var(--text-display);
+        line-height: 1.1;
+        letter-spacing: -0.02em;
+        font-weight: 700;
+        margin: 0 0 var(--space-4);
+      }
+
+      .lead {
+        font-size: 1.125rem;
+        line-height: 1.55;
+        color: var(--text-muted);
+        max-width: 60ch;
+        margin: 0 0 var(--space-12);
+      }
+
+      .variants {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+        gap: var(--space-6);
+        margin-bottom: var(--space-12);
+      }
+
+      .variant {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        padding: var(--space-8);
+        display: flex;
+        flex-direction: column;
+        box-shadow: var(--shadow-lg);
+      }
+
+      .variant h2 {
+        font-size: var(--text-h2);
+        line-height: 1.25;
+        letter-spacing: -0.01em;
+        margin: 0 0 var(--space-2);
+      }
+
+      .variant p {
+        color: var(--text-muted);
+        margin: 0 0 var(--space-6);
+        flex: 1;
+      }
+
+      .tag {
+        display: inline-block;
+        align-self: flex-start;
+        background: var(--surface-raised);
+        color: var(--text-muted);
+        border-radius: var(--radius-full);
+        padding: var(--space-1) var(--space-3);
+        font-size: var(--text-caption);
+        font-weight: 500;
+        margin-bottom: var(--space-4);
+      }
+
+      .tag--accent {
+        background: rgba(10, 132, 255, 0.16);
+        color: var(--accent-hover);
+      }
+
+      /* The button of the tool. The tool lets the page give it a shape. */
+      esp-web-install-button {
+        display: block;
+      }
+
+      .button {
+        appearance: none;
+        border: 0;
+        width: 100%;
+        min-height: 48px;
+        padding: var(--space-3) var(--space-6);
+        border-radius: var(--radius-md);
+        background: var(--accent);
+        color: #ffffff;
+        font-family: inherit;
+        font-size: var(--text-body);
+        font-weight: 600;
+        cursor: pointer;
+        transition: background var(--duration-fast) var(--ease-out),
+          transform var(--duration-fast) var(--ease-out);
+      }
+
+      .button:hover {
+        background: var(--accent-hover);
+      }
+
+      .button:active {
+        transform: scale(0.98);
+      }
+
+      .button:focus-visible {
+        outline: 2px solid var(--accent-hover);
+        outline-offset: 3px;
+      }
+
+      .note {
+        font-size: var(--text-body-sm);
+        color: var(--text-muted);
+        margin: var(--space-4) 0 0;
+      }
+
+      .steps {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        padding: var(--space-8);
+        margin-bottom: var(--space-8);
+      }
+
+      .steps h2 {
+        font-size: var(--text-h2);
+        margin: 0 0 var(--space-6);
+        letter-spacing: -0.01em;
+      }
+
+      ol {
+        margin: 0;
+        padding-left: 1.25em;
+        color: var(--text-muted);
+      }
+
+      ol li {
+        margin-bottom: var(--space-3);
+        padding-left: var(--space-2);
+      }
+
+      ol li:last-child {
+        margin-bottom: 0;
+      }
+
+      ol strong {
+        color: var(--text);
+        font-weight: 600;
+      }
+
+      .warning {
+        color: var(--warning);
+      }
+
+      footer {
+        color: var(--text-muted);
+        font-size: var(--text-caption);
+        border-top: 1px solid var(--border);
+        padding-top: var(--space-6);
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2) var(--space-6);
+        justify-content: space-between;
+      }
+
+      code {
+        font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+        font-size: 0.9em;
+        background: var(--surface-raised);
+        padding: 2px 6px;
+        border-radius: 6px;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition-duration: 0.01ms !important;
+          animation-duration: 0.01ms !important;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <main class="page">
+      <p class="eyebrow">xTouch 2.8</p>
+      <h1>Install the firmware of your display.</h1>
+      <p class="lead">
+        The xTouch 2.8 is the small display that sits next to the controls of
+        a printer. The firmware is written to it from here, with the cable
+        that is already in the box. Nothing is installed on your computer and
+        no file is downloaded by hand.
+      </p>
+
+      <section class="variants">
+        <article class="variant">
+          <span class="tag tag--accent">Recommended</span>
+          <h2>Standard</h2>
+          <p>
+            The program of the device can update itself over the air, so the
+            display keeps up with the printer without a cable. Use this one
+            unless you have a reason not to.
+          </p>
+          <esp-web-install-button
+            manifest="xtouch28-ota/webusb/webusb.manifest.json"
+          >
+            <button slot="activate" class="button">
+              Install the standard version
+            </button>
+            <span slot="unsupported" class="note warning">
+              This browser cannot talk to the device. Use Chrome, Edge or
+              Opera on a computer.
+            </span>
+            <span slot="not-allowed" class="note warning">
+              The page has to be opened over <code>https://</code> for the
+              browser to allow it.
+            </span>
+          </esp-web-install-button>
+          <p class="note" id="version-ota">The version is read when the page opens.</p>
+        </article>
+
+        <article class="variant">
+          <span class="tag">More room</span>
+          <h2>Full</h2>
+          <p>
+            The same program with more room in the flash, for the features
+            that do not fit in the standard version. The device cannot update
+            itself with this one: it has to be written over the cable again.
+          </p>
+          <esp-web-install-button
+            manifest="xtouch28-full/webusb/webusb.manifest.json"
+          >
+            <button slot="activate" class="button">
+              Install the full version
+            </button>
+            <span slot="unsupported" class="note warning">
+              This browser cannot talk to the device. Use Chrome, Edge or
+              Opera on a computer.
+            </span>
+            <span slot="not-allowed" class="note warning">
+              The page has to be opened over <code>https://</code> for the
+              browser to allow it.
+            </span>
+          </esp-web-install-button>
+          <p class="note" id="version-full">The version is read when the page opens.</p>
+        </article>
+      </section>
+
+      <section class="steps">
+        <h2>How it goes</h2>
+        <ol>
+          <li>
+            Plug the <strong>USB cable</strong> of the display into the
+            computer. The light of the display comes on.
+          </li>
+          <li>
+            Press <strong>Install</strong> above and pick the port of the
+            display when the browser asks for it.
+          </li>
+          <li>
+            Wait for the bar to reach the end. The display restarts and shows
+            its own screen.
+          </li>
+          <li>
+            The first time, the display has no network yet. It opens one of
+            its own and shows the name, the password and a code on the
+            screen: join that network with a phone and the device takes over
+            the rest.
+          </li>
+        </ol>
+      </section>
+
+      <footer>
+        <span id="built">xTouch 2.8</span>
+        <span>The page needs Chrome, Edge or Opera, and an address that starts with https.</span>
+      </footer>
+    </main>
+
+    <script>
+      // The version of the firmware is read from the files of the build, so
+      // the page never shows a version that is not there.
+      const variants = [
+        ["xtouch28-ota", "version-ota"],
+        ["xtouch28-full", "version-full"],
+      ];
+
+      for (const [variant, element] of variants) {
+        const manifest = `${variant}/webusb/webusb.manifest.json`;
+
+        fetch(manifest)
+          .then((answer) => {
+            if (!answer.ok) {
+              throw new Error("no manifest");
+            }
+            return answer.json();
+          })
+          .then((found) => {
+            const target = document.getElementById(element);
+            if (target && found.version) {
+              target.textContent = `Version ${found.version}`;
+            }
+          })
+          .catch(() => {
+            const target = document.getElementById(element);
+            if (target) {
+              target.textContent = "The version of this build is not known.";
+            }
+          });
+      }
+    </script>
+  </body>
+</html>

@@ -595,6 +595,13 @@ lv_obj_t *ui_settingsComponent_create(lv_obj_t *comp_parent)
         lv_obj_add_state(ui_settings_otaSwitch, LV_STATE_CHECKED);
     }
 
+#if !XTOUCH_OTA_SUPPORTED
+    // This build has only one place for the program, so there is nowhere
+    // to put a new one. The row is taken off the screen instead of
+    // offering a switch that can never work.
+    lv_obj_add_flag(cui_settings_ota, LV_OBJ_FLAG_HIDDEN);
+#endif
+
     lv_obj_t *cui_reseDeviceButton;
     cui_reseDeviceButton = lv_label_create(cui_settingsComponent);
     lv_obj_set_width(cui_reseDeviceButton, lv_pct(100));

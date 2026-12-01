@@ -49,6 +49,7 @@ static void test_page(void)
     check(strstr(page, "name=\"accessCode\"") != NULL, "the form asks for the access code");
     check(strstr(page, "name=\"serial\"") != NULL, "the form asks for the serial number");
     check(strstr(page, "name=\"model\"") != NULL, "the form asks for the model");
+    check(strstr(page, "name=\"otaUrl\"") != NULL, "the form asks for the place of the updates");
     check(strstr(page, "method=\"POST\"") != NULL, "the form sends what the user typed");
     check(strstr(page, "action=\"/save\"") != NULL, "the form goes to the right place");
 

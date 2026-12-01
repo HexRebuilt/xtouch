@@ -108,7 +108,8 @@ static void test_form_get(void)
 static void test_build_config(void)
 {
     DynamicJsonDocument doc(1024);
-    xtouch_form_build_config("MyNet", "secret", "192.168.1.10", "12345678", "01S00C342600288", "P1P", doc);
+    xtouch_form_build_config("MyNet", "secret", "192.168.1.10", "12345678", "01S00C342600288", "P1P",
+                            "https://example.org/xtouch/ota.json", doc);
 
     checkString(doc["ssid"].as<const char *>(), "MyNet", "the network is in the document");
     checkString(doc["pwd"].as<const char *>(), "secret", "the password is in the document");
@@ -117,23 +118,36 @@ static void test_build_config(void)
     checkString(doc["mqtt"]["serialNumber"].as<const char *>(), "01S00C342600288", "the serial number is in the document");
     checkString(doc["mqtt"]["printerModel"].as<const char *>(), "P1P", "the printer model is in the document");
     check(doc["timeout"].as<int>() > 0, "the document carries a connection timeout");
+    checkString(doc["otaUrl"].as<const char *>(), "https://example.org/xtouch/ota.json",
+                "the place of the updates is in the document");
+
+    // Without a place of its own the device keeps the place it knows, so
+    // the document does not carry an empty one.
+    DynamicJsonDocument plain(1024);
+    xtouch_form_build_config("MyNet", "secret", NULL, NULL, NULL, NULL, "", plain);
+
+    check(!plain.containsKey("otaUrl"),
+          "an empty place of the updates is left out of the document");
 }
 
 static void test_read_config(void)
 {
     DynamicJsonDocument doc(1024);
-    xtouch_form_build_config("MyNet", "secret", "192.168.1.10", "12345678", "01S00C342600288", "P1P", doc);
+    xtouch_form_build_config("MyNet", "secret", "192.168.1.10", "12345678", "01S00C342600288", "P1P",
+                            "https://example.org/xtouch/ota.json", doc);
 
-    char ssid[32], password[32], host[32], accessCode[16], serial[32], model[32];
+    char ssid[32], password[32], host[32], accessCode[16], serial[32], model[32], otaUrl[64];
     memset(ssid, 0, sizeof(ssid));
     memset(password, 0, sizeof(password));
     memset(host, 0, sizeof(host));
     memset(accessCode, 0, sizeof(accessCode));
     memset(serial, 0, sizeof(serial));
     memset(model, 0, sizeof(model));
+    memset(otaUrl, 0, sizeof(otaUrl));
 
     check(xtouch_form_read_config(doc, ssid, sizeof(ssid), password, sizeof(password), host, sizeof(host),
-                                  accessCode, sizeof(accessCode), serial, sizeof(serial), model, sizeof(model)),
+                                  accessCode, sizeof(accessCode), serial, sizeof(serial), model, sizeof(model),
+                                  otaUrl, sizeof(otaUrl)),
           "a complete document is read");
     checkString(ssid, "MyNet", "the network survives the round trip");
     checkString(password, "secret", "the password survives the round trip");
@@ -141,11 +155,14 @@ static void test_read_config(void)
     checkString(accessCode, "12345678", "the access code survives the round trip");
     checkString(serial, "01S00C342600288", "the serial number survives the round trip");
     checkString(model, "P1P", "the printer model survives the round trip");
+    checkString(otaUrl, "https://example.org/xtouch/ota.json",
+                "the place of the updates survives the round trip");
 
     // A document without a network is not a configuration.
     DynamicJsonDocument empty(512);
     check(!xtouch_form_read_config(empty, ssid, sizeof(ssid), password, sizeof(password), host, sizeof(host),
-                                   accessCode, sizeof(accessCode), serial, sizeof(serial), model, sizeof(model)),
+                                   accessCode, sizeof(accessCode), serial, sizeof(serial), model, sizeof(model),
+                                  otaUrl, sizeof(otaUrl)),
           "a document without a network is refused");
 
     // A value that is too long is cut, not copied over the end.
@@ -157,7 +174,8 @@ static void test_read_config(void)
     memset(smallSsid, 0, sizeof(smallSsid));
     memset(smallPassword, 0, sizeof(smallPassword));
     check(xtouch_form_read_config(longDoc, smallSsid, sizeof(smallSsid), smallPassword, sizeof(smallPassword), host,
-                                  sizeof(host), accessCode, sizeof(accessCode), serial, sizeof(serial), model, sizeof(model)),
+                                  sizeof(host), accessCode, sizeof(accessCode), serial, sizeof(serial), model, sizeof(model),
+                                  otaUrl, sizeof(otaUrl)),
           "a document with a long network is read");
     check(strlen(smallSsid) == sizeof(smallSsid) - 1, "a long network is cut to the size of the field");
     checkString(smallSsid, "0123456", "the cut network keeps its first characters");

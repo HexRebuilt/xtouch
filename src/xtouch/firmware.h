@@ -54,6 +54,13 @@ bool isSemVerEqualTo(const SemVer &v1, const SemVer &v2)
 #define XTOUCH_FIRMWARE_DOWNLOAD_RETRIES 5
 byte xtouch_firmware_updateDownloadRetries = 0;
 
+// Whether this build can update itself over the air. Only the build with
+// two places for the program can: the other one has no place to put the
+// new program in.
+#ifndef XTOUCH_OTA_SUPPORTED
+#define XTOUCH_OTA_SUPPORTED 1
+#endif
+
 bool xtouch_firmware_semverNeedsUpdate(const char *compare)
 {
     SemVer version1, version2;
@@ -81,6 +88,11 @@ void xtouch_firmware_onProgress(int progress)
 // then reboots. The image is never staged on the data partition.
 void xtouch_firmware_checkOnlineFirmwareUpdate(void)
 {
+#if !XTOUCH_OTA_SUPPORTED
+    // This build has only one place for the program, so there is nowhere
+    // to put a new one. The switch in the settings is not there either.
+    return;
+#else
     if (!xTouchConfig.xTouchOTAEnabled)
     {
         return;
@@ -91,7 +103,15 @@ void xtouch_firmware_checkOnlineFirmwareUpdate(void)
     lv_task_handler();
 
     String otaJson;
-    if (!xtouch_net_get_string(xtouch_paths_firmware_ota_file, otaJson))
+
+    // The place where the device looks for its updates. It is the place the
+    // configuration says, or the place the device knows when the
+    // configuration says nothing.
+    const char *otaUrl = xTouchConfig.xTouchOtaUrl[0] != '\0'
+                             ? xTouchConfig.xTouchOtaUrl
+                             : xtouch_paths_firmware_ota_file;
+
+    if (!xtouch_net_get_string(otaUrl, otaJson))
     {
         lv_label_set_text(introScreenCaption, LV_SYMBOL_WARNING " Failed to download update");
         lv_timer_handler();
@@ -154,6 +174,7 @@ void xtouch_firmware_checkOnlineFirmwareUpdate(void)
     }
 
     xtouch_firmware_checkOnlineFirmwareUpdate();
+#endif
 }
 
 #endif

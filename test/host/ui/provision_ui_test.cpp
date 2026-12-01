@@ -181,6 +181,23 @@ static lv_obj_t *findByText(lv_obj_t *parent, const char *text)
     return NULL;
 }
 
+// Whether the object can really be seen.
+//
+// An object inside a hidden object is not on the screen, even though the
+// hidden object itself carries the flag.
+static bool isReallyVisible(lv_obj_t *object)
+{
+    for (lv_obj_t *current = object; current != NULL; current = lv_obj_get_parent(current))
+    {
+        if (lv_obj_has_flag(current, LV_OBJ_FLAG_HIDDEN))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // The colour of a pixel of the screen.
 //
 // The code carries two colours in a small table of its own, so the pixel is
@@ -707,6 +724,19 @@ static void test_over_the_settings_screen(void)
     // The button that opens the portal has to be there.
     check(findByText(ui_settingsScreen, "Set up the network") != NULL,
           "the settings screen has the button that opens the portal");
+
+    // The switch for the updates is only there when the build can actually
+    // update itself over the air. A switch that could never work would be a
+    // promise the device cannot keep.
+    lv_obj_t *ota = findByText(ui_settingsScreen, "OTA Update");
+
+#if XTOUCH_OTA_SUPPORTED
+    check(ota != NULL && isReallyVisible(ota),
+          "the settings screen offers the update the device can do");
+#else
+    check(ota == NULL || !isReallyVisible(ota),
+          "the settings screen does not offer an update the device cannot do");
+#endif
 
     // The portal opens on top of it.
     harnessProvisionState = XTOUCH_PROVISION_RUNNING;

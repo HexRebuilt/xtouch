@@ -1,0 +1,158 @@
+name: Build and publish
+
+# The device is built, checked and published on every push. The page that
+# flashes the device is served from here as well, so the place where the
+# firmware is built and the place where it is offered are the same.
+
+on:
+  push:
+    branches: ["main", "develop", "feature/**"]
+  pull_request:
+    branches: ["main", "develop"]
+  workflow_dispatch:
+
+# A new push makes the work of the old one pointless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The tests run before anything is built: a build that is broken in the
+  # tests is broken on the device as well.
+  test:
+    name: The tests on the host
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.12"
+
+      # The tools of the build are the same every time. Keeping them saves
+      # the download of two hundred megabytes on every run.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            platformio-${{ runner.os }}-
+
+      - name: Install the tools of the build
+        run: python -m pip install --upgrade pip platformio
+
+      # The libraries of the firmware are needed by the tests: they are
+      # compiled against the very same ArduinoJson the firmware uses.
+      - name: Get the libraries of the firmware
+        run: pio pkg install -e xtouch28-ota
+
+      - name: The tests of the parsers and of the portal
+        run: ./test/native/run.sh
+
+      - name: The tests of the screen
+        run: ./test/host/ui/run.sh
+
+  # The two builds of the device. They are the same sources with a different
+  # cut of the flash.
+  build:
+    name: Build ${{ matrix.env }}
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [xtouch28-ota, xtouch28-full]
+    env:
+      # The place where the device looks for the update of itself. It is
+      # the place of the page that flashes the device, so the two are
+      # served from the same place. A repository variable can point it
+      # somewhere else.
+      XTOUCH_OTA_BASE_URL: ${{ vars.XTOUCH_OTA_BASE_URL || format('https://{0}.github.io/{1}/xtouch28-ota/ota', github.repository_owner, github.event.repository.name) }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.12"
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            platformio-${{ runner.os }}-
+
+      - name: Install the tools of the build
+        run: python -m pip install --upgrade pip platformio
+
+      - name: Build the firmware
+        run: pio run -e ${{ matrix.env }}
+
+      - name: Keep the result
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: firmware-${{ matrix.env }}
+          path: dist/${{ matrix.env }}
+          if-no-files-found: error
+          retention-days: 30
+
+  # The page that flashes the device, with the firmware of the two builds.
+  pages:
+    name: Publish the page
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: site
+          pattern: firmware-*
+          merge-multiple: false
+
+      # The address of the page is only known after this step, and it is
+      # the address the device looks for its updates at.
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+        id: pages
+
+      - name: Put the page and the firmware together
+        run: |
+          mkdir -p site
+          cp webflash/index.html site/index.html
+          for folder in site/firmware-*; do
+            name=$(basename "$folder" | sed 's/^firmware-//')
+            mkdir -p "site/$name"
+            cp -R "$folder/." "site/$name/"
+          done
+          rm -rf site/firmware-*
+          find site -maxdepth 2 -type d | sort
+
+      - name: Write the list of the updates
+        env:
+          PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: python3 scripts/write-ota-manifest.py site "$PAGES_BASE_URL"
+
+      # The page is checked before it is published: a page that names a
+      # part that is not there would leave the user with a device that
+      # does not start.
+      - name: Check the page
+        env:
+          PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: python3 test/host/site/site_test.py site "$PAGES_BASE_URL"
+
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: site
+
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

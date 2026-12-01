@@ -5,6 +5,14 @@
 
 #define XTOUCH_LCD_MIN_SLEEP_TIME 5
 
+// Whether this build can update itself over the air. Only the build with
+// two places for the program can: the other one has no place to put the
+// new program in. The build decides; this is the answer for the builds
+// that do not say.
+#ifndef XTOUCH_OTA_SUPPORTED
+#define XTOUCH_OTA_SUPPORTED 1
+#endif
+
 // AMS inventory limits. The 2.8 supports up to 4 AMS units with 4 trays each.
 #define XTOUCH_AMS_MAX_UNITS 4
 #define XTOUCH_AMS_MAX_TRAYS 4
@@ -226,6 +234,10 @@ extern "C"
         char xTouchSerialNumber[16];
         char xTouchPrinterModel[32];
         char xTouchPrinterName[32];
+        // The place where the device looks for the update of itself. It is
+        // the place of the page that flashes the device, so the device and
+        // the page are served from the same place.
+        char xTouchOtaUrl[128];
         // Bambuddy instance used for the material library and, later, for the
         // printer status. Defaults to the mDNS name of a local instance.
         char xTouchBambuddyUrl[64];

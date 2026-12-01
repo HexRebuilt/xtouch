@@ -19,6 +19,7 @@
 #define XTOUCH_FORM_ACCESS_CODE "accessCode"
 #define XTOUCH_FORM_SERIAL "serial"
 #define XTOUCH_FORM_MODEL "model"
+#define XTOUCH_FORM_OTA_URL "otaUrl"
 
 static int xtouch_form_hex_value(char c)
 {
@@ -40,7 +41,7 @@ static int xtouch_form_hex_value(char c)
 // Decodes an application/x-www-form-urlencoded value: '+' becomes a space
 // and the %XX escapes are decoded. The result is always null terminated.
 // Returns the length of the decoded value, or 0 when the value does not fit.
-size_t xtouch_form_url_decode(const char *src, size_t srcLen, char *dst, size_t dstLen)
+inline size_t xtouch_form_url_decode(const char *src, size_t srcLen, char *dst, size_t dstLen)
 {
     if (src == NULL || dst == NULL || dstLen == 0)
     {
@@ -86,7 +87,7 @@ size_t xtouch_form_url_decode(const char *src, size_t srcLen, char *dst, size_t 
 // Reads one value out of an urlencoded body. The value is decoded before it
 // is copied. Returns false when the key is not in the body or when the value
 // does not fit.
-bool xtouch_form_get(const char *body, size_t bodyLen, const char *key, char *out, size_t outLen)
+inline bool xtouch_form_get(const char *body, size_t bodyLen, const char *key, char *out, size_t outLen)
 {
     if (body == NULL || key == NULL || out == NULL || outLen == 0)
     {
@@ -155,13 +156,15 @@ bool xtouch_form_get(const char *body, size_t bodyLen, const char *key, char *ou
 // the air and a device provisioned with a file end up in the same state.
 //
 // The printer part is optional: without it the device keeps the printer it
-// already knows.
-void xtouch_form_build_config(const char *ssid,
+// already knows. The same goes for the place where the device looks for its
+// updates: without it the device keeps the place it already knows.
+inline void xtouch_form_build_config(const char *ssid,
                                const char *password,
                                const char *host,
                                const char *accessCode,
                                const char *serial,
                                const char *model,
+                               const char *otaUrl,
                                DynamicJsonDocument &doc)
 {
     doc["ssid"] = (ssid != NULL) ? ssid : "";
@@ -186,6 +189,10 @@ void xtouch_form_build_config(const char *ssid,
     {
         mqtt["printerModel"] = model;
     }
+    if (otaUrl != NULL && otaUrl[0] != '\0')
+    {
+        doc[XTOUCH_FORM_OTA_URL] = otaUrl;
+    }
 }
 
 static void xtouch_form_copy(char *dst, size_t dstLen, const char *value)
@@ -208,13 +215,14 @@ static void xtouch_form_copy(char *dst, size_t dstLen, const char *value)
 // Reads the configuration document into the fields the firmware uses. The
 // strings are copied with a limit, so a damaged file cannot overflow them.
 // Returns false when the document has no network at all.
-bool xtouch_form_read_config(const DynamicJsonDocument &doc,
+inline bool xtouch_form_read_config(const DynamicJsonDocument &doc,
                               char *ssid, size_t ssidLen,
                               char *password, size_t passwordLen,
                               char *host, size_t hostLen,
                               char *accessCode, size_t accessCodeLen,
                               char *serial, size_t serialLen,
-                              char *model, size_t modelLen)
+                              char *model, size_t modelLen,
+                              char *otaUrl, size_t otaUrlLen)
 {
     if (!doc.containsKey(XTOUCH_FORM_SSID))
     {
@@ -227,6 +235,7 @@ bool xtouch_form_read_config(const DynamicJsonDocument &doc,
     xtouch_form_copy(accessCode, accessCodeLen, doc["mqtt"]["accessCode"].as<const char *>());
     xtouch_form_copy(serial, serialLen, doc["mqtt"]["serialNumber"].as<const char *>());
     xtouch_form_copy(model, modelLen, doc["mqtt"]["printerModel"].as<const char *>());
+    xtouch_form_copy(otaUrl, otaUrlLen, doc[XTOUCH_FORM_OTA_URL].as<const char *>());
 
     return ssid != NULL && ssid[0] != '\0';
 }

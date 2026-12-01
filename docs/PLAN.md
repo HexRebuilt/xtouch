@@ -359,12 +359,74 @@ Files: `src/xtouch/provisioning.h` (new), `connection.h`, `main.cpp`,
 - The pool of the framework was too small for the portal over the settings
   screen: it is 48 kilobytes now, with the tables of the errors in the flash.
 
-### Phase 5 — Flashing & delivery
+### Phase 5 — Flashing & delivery — **done**
+
 - Auto-copy `lv_conf.h`/`User_Setup.h` in pre-build (fresh-clone builds).
 - GitHub Actions: build `xtouch28-ota` + `xtouch28-full`, publish `dist/` to
   GitHub Pages with an **ESP Web Tools** page (`manifest.json` already produced).
 - Acceptance: one-click browser flash from the Pages URL; CI builds both envs.
 - Files: `scripts/pre-build.py`, `.github/workflows/`, `webflash/` (new).
+
+#### What was built
+
+- **Two builds** (`platformio.ini`, a `[common]` section and two environments):
+  - `xtouch28-ota` — `min_spiffs.csv` (app0 + app1 of 1.875 MB, 128 KB of
+    LittleFS), the device can update itself over the air.
+  - `xtouch28-full` — `huge_app.csv` (one app of 3 MB, 896 KB of LittleFS), no
+    update over the air. The build says so with `XTOUCH_OTA_SUPPORTED=0`: the
+    code returns at once and the settings screen does not show a switch that
+    could never work.
+- **The artefacts of a build** are in `dist/<build>/` (`ota/`, `webusb/`, `fw/`),
+  so the two builds never write over each other. The script of the build no
+  longer knows the name of the build: it asks the build where it is.
+- **The page that flashes the device** (`webflash/index.html`) uses ESP Web
+  Tools 10.5.2 from a pinned address. It offers the two builds, says which one
+  is the one to use, reads the version of each build out of its own list, and
+  explains what to do when the browser refuses.
+- **The list of the parts of the flash** names the four parts and where each of
+  them belongs, the way ESP Web Tools expects them. The single file with
+  everything in it is still made, for the people who flash the device with the
+  tools of the chip.
+- **The place where the device looks for its updates** is the address of the
+  page that flashes it. It is set by the build (`XTOUCH_OTA_BASE_URL`), can be
+  changed in the portal of the device, and is written into the configuration
+  the device reads at boot.
+- **The build on the server** (`build.yml`) runs the tests first, then builds
+  both environments, then publishes the page and the firmware to GitHub Pages.
+  Every action is pinned to a commit, the jobs wait for each other, a new push
+  throws away the work of the old one, and the permissions are the smallest
+  that work.
+
+#### How it was tested
+
+- The **native suite** grew a test for the list of the updates (11 checks) and
+  a check for the new field of the portal (the place of the updates).
+- A **new test for the published page** (`test/host/site/`) builds the site the
+  same way the server does and checks it: the page is there, every part of
+  every list is there and at its own place, the single file has every part at
+  its own place, the list of the updates names a program that is really there
+  with the right fingerprint, and the program of the device fits in the place
+  the table of the flash gives it (48 checks).
+- Both builds were made and linked: the standard build is 1,624,925 bytes of a
+  1,966,080 byte place (82.6%), the full build 1,601,089 bytes of 3,145,728
+  (50.9%). The static memory is 116,368 bytes of the 124,580 bytes of the
+  segment of the chip.
+
+#### What was found and fixed
+
+- The name of the build was written in three places (the library of the tests,
+  the script of the build, the page) and broke when the build was renamed. The
+  tests now look for the library wherever the build put it.
+- The header of the form of the portal was included from two places and gave
+  two copies of every function. The functions are inline now.
+- The list of the parts of the flash named one part with the whole program of
+  the device in it. The parts are named apart now, and the empty update table
+  is part of the list, so a device that is flashed can be updated over the air.
+- The list of the updates offered the program with the highest name, not the
+  program with the highest version: `1.2.3` was offered instead of `1.10.0`.
+  The versions are compared as numbers now.
+- The build had no way to say where its updates are; the address was written
+  in the source. It is a build flag now, and the portal can change it too.
 
 ### Phase 6 — Pro extras (optional, prioritized after sign-off)
 - Skip objects (MQTT `skip_objects`), temp/fan profiles, custom material presets,
@@ -392,10 +454,13 @@ Files: `src/xtouch/provisioning.h` (new), `connection.h`, `main.cpp`,
 ESPHome cannot build this firmware. The supported paths are:
 
 1. **USB** via PlatformIO (`pio run -t upload`) or `esptool`.
-2. **Browser** via ESP Web Tools using `dist/webusb/webusb.manifest.json` +
-   `xtouch.web.<version>.bin` — hostable on GitHub Pages and embeddable in a
-   Home Assistant dashboard (iframe / local page). This satisfies "Git-hosted
-   webpage to flash".
+2. **Browser** via ESP Web Tools using `dist/<build>/webusb/webusb.manifest.json` —
+   hostable on GitHub Pages and embeddable in a Home Assistant dashboard
+   (iframe / local page). This satisfies "Git-hosted webpage to flash".
+
+The page of this project (`webflash/index.html`) is published by the build on
+the server together with the firmware, so the address of the page and the
+address where the device looks for its updates are the same.
 
 ---
 

@@ -326,7 +326,8 @@ static bool provision_write_response(XTouchTlsSession *session, int code,
 // again does not forget its printer.
 static bool provision_save_config(const char *ssid, const char *password,
                                   const char *host, const char *accessCode,
-                                  const char *serial, const char *model)
+                                  const char *serial, const char *model,
+                                  const char *otaUrl)
 {
     DynamicJsonDocument document(2048);
 
@@ -344,7 +345,7 @@ static bool provision_save_config(const char *ssid, const char *password,
         }
     }
 
-    xtouch_form_build_config(ssid, password, host, accessCode, serial, model, document);
+    xtouch_form_build_config(ssid, password, host, accessCode, serial, model, otaUrl, document);
 
     file = LittleFS.open(xtouch_paths_config, FILE_WRITE);
 
@@ -453,6 +454,7 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
         char accessCode[32];
         char serial[32];
         char model[32];
+        char otaUrl[128];
 
         bool haveSsid = xtouch_form_get(body, bodyLen, XTOUCH_FORM_SSID, ssid, sizeof(ssid));
         xtouch_form_get(body, bodyLen, XTOUCH_FORM_PASSWORD, password, sizeof(password));
@@ -460,6 +462,7 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
         xtouch_form_get(body, bodyLen, XTOUCH_FORM_ACCESS_CODE, accessCode, sizeof(accessCode));
         xtouch_form_get(body, bodyLen, XTOUCH_FORM_SERIAL, serial, sizeof(serial));
         xtouch_form_get(body, bodyLen, XTOUCH_FORM_MODEL, model, sizeof(model));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_OTA_URL, otaUrl, sizeof(otaUrl));
 
         if (!haveSsid || ssid[0] == '\0')
         {
@@ -468,7 +471,7 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
             provision_write_response(&context->session, 400, "text/html; charset=utf-8",
                                      context->page, pageLen);
         }
-        else if (!provision_save_config(ssid, password, host, accessCode, serial, model))
+        else if (!provision_save_config(ssid, password, host, accessCode, serial, model, otaUrl))
         {
             size_t pageLen = xtouch_portal_error(context->page, sizeof(context->page),
                                                  "The settings could not be stored.");

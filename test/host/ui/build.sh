@@ -12,10 +12,29 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
-LVGL="$ROOT/.pio/libdeps/esp32dev/lvgl"
 OUT="$HERE/out"
 
-if [ ! -d "$LVGL" ]; then
+# The build of the device that cannot update itself over the air has a
+# harness of its own, so the screen without the switch can be looked at.
+#
+#   XT_HOST_OTA_SUPPORTED=0 ./test/host/ui/build.sh
+OTA_SUPPORTED="${XT_HOST_OTA_SUPPORTED:-1}"
+
+if [ "$OTA_SUPPORTED" != "1" ]; then
+    OUT="$HERE/out-no-ota"
+fi
+
+# The library of the firmware is found wherever the build put it. The name of
+# the build changes (there is more than one), the library does not.
+LVGL=""
+for candidate in "$ROOT"/.pio/libdeps/*/lvgl; do
+    if [ -d "$candidate/src" ]; then
+        LVGL="$candidate"
+        break
+    fi
+done
+
+if [ -z "$LVGL" ]; then
     echo "The user interface library is not there yet. Run 'pio run' once first." >&2
     exit 1
 fi
@@ -85,6 +104,11 @@ CXXFLAGS="$CXXFLAGS -I$LVGL/src/extra/libs/qrcode"
 CFLAGS="$CFLAGS ${XT_HOST_EXTRA_CFLAGS:-}"
 CXXFLAGS="$CXXFLAGS ${XT_HOST_EXTRA_CXXFLAGS:-}"
 LDFLAGS="${XT_HOST_EXTRA_LDFLAGS:-}"
+
+# Whether this build of the device can update itself over the air. The
+# device says the same thing with the same flag.
+CFLAGS="$CFLAGS -D XTOUCH_OTA_SUPPORTED=$OTA_SUPPORTED"
+CXXFLAGS="$CXXFLAGS -D XTOUCH_OTA_SUPPORTED=$OTA_SUPPORTED"
 
 # The version of the firmware, which the device gets from its own file.
 VERSION=$(python3 -c "import json; print(json.load(open('$ROOT/version.json'))['version'])")

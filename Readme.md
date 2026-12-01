@@ -29,7 +29,8 @@
    - [Settings](#settings-screen)
 5. [OTA Update Procedure](#ota-update-procedure)
 6. [Standard Firmware Update](#standard-firmware-update)
-7. [Troubleshooting](#troubleshooting)
+7. [Building the firmware](#building-the-firmware)
+8. [Troubleshooting](#troubleshooting)
 
 ## Introduction
 
@@ -119,34 +120,49 @@ This guide will walk you through the steps required to initialize and configure 
 
 Before beginning, ensure you have the following:
 
-1. **Computer with Google Chrome Installed** (only for downloading the config file)
+1. **Computer with Google Chrome, Edge or Opera** (only to write the firmware into the screen)
 
-2. **USB Cable**
+2. **USB Cable** (a data cable, not only a charging cable)
 
-3. **Formatted FAT32 SD Card (≤ 32GB Recommended)**
+3. **A phone** (only for the first time, to tell the screen which network it belongs to)
 
-4. **xtouch.json Configuration File**
-
-   - Visit: **[https://xperiments.in/xtouch-bin/localOnly.html](https://xperiments.in/xtouch-bin/localOnly.html)**
-   - Fill in the required information (WiFi SSID, Password, and your BambuLab account details).
-   - Download the `xtouch.json` file and place it on the **root of the SD card**.
-
-## No Chrome extensions, token logins, or cloud provisioning are needed anymore!
+There is **no SD card** and **no configuration file** anymore. The screen keeps everything in its own memory and asks for what it needs on its own screen.
 
 ## Installation Process
 
-### Step 1: Open the Online Installer in Google Chrome
+### Step 1: Open the installer page
 
-1. Open **Google Chrome** on your computer.
-   > **Note:** Other browsers are not supported for this process.
-2. Navigate to the installer page by entering the following URL:  
-   **[https://xperiments.in/xtouch-bin](https://xperiments.in/xtouch-bin)**
+1. Open the *Install the firmware* page of this project in Chrome, Edge or Opera.
+   The page is published together with the firmware, on the address where this project is published.
+2. Pick the version you want:
+   - **Standard** — the screen can update itself over the air. Use this one.
+   - **Full** — the same program with more room in the flash, for the features that do not fit in the standard version. The screen cannot update itself with this one.
 
-### Step 2: Use the Online Installer
+### Step 2: Use the installer
 
-1. On the web page, click the **"Connect"** button to establish a connection between your computer and the xtouch screen.
-2. From the list of available ports displayed, select the serial port assigned to your xtouch screen.
-3. Once connected, click the **"Install xtouch"** button to start the installation process.
+1. Plug the **USB cable** of the screen into the computer. The light of the screen comes on.
+2. Press **Install** and pick the port of the screen when the browser asks for it.
+3. Wait for the bar to reach the end. The screen restarts and shows its own screen.
+
+### Step 3: The first time: the screen opens a network of its own
+
+The screen has no network yet, so it opens one of its own and shows it on the screen:
+
+- the **name** of the network (`XTouch-` followed by the end of the address of the screen),
+- the **password**,
+- a **code** that a phone can read with its camera.
+
+Join that network with the phone and open `https://192.168.4.1/` in the browser of the phone. The browser will warn that the certificate of the screen is not known — that is expected, the screen makes its own certificate, and the warning is the price of not sending the phone to a certificate office. Continue anyway.
+
+On the page:
+
+- type the **name** and the **password** of your own network,
+- type the **address**, the **access code** and the **serial number** of your printer (the address of the printer is optional: the screen can find it by itself),
+- press **Save and restart**.
+
+The screen restarts, joins your network and is ready.
+
+Nothing is sent to any cloud account, and no browser extension is needed.
 
 ---
 
@@ -217,38 +233,52 @@ By enabling OTA updates in the Settings Screen, you ensure that your xtouch scre
 
 ## Standard Firmware Update
 
-If you prefer to manually update the firmware of your xtouch screen or if OTA updates are not enabled, you can follow this procedure:
+If you prefer to write the firmware with the tools of the chip, or if the browser of your computer cannot talk to the screen, the build leaves a single file with everything in it: `dist/xtouch28-ota/webusb/xtouch.web.<version>.bin`.
 
-1. **Download the Update Firmware File**:
+```sh
+esptool.py --chip ESP32 write_flash 0x0 xtouch.web.<version>.bin
+```
 
-   - Visit the official xtouch sebsite or the designated firmware update source to download the latest firmware update file. Ensure that you download this file with the [firmware.bin](https://github.com/xperiments/xtouch-bin/raw/refs/heads/main/fw/firmware.bin) name.
+The build leaves the parts of the flash apart as well, in `dist/xtouch28-ota/webusb/`:
 
-2. **Copy the Firmware File to the Root of the SD Card**:
+| File | Where it belongs |
+| --- | --- |
+| `bootloader.bin` | `0x1000` |
+| `partitions.bin` | `0x8000` |
+| `boot_app0.bin` | `0xE000` |
+| `firmware.bin` | `0x10000` |
 
-   - Insert the SD card into your computer's card reader.
-   - Copy the downloaded firmware update file [firmware.bin](https://github.com/xperiments/xtouch-bin/raw/refs/heads/main/fw/firmware.bin) to the root directory of the SD card. Do not place it in any subdirectories.
+> The **full** build has only one place for the program, so it cannot be installed over the air. Writing it with the tools of the chip is the only way to get it on the screen.
 
-3. **Reboot the xtouch screen**:
+## Building the firmware
 
-   - Insert the SD card containing the firmware update file into the xtouch screen if it's not already inserted.
+Two builds of the device are made from the same sources. They differ in the way the flash of the chip is cut in pieces:
 
-   - Reboot the touch screen. You can do this by turning it off and then turning it back on.
+| Build | The flash | Over the air |
+| --- | --- | --- |
+| `xtouch28-ota` | two places for the program, of 1.875 MB each | yes |
+| `xtouch28-full` | one place for the program, of 3 MB | no |
 
-4. **Apply the Firmware Update**:
+```sh
+pio run -e xtouch28-ota
+pio run -e xtouch28-full
+```
 
-   - Once the touch screen has booted up, it will detect the presence of the firmware update file on the SD card.
+The result of a build is in `dist/<build>/`:
 
-   - The touch screen will apply the firmware update.
+- `webusb/` — the parts of the flash and the list of them, for the page that flashes the device,
+- `fw/firmware.bin` — the program of the device on its own,
+- `ota/` — only in the build that can update itself: the program and the list of the updates.
 
-   - The update process may take a few minutes to complete. Do not turn off the touch screen or remove the SD card during this time.
+The tests run on the computer, without the device:
 
-5. **Completion and Verification**:
+```sh
+./test/native/run.sh          # the parsers, the portal and the certificate
+./test/host/ui/run.sh         # the screens, for both builds of the device
+./test/host/site/run.sh       # the page that flashes the device
+```
 
-   - After the firmware update is successfully applied, the touch screen will notify you that the update is complete.
-
-   - You can verify the firmware version in the touch screen's settings section to ensure that it matches the latest version.
-
-By following these steps, you can manually update the firmware of your xtouch screen to the latest version, ensuring that you have access to all the latest features and improvements.
+The page that flashes the device is built from `webflash/index.html` and published by the build on the server, together with the firmware. The place where the device looks for its updates is the address of that page, so the device and the page are always served from the same place. It can be pointed somewhere else with the environment variable `XTOUCH_OTA_BASE_URL`.
 
 ## Troubleshooting
 
@@ -258,23 +288,19 @@ If you encounter issues during the installation or operation of your BambuLab Pr
 
    - Ensure that you are using a data cable (not just a charging cable) to connect your touch screen to your computer during the installation process. A data cable is required for proper communication.
 
-2. **SD Card Compatibility**:
+2. **The browser cannot talk to the screen**:
 
-   - Keep in mind that SD cards from different manufacturers may behave differently. While many SD cards work seamlessly, some may not be fully compatible with the touch screen. If you experience issues with an SD card, consider trying a different brand or model to see if it resolves the problem.
+   - The installer needs a browser with Web Serial: Chrome, Edge or Opera, on a computer. Firefox and Safari cannot talk to the screen yet.
+   - The page has to be opened over `https://`. A page opened from a file on the disk is refused by the browser.
 
-3. **Recalibrating the Screen**:
+3. **The screen keeps asking for the network**:
 
-   If you encounter touch screen calibration issues or misalignment, you can recalibrate the screen by removing the `touch.json` file located in the `xtouch` directory on the SD card. Follow these steps:
+   - The name and the password of the network have to be the ones of a network the screen can see. A network of 5 GHz only, or one with a hidden name, is not seen by the screen.
+   - The screen keeps the network it was given. If it does not reach it, it opens its own network again and you can set it up once more.
 
-   - Power off the xtouch screen.
-   - Remove the SD card from the touch screen.
-   - Insert the SD card into your computer.
-   - Navigate to the `xtouch` directory on the SD card.
-   - Delete the `touch.json` file.
-   - Safely eject the SD card from your computer.
-   - Reinsert the SD card into the touch screen.
-   - Power on the touch screen.
+4. **Recalibrating the Screen**:
 
-   The touch screen will automatically perform a recalibration process upon startup.
+   The screen calibrates itself the first time it is started. If the touch does not follow the finger, the calibration can be thrown away: turn the screen off, hold the touch on the corner of the screen while turning it on, and let it calibrate again.
+
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/I3I8PSAYU)
