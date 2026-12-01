@@ -1,5 +1,7 @@
 #include "ui.h"
 #include "../../src/xtouch/types.h"
+#include "xtouch/provisioning.h"
+#include "components/ui_comp_provision.h"
 
 void initialActions(lv_event_t *e) {}
 
@@ -89,6 +91,14 @@ void onSettingsResetDeviceConfirm() { lv_msg_send(XTOUCH_SETTINGS_RESET_DEVICE, 
 void onSettingsResetDevice(lv_event_t *e)
 {
     ui_confirmPanel_show(LV_SYMBOL_WARNING " REBOOT", onSettingsResetDeviceConfirm);
+}
+
+void onSettingsNetwork(lv_event_t *e)
+{
+    // The device opens an access point of its own and shows the name, the
+    // password and the code of it. The settings of the printer are kept.
+    xtouch_provision_start();
+    ui_provision_open(true);
 }
 
 void onSettingsWOP(lv_event_t *e)

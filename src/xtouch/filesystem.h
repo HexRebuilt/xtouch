@@ -5,6 +5,7 @@
 #include <LittleFS.h>
 #include <ArduinoJson.h>
 #include <Arduino.h>
+#include "debug.h"
 
 inline bool xtouch_filesystem_exist(fs::FS &fs, const char *path)
 {

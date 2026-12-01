@@ -1,0 +1,473 @@
+#include "../ui.h"
+#include "ui_comp_provision.h"
+#include "xtouch/provisioning.h"
+#include "xtouch/provision_net.hpp"
+
+// The screen of the provisioning portal.
+//
+// The device has no network of its own, so it opens one and waits for a
+// phone. The screen tells the user three things: the name of the network,
+// the password of it and the address of the portal. The code in the corner
+// does the same thing in one step, for a phone that can read it.
+//
+// The screen opens over whatever is showing, because the device has to be
+// able to reach the portal from anywhere.
+
+#define UI_PROVISION_BG 0x1c1c1e
+#define UI_PROVISION_CARD_BG 0x2c2c2e
+#define UI_PROVISION_ACCENT 0x0a84ff
+#define UI_PROVISION_TEXT 0xffffff
+#define UI_PROVISION_MUTED 0x8e8e93
+#define UI_PROVISION_WARNING 0xff453a
+#define UI_PROVISION_SUCCESS 0x30d158
+
+// The colours of the code itself. A phone reads a code when the dark parts
+// are dark and the light parts are light, so the code keeps its own black
+// and white.
+#define UI_PROVISION_QR_DARK 0x000000
+#define UI_PROVISION_QR_LIGHT 0xffffff
+
+// The side of the code. A code of this side holds the payload of the
+// network with room to spare.
+#define UI_PROVISION_QR_SIZE 140
+
+// The place of the code on the screen.
+#define UI_PROVISION_QR_X 12
+#define UI_PROVISION_QR_Y 36
+
+// The white card the code stands on.
+//
+// A phone only reads a code when there is a light margin of four squares of
+// the code around it. The code of the framework leaves a margin of one
+// square, so the card gives the rest. The card is a little bigger than the
+// code for that reason.
+#define UI_PROVISION_CARD_X 0
+#define UI_PROVISION_CARD_Y 24
+#define UI_PROVISION_CARD_SIZE 164
+
+// The column next to the code.
+#define UI_PROVISION_TEXT_X 172
+#define UI_PROVISION_TEXT_MAX 140
+
+// The room the screen needs before it is opened at all.
+//
+// Without this the framework cannot make the objects it needs and the
+// device falls over. The framework does not even notice that an object
+// could not be made: it walks into the object that is not there. A screen
+// that is not there is better than a device that keeps restarting.
+//
+// The number is measured on the device: the screen without the code takes
+// about four and a half kilobytes.
+#define UI_PROVISION_MIN_ROOM 6144
+
+// The room the code needs before it is drawn.
+//
+// The code is the biggest thing on this screen. When the memory of the
+// device is nearly full, the code is left out and the name and the
+// password are shown on their own: a screen without a code is still useful,
+// a device that falls over is not.
+//
+// The picture of the code and the object it stands on always cost the
+// same. The room the library needs while it draws grows with the text of
+// the code, because a longer text needs a code with more squares.
+#define UI_PROVISION_QR_BASE 3072
+
+// The room that is left over when the code is drawn.
+//
+// The library asks for its room in pieces, and the size of the pieces
+// depends on the library. The room that is left over keeps the device
+// safe when the library asks for a little more than expected.
+#define UI_PROVISION_QR_MARGIN 512
+
+static lv_obj_t *ui_provisionOverlay = NULL;
+static lv_obj_t *ui_provisionStatus = NULL;
+static lv_obj_t *ui_provisionRetry = NULL;
+
+// True when the user opened the screen, so it can be closed again.
+static bool ui_provisionClosable = false;
+
+// The room the user interface has left.
+static size_t ui_provision_room(void)
+{
+#if LV_MEM_CUSTOM == 0
+    lv_mem_monitor_t monitor;
+
+    lv_mem_monitor(&monitor);
+
+    return monitor.free_size;
+#else
+    return 0;
+#endif
+}
+
+// Checks that there is one piece of memory big enough for something.
+//
+// The picture of the code is one big piece of memory, so the room for it
+// has to be one piece too. The room is taken from the pool first and given
+// back right away: when the pool cannot give it, there is no room for the
+// code and it is left out.
+static bool ui_provision_has_room(size_t bytes)
+{
+    void *room = lv_mem_alloc(bytes);
+
+    if (room == NULL)
+    {
+        return false;
+    }
+
+    lv_mem_free(room);
+
+    return true;
+}
+
+// The room the code of the network needs for the given text.
+//
+// The code is drawn in three pieces: the picture of the code, the object it
+// stands on and the room the library needs while it draws. The picture and
+// the object always cost the same. The room of the library grows with the
+// text of the code: the longer the text, the more squares the code has,
+// and the more room the library needs for them.
+//
+// The numbers are the ones of the library that draws the code. They are
+// checked against the library itself by the test on the host, so a change
+// of the library is caught before it reaches the device.
+size_t ui_provision_code_room(size_t payloadLen)
+{
+    // The number of squares of the code grows with the length of the text.
+    //
+    // A code of a version holds at least twenty more bytes of text than
+    // the version before it, so the version grows by one for every twenty
+    // bytes. Two versions are added on top of that: the library adds one
+    // when the code does not fill the picture well, and one for the text
+    // that says what kind of text it is.
+    size_t version = 3 + (payloadLen + 2) / 20;
+    size_t squares = 4 * version + 17;
+
+    // The room of the library: two pieces, one for the code and one for the
+    // text that goes into it.
+    size_t library = 2 * (((squares * squares + 7) / 8) + 1);
+
+    return UI_PROVISION_QR_BASE + library + UI_PROVISION_QR_MARGIN;
+}
+
+// A caption above a value.
+static lv_obj_t *ui_provision_caption(lv_obj_t *parent, int x, int y, const char *text)
+{
+    lv_obj_t *label = lv_label_create(parent);
+    lv_label_set_text(label, text);
+    lv_obj_set_style_text_color(label, lv_color_hex(UI_PROVISION_MUTED), LV_PART_MAIN);
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_set_pos(label, x, y);
+    lv_obj_set_width(label, UI_PROVISION_TEXT_MAX);
+    lv_obj_set_height(label, LV_SIZE_CONTENT);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
+
+    // The text stays on one line. A text that wraps would grow over the
+    // line below it and the screen would be a mess.
+    lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+
+    return label;
+}
+
+// A value under a caption.
+static lv_obj_t *ui_provision_value(lv_obj_t *parent, int x, int y, const char *text)
+{
+    lv_obj_t *label = lv_label_create(parent);
+    lv_label_set_text(label, text);
+    lv_obj_set_style_text_color(label, lv_color_hex(UI_PROVISION_TEXT), LV_PART_MAIN);
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_set_pos(label, x, y);
+    lv_obj_set_width(label, UI_PROVISION_TEXT_MAX);
+    lv_obj_set_height(label, LV_SIZE_CONTENT);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+
+    return label;
+}
+
+// A small button in the corner of the screen.
+static lv_obj_t *ui_provision_button(lv_obj_t *parent, int x, int y, int width, const char *text)
+{
+    lv_obj_t *button = lv_label_create(parent);
+    lv_obj_set_width(button, width);
+    lv_obj_set_height(button, 24);
+    lv_obj_set_pos(button, x, y);
+    lv_obj_set_style_radius(button, 6, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(button, lv_color_hex(UI_PROVISION_CARD_BG), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(button, 0, LV_PART_MAIN);
+    lv_obj_set_style_text_color(button, lv_color_hex(UI_PROVISION_TEXT), LV_PART_MAIN);
+    lv_obj_set_style_text_font(button, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_set_style_text_align(button, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
+    lv_label_set_text(button, text);
+    return button;
+}
+
+// The text of the state of the portal and the colour it is shown in.
+static void ui_provision_state_text(XTouchProvisionState state, const char **text, uint32_t *color)
+{
+    switch (state)
+    {
+    case XTOUCH_PROVISION_STARTING:
+        *text = "Preparing the portal...";
+        *color = UI_PROVISION_ACCENT;
+        break;
+
+    case XTOUCH_PROVISION_RUNNING:
+        *text = "Waiting for the phone...";
+        *color = UI_PROVISION_ACCENT;
+        break;
+
+    case XTOUCH_PROVISION_SAVED:
+        *text = "Saved. The device restarts.";
+        *color = UI_PROVISION_SUCCESS;
+        break;
+
+    case XTOUCH_PROVISION_FAILED:
+        *text = "The portal could not be opened.";
+        *color = UI_PROVISION_WARNING;
+        break;
+
+    case XTOUCH_PROVISION_IDLE:
+    default:
+        *text = "The portal is closed.";
+        *color = UI_PROVISION_MUTED;
+        break;
+    }
+}
+
+// The user asks for the portal to be opened again.
+static void ui_provision_on_retry(lv_event_t *e)
+{
+    (void)e;
+
+    xtouch_provision_stop();
+    xtouch_provision_start();
+
+    // The screen is built again, because the name of the network and the
+    // code may have changed.
+    bool closable = ui_provisionClosable;
+    ui_provision_close();
+    ui_provision_open(closable);
+}
+
+// The user closes the screen and goes back to what was showing.
+static void ui_provision_on_close(lv_event_t *e)
+{
+    (void)e;
+    ui_provision_close();
+}
+
+// Draws the code that joins the network.
+//
+// The code is the biggest thing on this screen. When the memory of the
+// device is nearly full, it is left out and the name and the password are
+// shown on their own: a screen without a code is still useful, a device
+// that falls over is not.
+//
+// The room is measured after the rest of the screen is built, so the code
+// only takes what is really left. The picture of the code is one big piece
+// of memory, so the room for it has to be one piece too.
+static void ui_provision_draw_code(const char *ssid, const char *password)
+{
+    // The payload of the code. It is bigger than the name and the password
+    // of the network, because the characters that would end a field are
+    // escaped.
+    char payload[256];
+    size_t payloadLen = xtouch_wifi_qr(ssid, password, payload, sizeof(payload));
+
+    if (payloadLen == 0)
+    {
+        return;
+    }
+
+    if (!ui_provision_has_room(ui_provision_code_room(payloadLen)))
+    {
+        return;
+    }
+
+    // The white card the code stands on.
+    //
+    // A phone only reads a code when there is a light margin around it of
+    // four squares of the code. The framework leaves a margin of one square
+    // of its own, so the card gives the rest of it.
+    //
+    // The card has square corners on purpose: a round corner would cut
+    // into the light margin of the code.
+    lv_obj_t *card = lv_obj_create(ui_provisionOverlay);
+    lv_obj_set_size(card, UI_PROVISION_CARD_SIZE, UI_PROVISION_CARD_SIZE);
+    lv_obj_set_pos(card, UI_PROVISION_CARD_X, UI_PROVISION_CARD_Y);
+    lv_obj_set_style_bg_color(card, lv_color_hex(UI_PROVISION_QR_LIGHT), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(card, 0, LV_PART_MAIN);
+    lv_obj_set_style_radius(card, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(card, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+
+    // A code is only read by a phone when the dark parts are dark and the
+    // light parts are light. The code therefore carries its own black and
+    // white, whatever the colours of the screen around it are.
+    lv_obj_t *code = lv_qrcode_create(ui_provisionOverlay, UI_PROVISION_QR_SIZE,
+                                      lv_color_hex(UI_PROVISION_QR_DARK),
+                                      lv_color_hex(UI_PROVISION_QR_LIGHT));
+    lv_obj_set_pos(code, UI_PROVISION_QR_X, UI_PROVISION_QR_Y);
+
+    if (lv_qrcode_update(code, payload, payloadLen) != LV_RES_OK)
+    {
+        // The code does not fit, so it is taken away: the name and the
+        // password are on the screen anyway. The card goes with it, or the
+        // screen would show a white square with nothing on it.
+        lv_obj_del(code);
+        lv_obj_del(card);
+    }
+}
+
+void ui_provision_open(bool closable)
+{
+    ui_provision_close();
+
+    const char *ssid = xtouch_provision_ssid();
+    const char *password = xtouch_provision_password();
+
+    if (ssid == NULL || ssid[0] == '\0')
+    {
+        // The device does not know who it is, so there is nothing to show.
+        return;
+    }
+
+    // The screen is not opened when the memory of the user interface is
+    // nearly full. The framework cannot make the objects it needs and the
+    // device would fall over.
+    if (ui_provision_room() < UI_PROVISION_MIN_ROOM)
+    {
+        return;
+    }
+
+    ui_provisionOverlay = lv_obj_create(lv_layer_top());
+    ui_provisionClosable = closable;
+    lv_obj_set_size(ui_provisionOverlay, 320, 240);
+    lv_obj_center(ui_provisionOverlay);
+    lv_obj_set_style_bg_color(ui_provisionOverlay, lv_color_hex(UI_PROVISION_BG), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(ui_provisionOverlay, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(ui_provisionOverlay, 0, LV_PART_MAIN);
+    lv_obj_set_style_radius(ui_provisionOverlay, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(ui_provisionOverlay, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(ui_provisionOverlay, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(ui_provisionOverlay, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t *title = lv_label_create(ui_provisionOverlay);
+    lv_label_set_text(title, "xTouch setup");
+    lv_obj_set_style_text_color(title, lv_color_hex(UI_PROVISION_TEXT), LV_PART_MAIN);
+    lv_obj_set_style_text_font(title, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_set_pos(title, 8, 4);
+
+    if (closable)
+    {
+        lv_obj_t *close = ui_provision_button(ui_provisionOverlay, 284, 0, 28, "X");
+        lv_obj_add_event_cb(close, ui_provision_on_close, LV_EVENT_CLICKED, NULL);
+    }
+
+    // The name and the password of the network.
+    ui_provision_caption(ui_provisionOverlay, UI_PROVISION_TEXT_X, 30, "NETWORK");
+    ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 48, ssid);
+    ui_provision_caption(ui_provisionOverlay, UI_PROVISION_TEXT_X, 74, "PASSWORD");
+    ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 92, password);
+    ui_provision_caption(ui_provisionOverlay, UI_PROVISION_TEXT_X, 118, "THEN OPEN");
+    ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 136, XTOUCH_AP_IP);
+
+    // The address of the portal, with the scheme, so it can be copied.
+    lv_obj_t *url = lv_label_create(ui_provisionOverlay);
+    lv_label_set_text(url, XTOUCH_PORTAL_URL);
+    lv_obj_set_style_text_color(url, lv_color_hex(UI_PROVISION_MUTED), LV_PART_MAIN);
+    lv_obj_set_style_text_font(url, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_set_pos(url, 8, 189);
+    lv_label_set_long_mode(url, LV_LABEL_LONG_CLIP);
+
+    // The state of the portal.
+    ui_provisionStatus = lv_label_create(ui_provisionOverlay);
+    lv_obj_set_width(ui_provisionStatus, 200);
+    lv_obj_set_height(ui_provisionStatus, 24);
+    lv_obj_set_pos(ui_provisionStatus, 8, 208);
+    lv_obj_set_style_radius(ui_provisionStatus, 6, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(ui_provisionStatus, lv_color_hex(UI_PROVISION_CARD_BG), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(ui_provisionStatus, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(ui_provisionStatus, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_left(ui_provisionStatus, 6, LV_PART_MAIN);
+    lv_obj_set_style_pad_right(ui_provisionStatus, 6, LV_PART_MAIN);
+    lv_obj_set_style_text_color(ui_provisionStatus, lv_color_hex(UI_PROVISION_ACCENT), LV_PART_MAIN);
+    lv_obj_set_style_text_font(ui_provisionStatus, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_set_style_text_align(ui_provisionStatus, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(ui_provisionStatus, LV_LABEL_LONG_CLIP);
+
+    // The button that opens the portal again. It only shows when something
+    // went wrong.
+    ui_provisionRetry = ui_provision_button(ui_provisionOverlay, 216, 208, 96, "RETRY");
+    lv_obj_add_event_cb(ui_provisionRetry, ui_provision_on_retry, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_flag(ui_provisionRetry, LV_OBJ_FLAG_HIDDEN);
+
+    // The code goes on the screen last, so the room that is left is known.
+    ui_provision_draw_code(ssid, password);
+
+    ui_provision_update();
+}
+
+void ui_provision_close(void)
+{
+    if (ui_provisionOverlay != NULL)
+    {
+        lv_obj_del(ui_provisionOverlay);
+        ui_provisionOverlay = NULL;
+        ui_provisionStatus = NULL;
+        ui_provisionRetry = NULL;
+    }
+}
+
+void ui_provision_update(void)
+{
+    if (ui_provisionStatus == NULL)
+    {
+        return;
+    }
+
+    XTouchProvisionState state = xtouch_provision_state();
+    const char *text = NULL;
+    uint32_t color = UI_PROVISION_MUTED;
+
+    if (state == XTOUCH_PROVISION_FAILED)
+    {
+        const char *message = xtouch_provision_message();
+
+        if (message != NULL && message[0] != '\0')
+        {
+            text = message;
+            color = UI_PROVISION_WARNING;
+        }
+    }
+
+    if (text == NULL)
+    {
+        ui_provision_state_text(state, &text, &color);
+    }
+
+    lv_label_set_text(ui_provisionStatus, text);
+    lv_obj_set_style_text_color(ui_provisionStatus, lv_color_hex(color), LV_PART_MAIN);
+
+    // The button to try again only shows when the portal did not open.
+    if (ui_provisionRetry != NULL)
+    {
+        if (state == XTOUCH_PROVISION_FAILED)
+        {
+            lv_obj_clear_flag(ui_provisionRetry, LV_OBJ_FLAG_HIDDEN);
+        }
+        else
+        {
+            lv_obj_add_flag(ui_provisionRetry, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+
+bool ui_provision_is_open(void)
+{
+    return ui_provisionOverlay != NULL;
+}

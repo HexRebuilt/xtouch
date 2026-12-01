@@ -1,0 +1,75 @@
+#ifndef _XLCD_PROVISIONING
+#define _XLCD_PROVISIONING
+
+// The provisioning portal of the device.
+//
+// When the device has no network, it opens an access point of its own. The
+// name of it and its password are shown on the screen, together with a code
+// that joins the network with a phone. The phone then opens the portal,
+// which is served over HTTPS with a certificate of the device itself.
+//
+// The portal writes the configuration the firmware reads at boot, so a device
+// set up over the air and a device set up with a configuration file end up in
+// the same state.
+
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
+    typedef enum XTouchProvisionState
+    {
+        // Nothing is running.
+        XTOUCH_PROVISION_IDLE = 0,
+        // The portal is being prepared: the certificate is made and the
+        // access point is opened.
+        XTOUCH_PROVISION_STARTING,
+        // The portal answers.
+        XTOUCH_PROVISION_RUNNING,
+        // The configuration was written. The device restarts.
+        XTOUCH_PROVISION_SAVED,
+        // Something went wrong and the portal cannot be reached.
+        XTOUCH_PROVISION_FAILED,
+    } XTouchProvisionState;
+
+    // The name and the password of the access point of the device.
+    //
+    // Both are filled in and true is returned when the device can tell who
+    // it is. The password is drawn once, when the device is set up for the
+    // first time, and kept in the non-volatile storage afterwards, so it does
+    // not change from one boot to the next.
+    bool xtouch_provision_identity(char *ssid, size_t ssidLen, char *password, size_t passwordLen);
+
+    // The name and the password of the access point, as they are now. The
+    // text belongs to the module and is valid until the portal is started
+    // again.
+    const char *xtouch_provision_ssid(void);
+    const char *xtouch_provision_password(void);
+
+    // Opens the access point and starts the portal. The state of the portal
+    // tells how far it got: XTOUCH_PROVISION_RUNNING means it answers.
+    bool xtouch_provision_start(void);
+
+    // Closes the access point and stops the portal.
+    void xtouch_provision_stop(void);
+
+    // How far the portal got.
+    XTouchProvisionState xtouch_provision_state(void);
+
+    // Why the portal stopped, or an empty string when there is nothing to
+    // say. The text belongs to the module and is valid until the next call.
+    const char *xtouch_provision_message(void);
+
+    // True when the configuration was written and the device has to restart.
+    bool xtouch_provision_saved(void);
+
+    // Forgets that a configuration was written, so the device can try again.
+    void xtouch_provision_reset(void);
+
+#ifdef __cplusplus
+} /*extern "C"*/
+#endif
+
+#endif

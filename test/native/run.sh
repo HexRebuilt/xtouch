@@ -1,7 +1,7 @@
 #!/bin/sh
-# Builds and runs the native test for the AMS payload parser.
+# Builds and runs the native tests.
 #
-# The parser is compiled for the host against the same ArduinoJson the
+# The parsers are compiled for the host against the same ArduinoJson the
 # firmware uses, so a change in the library cannot make the test lie.
 
 set -e
@@ -26,3 +26,88 @@ g++ -std=c++14 -O1 -Wall \
     -o "$OUT/ams_parse_test"
 
 "$OUT/ams_parse_test"
+
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$ARDUINO_JSON" \
+    -DARDUINOJSON_ENABLE_STD_STRING=0 \
+    -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 \
+    "$ROOT/test/native/provision_test.cpp" \
+    -o "$OUT/provision_test"
+
+"$OUT/provision_test"
+
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$ARDUINO_JSON" \
+    -DARDUINOJSON_ENABLE_STD_STRING=0 \
+    -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 \
+    "$ROOT/test/native/provision_http_test.cpp" \
+    -o "$OUT/provision_http_test"
+
+"$OUT/provision_http_test"
+
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$ARDUINO_JSON" \
+    -DARDUINOJSON_ENABLE_STD_STRING=0 \
+    -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 \
+    "$ROOT/test/native/provision_sec1_test.cpp" \
+    -o "$OUT/provision_sec1_test"
+
+"$OUT/provision_sec1_test"
+
+# The certificate test needs mbedTLS. The host build of the release is a
+# faithful stand-in for the one the firmware links against.
+MBEDTLS=$("$ROOT/test/host/mbedtls.sh")
+
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$ARDUINO_JSON" \
+    -DARDUINOJSON_ENABLE_STD_STRING=0 \
+    -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 \
+    "$ROOT/test/native/provision_net_test.cpp" \
+    -o "$OUT/provision_net_test"
+
+"$OUT/provision_net_test"
+
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$ARDUINO_JSON" \
+    -DARDUINOJSON_ENABLE_STD_STRING=0 \
+    -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 \
+    "$ROOT/test/native/provision_portal_test.cpp" \
+    -o "$OUT/provision_portal_test"
+
+"$OUT/provision_portal_test"
+
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$MBEDTLS/include" \
+    "$ROOT/test/native/provision_cert_test.cpp" \
+    -L"$MBEDTLS/library" \
+    -lmbedtls -lmbedx509 -lmbedcrypto \
+    -o "$OUT/provision_cert_test"
+
+cd "$ROOT"
+"$OUT/provision_cert_test"
+
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$MBEDTLS/include" \
+    "$ROOT/test/native/provision_tls_test.cpp" \
+    -L"$MBEDTLS/library" \
+    -lmbedtls -lmbedx509 -lmbedcrypto \
+    -o "$OUT/provision_tls_test"
+
+cd "$ROOT"
+"$OUT/provision_tls_test"
+
+# OpenSSL has the last word on the certificate: a certificate that OpenSSL
+# cannot read is a certificate no browser will read either.
+if command -v openssl > /dev/null 2>&1; then
+    openssl x509 -in "$ROOT/test/native/out-cert.pem" -noout -text > /dev/null
+    openssl verify -CAfile "$ROOT/test/native/out-cert.pem" "$ROOT/test/native/out-cert.pem"
+    openssl pkey -in "$ROOT/test/native/out-key.pem" -noout -check
+    echo "openssl accepted the certificate"
+fi

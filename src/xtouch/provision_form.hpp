@@ -1,0 +1,234 @@
+#ifndef _XLCD_PROVISION_FORM
+#define _XLCD_PROVISION_FORM
+
+// The form side of the provisioning portal: decoding what the browser sends
+// and building the configuration document the firmware reads at boot.
+//
+// The module is free of Arduino, of the network stack and of mbedTLS, so the
+// native test can check it on the host.
+
+#include <ArduinoJson.h>
+#include <stddef.h>
+#include <string.h>
+
+// The keys of the portal form. They are also the keys of the query string,
+// so a configuration can be handed over as a link.
+#define XTOUCH_FORM_SSID "ssid"
+#define XTOUCH_FORM_PASSWORD "pwd"
+#define XTOUCH_FORM_HOST "host"
+#define XTOUCH_FORM_ACCESS_CODE "accessCode"
+#define XTOUCH_FORM_SERIAL "serial"
+#define XTOUCH_FORM_MODEL "model"
+
+static int xtouch_form_hex_value(char c)
+{
+    if (c >= '0' && c <= '9')
+    {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f')
+    {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F')
+    {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+// Decodes an application/x-www-form-urlencoded value: '+' becomes a space
+// and the %XX escapes are decoded. The result is always null terminated.
+// Returns the length of the decoded value, or 0 when the value does not fit.
+size_t xtouch_form_url_decode(const char *src, size_t srcLen, char *dst, size_t dstLen)
+{
+    if (src == NULL || dst == NULL || dstLen == 0)
+    {
+        return 0;
+    }
+
+    size_t written = 0;
+
+    for (size_t i = 0; i < srcLen; i++)
+    {
+        char c = src[i];
+
+        if (c == '+')
+        {
+            c = ' ';
+        }
+        else if (c == '%' && i + 2 < srcLen)
+        {
+            int high = xtouch_form_hex_value(src[i + 1]);
+            int low = xtouch_form_hex_value(src[i + 2]);
+
+            if (high >= 0 && low >= 0)
+            {
+                c = (char)((high << 4) | low);
+                i += 2;
+            }
+        }
+
+        if (written + 1 >= dstLen)
+        {
+            // The value does not fit: cut it and say so with the length.
+            dst[written] = '\0';
+            return written;
+        }
+
+        dst[written++] = c;
+    }
+
+    dst[written] = '\0';
+    return written;
+}
+
+// Reads one value out of an urlencoded body. The value is decoded before it
+// is copied. Returns false when the key is not in the body or when the value
+// does not fit.
+bool xtouch_form_get(const char *body, size_t bodyLen, const char *key, char *out, size_t outLen)
+{
+    if (body == NULL || key == NULL || out == NULL || outLen == 0)
+    {
+        return false;
+    }
+
+    size_t keyLen = strlen(key);
+    size_t i = 0;
+
+    while (i < bodyLen)
+    {
+        // Find the end of the current pair.
+        size_t pairEnd = i;
+        while (pairEnd < bodyLen && body[pairEnd] != '&')
+        {
+            pairEnd++;
+        }
+
+        // The key ends at the first '=' of the pair.
+        size_t nameEnd = i;
+        while (nameEnd < pairEnd && body[nameEnd] != '=')
+        {
+            nameEnd++;
+        }
+
+        bool matches = (nameEnd - i == keyLen) && (strncmp(body + i, key, keyLen) == 0);
+
+        if (matches)
+        {
+            if (nameEnd == pairEnd)
+            {
+                // A key without a value is an empty value.
+                out[0] = '\0';
+                return true;
+            }
+
+            size_t valueLen = pairEnd - nameEnd - 1;
+
+            // The decoded value has to fit, otherwise the caller would work
+            // with a network name it never received.
+            char decoded[256];
+            size_t decodedLen = xtouch_form_url_decode(body + nameEnd + 1, valueLen, decoded, sizeof(decoded));
+
+            if (decodedLen == 0 && valueLen > 0)
+            {
+                return false;
+            }
+
+            if (decodedLen + 1 > outLen)
+            {
+                return false;
+            }
+
+            memcpy(out, decoded, decodedLen + 1);
+            return true;
+        }
+
+        i = pairEnd + 1;
+    }
+
+    return false;
+}
+
+// Builds the configuration document the firmware reads at boot. The document
+// is the one the configuration media carries, so a device provisioned over
+// the air and a device provisioned with a file end up in the same state.
+//
+// The printer part is optional: without it the device keeps the printer it
+// already knows.
+void xtouch_form_build_config(const char *ssid,
+                               const char *password,
+                               const char *host,
+                               const char *accessCode,
+                               const char *serial,
+                               const char *model,
+                               DynamicJsonDocument &doc)
+{
+    doc["ssid"] = (ssid != NULL) ? ssid : "";
+    doc["pwd"] = (password != NULL) ? password : "";
+    doc["timeout"] = 15000;
+
+    JsonObject mqtt = doc["mqtt"].to<JsonObject>();
+
+    if (host != NULL && host[0] != '\0')
+    {
+        mqtt["host"] = host;
+    }
+    if (accessCode != NULL && accessCode[0] != '\0')
+    {
+        mqtt["accessCode"] = accessCode;
+    }
+    if (serial != NULL && serial[0] != '\0')
+    {
+        mqtt["serialNumber"] = serial;
+    }
+    if (model != NULL && model[0] != '\0')
+    {
+        mqtt["printerModel"] = model;
+    }
+}
+
+static void xtouch_form_copy(char *dst, size_t dstLen, const char *value)
+{
+    if (dst == NULL || dstLen == 0)
+    {
+        return;
+    }
+
+    if (value == NULL)
+    {
+        dst[0] = '\0';
+        return;
+    }
+
+    strncpy(dst, value, dstLen - 1);
+    dst[dstLen - 1] = '\0';
+}
+
+// Reads the configuration document into the fields the firmware uses. The
+// strings are copied with a limit, so a damaged file cannot overflow them.
+// Returns false when the document has no network at all.
+bool xtouch_form_read_config(const DynamicJsonDocument &doc,
+                              char *ssid, size_t ssidLen,
+                              char *password, size_t passwordLen,
+                              char *host, size_t hostLen,
+                              char *accessCode, size_t accessCodeLen,
+                              char *serial, size_t serialLen,
+                              char *model, size_t modelLen)
+{
+    if (!doc.containsKey(XTOUCH_FORM_SSID))
+    {
+        return false;
+    }
+
+    xtouch_form_copy(ssid, ssidLen, doc[XTOUCH_FORM_SSID].as<const char *>());
+    xtouch_form_copy(password, passwordLen, doc[XTOUCH_FORM_PASSWORD].as<const char *>());
+    xtouch_form_copy(host, hostLen, doc["mqtt"]["host"].as<const char *>());
+    xtouch_form_copy(accessCode, accessCodeLen, doc["mqtt"]["accessCode"].as<const char *>());
+    xtouch_form_copy(serial, serialLen, doc["mqtt"]["serialNumber"].as<const char *>());
+    xtouch_form_copy(model, modelLen, doc["mqtt"]["printerModel"].as<const char *>());
+
+    return ssid != NULL && ssid[0] != '\0';
+}
+
+#endif

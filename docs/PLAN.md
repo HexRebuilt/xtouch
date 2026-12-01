@@ -298,11 +298,66 @@ Files: `src/xtouch/provisioning.h` (new), `connection.h`, `main.cpp`,
   Bambuddy, the bit layout, the hexadecimal masks and the addressing of
   `ams_filament_setting` and `ams_change_filament`.
 
-### Phase 4 — AP provisioning + HTTPS + QR
+### Phase 4 — AP provisioning + HTTPS + QR — **done**
 - SoftAP fallback, on-screen QR, HTTPS config portal, credential capture.
 - Acceptance: fresh device with no config shows QR; phone joins and submits
   WiFi; device reboots online; HTTPS page served with self-signed cert.
 - Files: §4.4.
+
+**What was built**
+
+- A portable core, one file per part, each with its own native test:
+  `provision_form.hpp` (the form of the portal), `provision_http.hpp` (the
+  request and the answer), `provision_sec1.hpp` (the key in the format the
+  library reads), `provision_cert.hpp` (the certificate of the device),
+  `provision_tls.hpp` (the handshake), `provision_net.hpp` (the name of the
+  network and the text of the code) and `provision_portal.hpp` (the page).
+  The core has no dependency on the device, so it is tested on the host.
+- The device side is thin: `src/xtouch/provisioning.{h,cpp}` opens the access
+  point, keeps the password and the certificate in NVS (`xtouchap`), and
+  serves the portal on port 443 from its own FreeRTOS task so the screen
+  stays alive.
+- The certificate is made by the device itself: a key of the curve P-256 and
+  a certificate for the address of the portal, both in NVS, so the phone
+  sees a certificate of the device and not of every device there is.
+- The screen of the portal (`src/ui/components/ui_comp_provision.c`) shows the
+  name of the network, the password, the address of the portal and the code.
+  The code stands on a white card with square corners, because a round
+  corner cuts into the light margin a phone needs to read it.
+- The settings screen got a **NETWORK** entry that opens the portal, and the
+  device opens it by itself when it has no network at all.
+
+**How it was tested**
+
+- 308 native checks (`test/native/run.sh`): the parser of the AMS, the seven
+  parts of the provisioning core, the certificate and the key checked by
+  OpenSSL, and a real TLS 1.2 handshake against `openssl s_client`.
+- 420 checks of the screen (`test/host/ui/`): the harness builds the very
+  same screens on the host with the very same pool of memory as the device,
+  so the screen is measured, not guessed. The code is compared square by
+  square with the code the library draws, and it is read back by a real
+  scanner (`zbarimg`).
+- The edge of the memory is walked through step by step, with a short name
+  and with a long one: the device may not fall over at any step, and the
+  code is left out only when there is really no room for it.
+- The room the screen keeps for the code follows the length of the text,
+  because the library needs more room for a code with more squares. The
+  numbers are checked against the library itself for every length between
+  one and 256 bytes.
+
+**What was found and fixed on the way**
+
+- The four screens that are not the home parented the side bar to a screen
+  that had been thrown away already.
+- The tables of the error codes stood in the memory of the chip (twenty
+  kilobytes) because `PROGMEM` is empty on this chip; they are in the flash
+  now.
+- The room for the code did not count the characters that have to be
+  escaped, so a name with a `;` could be written past the end of the buffer.
+- A failed allocation of the framework froze the screen; the device now
+  restarts itself instead.
+- The pool of the framework was too small for the portal over the settings
+  screen: it is 48 kilobytes now, with the tables of the errors in the flash.
 
 ### Phase 5 — Flashing & delivery
 - Auto-copy `lv_conf.h`/`User_Setup.h` in pre-build (fresh-clone builds).

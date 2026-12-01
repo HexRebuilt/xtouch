@@ -3,3 +3,14 @@
 .DS_Store
 node_modules
 dist
+
+# The work of the tests.
+#
+# The native tests write their certificates and their exchanges to the
+# disk, and the harness of the user interface writes the screens it draws.
+test/native/out-*
+test/host/ui/out
+
+# The library the host tests are built against. It is downloaded and built
+# by the script of the tests, so it is not part of the sources.
+test/host/.cache

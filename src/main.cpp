@@ -26,6 +26,9 @@
 #include "xtouch/coldboot.h"
 #include "xtouch/materials.h"
 #include "xtouch/materials.hpp"
+#include "xtouch/datasource.h"
+#include "xtouch/datasource_bambuddy.hpp"
+#include "xtouch/provisioning.h"
 
 void xtouch_intro_show(void)
 {
@@ -62,16 +65,27 @@ void setup()
 
   xtouch_touch_setup();
 
-  while (!xtouch_wifi_setup())
-    ;
+  if (xtouch_wifi_setup())
+  {
+    xtouch_firmware_checkOnlineFirmwareUpdate();
 
-  xtouch_firmware_checkOnlineFirmwareUpdate();
+    xtouch_screen_setupScreenTimer();
+    xtouch_setupGlobalEvents();
 
-  xtouch_screen_setupScreenTimer();
-  xtouch_setupGlobalEvents();
+    xtouch_mqtt_setup();
+    xtouch_datasource_setup();
+    xtouch_chamber_timer_init();
+  }
+  else
+  {
+    // The device has no network, so it opens one of its own and waits for
+    // a phone to set it up. The screen stays awake: the name, the password
+    // and the code of the network are on it.
+    xtouch_setupGlobalEvents();
 
-  xtouch_mqtt_setup();
-  xtouch_chamber_timer_init();
+    xtouch_provision_start();
+    ui_provision_open(false);
+  }
 }
 
 void loop()
@@ -79,4 +93,14 @@ void loop()
   lv_timer_handler();
   lv_task_handler();
   xtouch_mqtt_loop();
+  xtouch_datasource_loop();
+  ui_provision_update();
+
+  if (xtouch_provision_saved())
+  {
+    // The settings were stored over the air: the device restarts with them.
+    ConsoleInfo.println(F("[XTouch] The settings were stored, restarting"));
+    delay(500);
+    ESP.restart();
+  }
 }

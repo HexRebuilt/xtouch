@@ -11,6 +11,15 @@ void ui_event_comp_settingsComponent_resetDeviceButton(lv_event_t *e)
     }
 }
 
+void ui_event_comp_settingsComponent_networkButton(lv_event_t *e)
+{
+    lv_event_code_t event_code = lv_event_get_code(e);
+    if (event_code == LV_EVENT_CLICKED)
+    {
+        onSettingsNetwork(e);
+    }
+}
+
 void ui_event_comp_settingsComponent_onBackLight(lv_event_t *e)
 {
     lv_event_code_t event_code = lv_event_get_code(e);
@@ -603,6 +612,23 @@ lv_obj_t *ui_settingsComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_style_pad_bottom(cui_reseDeviceButton, 16, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(cui_reseDeviceButton, lv_color_hex(0x000), LV_PART_MAIN | LV_STATE_DEFAULT);
 
+    lv_obj_t *cui_networkButton;
+    cui_networkButton = lv_label_create(cui_settingsComponent);
+    lv_obj_set_width(cui_networkButton, lv_pct(100));
+    lv_obj_set_height(cui_networkButton, LV_SIZE_CONTENT); /// 1
+    lv_label_set_text(cui_networkButton, LV_SYMBOL_WIFI " Set up the network");
+    lv_obj_add_flag(cui_networkButton, LV_OBJ_FLAG_CLICKABLE);    /// Flags
+    lv_obj_clear_flag(cui_networkButton, LV_OBJ_FLAG_SCROLLABLE); /// Flags
+    lv_obj_set_scrollbar_mode(cui_networkButton, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_radius(cui_networkButton, 6, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_color(cui_networkButton, lv_color_hex(0x333333), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(cui_networkButton, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_left(cui_networkButton, 16, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_right(cui_networkButton, 16, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_top(cui_networkButton, 16, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_bottom(cui_networkButton, 16, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(cui_networkButton, lv_color_hex(0xffffff), LV_PART_MAIN | LV_STATE_DEFAULT);
+
     lv_obj_t **children = lv_mem_alloc(sizeof(lv_obj_t *) * _UI_COMP_SETTINGSCOMPONENT_NUM);
     children[UI_COMP_SETTINGSCOMPONENT_SETTINGSCOMPONENT] = cui_settingsComponent;
     children[UI_COMP_SETTINGSCOMPONENT_SCREEN_TITLE] = cui_screenTitle;
@@ -636,11 +662,13 @@ lv_obj_t *ui_settingsComponent_create(lv_obj_t *comp_parent)
     children[UI_COMP_SETTINGSCOMPONENT_OTA_LABEL] = cui_settings_otaLabel;
     children[UI_COMP_SETTINGSCOMPONENT_OTA_SWITCH] = ui_settings_otaSwitch;
     children[UI_COMP_SETTINGSCOMPONENT_RESETDEVICEBUTTON] = cui_reseDeviceButton;
+    children[UI_COMP_SETTINGSCOMPONENT_NETWORKBUTTON] = cui_networkButton;
 
     lv_obj_add_event_cb(cui_settingsComponent, get_component_child_event_cb, LV_EVENT_GET_COMP_CHILD, children);
     lv_obj_add_event_cb(cui_settingsComponent, del_component_child_event_cb, LV_EVENT_DELETE, children);
 
     lv_obj_add_event_cb(cui_reseDeviceButton, ui_event_comp_settingsComponent_resetDeviceButton, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(cui_networkButton, ui_event_comp_settingsComponent_networkButton, LV_EVENT_CLICKED, NULL);
 
     lv_obj_add_event_cb(ui_settingsTFTOFFSlider, ui_event_comp_settingsComponent_onTFTOFF, LV_EVENT_ALL, NULL);
     lv_obj_add_event_cb(ui_settingsBackLightPanelSlider, ui_event_comp_settingsComponent_onBackLight, LV_EVENT_ALL, NULL);
