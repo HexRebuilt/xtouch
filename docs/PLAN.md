@@ -401,16 +401,26 @@ Files: `src/xtouch/provisioning.h` (new), `connection.h`, `main.cpp`,
 
 - The **native suite** grew a test for the list of the updates (11 checks) and
   a check for the new field of the portal (the place of the updates).
+- A **test for the version** (5 checks): the build on the server gives every
+  build a version of its own, so the device knows that there is something new
+  to install, and the name of the program and the version inside the program
+  are always the same.
 - A **new test for the published page** (`test/host/site/`) builds the site the
   same way the server does and checks it: the page is there, every part of
   every list is there and at its own place, the single file has every part at
   its own place, the list of the updates names a program that is really there
   with the right fingerprint, and the program of the device fits in the place
   the table of the flash gives it (48 checks).
+- The **harness of the screen** is built for both builds of the device now,
+  because the only thing the user sees of the difference is the switch for the
+  updates: the build that cannot update itself over the air does not offer it
+  (421 checks each).
 - Both builds were made and linked: the standard build is 1,624,925 bytes of a
   1,966,080 byte place (82.6%), the full build 1,601,089 bytes of 3,145,728
   (50.9%). The static memory is 116,368 bytes of the 124,580 bytes of the
   segment of the chip.
+- A **fresh clone** was made and both builds were made in it, with the tests,
+  to be sure that the build does not need anything that is not in the sources.
 
 #### What was found and fixed
 
@@ -427,6 +437,12 @@ Files: `src/xtouch/provisioning.h` (new), `connection.h`, `main.cpp`,
   The versions are compared as numbers now.
 - The build had no way to say where its updates are; the address was written
   in the source. It is a build flag now, and the portal can change it too.
+- Every build on the server had the same version, so the device would never
+  see anything new to install. The number of the build is added to the
+  version of the file now.
+- The script of the build could not find the script that knows the version,
+  because the build runs it without a file name. The build itself says where
+  the project is.
 
 ### Phase 6 — Pro extras (optional, prioritized after sign-off)
 - Skip objects (MQTT `skip_objects`), temp/fan profiles, custom material presets,

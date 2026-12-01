@@ -124,3 +124,6 @@ fi
 # The list of the updates is written by a script of the build, so it has a
 # test of its own.
 python3 "$ROOT/test/native/ota_manifest_test.py"
+
+# The version of the build is written by a script of the build too.
+python3 "$ROOT/test/native/version_test.py"

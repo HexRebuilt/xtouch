@@ -71,6 +71,10 @@ jobs:
       # served from the same place. A repository variable can point it
       # somewhere else.
       XTOUCH_OTA_BASE_URL: ${{ vars.XTOUCH_OTA_BASE_URL || format('https://{0}.github.io/{1}/xtouch28-ota/ota', github.repository_owner, github.event.repository.name) }}
+      # Every build gets a version of its own, so the device knows that
+      # there is something new to install. The number of the build is added
+      # to the version of the file of the project.
+      XTOUCH_BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 

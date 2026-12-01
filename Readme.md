@@ -280,6 +280,8 @@ The tests run on the computer, without the device:
 
 The page that flashes the device is built from `webflash/index.html` and published by the build on the server, together with the firmware. The place where the device looks for its updates is the address of that page, so the device and the page are always served from the same place. It can be pointed somewhere else with the environment variable `XTOUCH_OTA_BASE_URL`.
 
+Every build on the server gets a version of its own, so the device knows that there is something new to install.
+
 ## Troubleshooting
 
 If you encounter issues during the installation or operation of your BambuLab Printers Touch Screen, you can refer to the following troubleshooting steps to resolve common problems:

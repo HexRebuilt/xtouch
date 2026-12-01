@@ -110,8 +110,10 @@ LDFLAGS="${XT_HOST_EXTRA_LDFLAGS:-}"
 CFLAGS="$CFLAGS -D XTOUCH_OTA_SUPPORTED=$OTA_SUPPORTED"
 CXXFLAGS="$CXXFLAGS -D XTOUCH_OTA_SUPPORTED=$OTA_SUPPORTED"
 
-# The version of the firmware, which the device gets from its own file.
-VERSION=$(python3 -c "import json; print(json.load(open('$ROOT/version.json'))['version'])")
+# The version of the firmware, which the device gets from its own file. It
+# comes from the same place the build gets it from, so the harness and the
+# device always agree on it.
+VERSION=$(python3 -c "import sys; sys.path.insert(0, '$ROOT/scripts'); from version import firmware_version; print(firmware_version())")
 printf '#define XTOUCH_FIRMWARE_VERSION "%s"\n' "$VERSION" > "$OUT/version.h"
 CFLAGS="$CFLAGS -include $OUT/version.h"
 CXXFLAGS="$CXXFLAGS -include $OUT/version.h"

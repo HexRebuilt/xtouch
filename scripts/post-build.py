@@ -22,6 +22,13 @@ OTA_DIR = os.path.join(DIST_DIR, "ota")
 WEBUSB_DIR = os.path.join(DIST_DIR, "webusb")
 FW_DIR = os.path.join(DIST_DIR, "fw")
 
+# The version of this build. The script that knows it is the one the
+# compiler is told about, so the name of the program and the version inside
+# the program can never disagree.
+sys.path.insert(0, os.path.join(PROJECT_DIR, "scripts"))
+
+from version import firmware_version
+
 # Whether this build can update itself over the air. Only the build with two
 # places for the program can: the other one has no place to put the new
 # program in. The answer comes from the build itself, so the two can never
@@ -246,9 +253,7 @@ def post_build_merge_bin(version):
 
 def post_build_action(source, target, env):
 
-    with open(os.path.join(PROJECT_DIR, "version.json"), "r") as version_file:
-        version_data = json.load(version_file)
-        version_value = version_data.get("version", "UNKNOWN")
+    version_value = firmware_version()
 
     ensure_dist_dirs()
 
