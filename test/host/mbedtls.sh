@@ -22,14 +22,19 @@ fi
 
 mkdir -p "$CACHE"
 
+# The path of the build is the only thing on the standard output: the caller
+# reads it with a command substitution, so anything else printed here would
+# become part of the path. The progress goes to the error output instead.
+
 if [ ! -d "$SOURCE" ]; then
-    echo "mbedTLS $VERSION is not in the cache yet, fetching it..."
+    echo "mbedTLS $VERSION is not in the cache yet, fetching it..." >&2
     curl -sL -o "$CACHE/mbedtls.tar.gz" \
         "https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/mbedtls-$VERSION.tar.gz"
     tar xzf "$CACHE/mbedtls.tar.gz" -C "$CACHE"
 fi
 
 # The release asks for an older CMake than the one on this machine.
+echo "Building mbedTLS $VERSION for the host..." >&2
 cmake -S "$SOURCE" -B "$BUILD" \
     -DCMAKE_BUILD_TYPE=Release \
     -DENABLE_PROGRAMS=OFF \
