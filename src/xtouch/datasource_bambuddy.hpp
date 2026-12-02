@@ -20,6 +20,7 @@
 #include "ams_data.hpp"
 #include "http.hpp"
 #include "types.h"
+#include "datasource_cloud.hpp"
 
 static PubSubClient xtouch_datasource_client;
 static WiFiClient xtouch_datasource_network;
@@ -310,6 +311,12 @@ static void xtouch_datasource_setup()
         return;
     }
 
+    if (xtouch_datasource_mode() == XTOUCH_DATASOURCE_BAMBU_CLOUD)
+    {
+        xtouch_datasource_cloud_setup();
+        return;
+    }
+
     if (xtouch_datasource_mode() == XTOUCH_DATASOURCE_BAMBUDDY_MQTT ||
         xtouch_datasource_mode() == XTOUCH_DATASOURCE_HA_MQTT)
     {
@@ -328,6 +335,12 @@ static void xtouch_datasource_loop()
 {
     if (!xtouch_datasource_is_external())
     {
+        return;
+    }
+
+    if (xtouch_datasource_mode() == XTOUCH_DATASOURCE_BAMBU_CLOUD)
+    {
+        xtouch_datasource_cloud_loop();
         return;
     }
 

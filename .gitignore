@@ -3,12 +3,14 @@
 .DS_Store
 node_modules
 dist
+__pycache__
 
 # The work of the tests.
 #
 # The native tests write their certificates and their exchanges to the
 # disk, and the harness of the user interface writes the screens it draws.
 test/native/out-*
+test/native/.out
 test/host/ui/out
 test/host/ui/out-no-ota
 test/host/site/out

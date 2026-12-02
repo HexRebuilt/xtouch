@@ -23,8 +23,11 @@ if [ -z "$ARDUINO_JSON" ]; then
     exit 1
 fi
 
-OUT=$(mktemp -d)
-trap 'rm -rf "$OUT"' EXIT
+# The tests are built in the project itself, not in the temporary folder of
+# the system: the work of a test that is cut short is still there to look at.
+OUT="$ROOT/test/native/.out"
+rm -rf "$OUT"
+mkdir -p "$OUT"
 
 g++ -std=c++14 -O1 -Wall \
     -I"$ROOT/src" \
@@ -35,6 +38,24 @@ g++ -std=c++14 -O1 -Wall \
     -o "$OUT/ams_parse_test"
 
 "$OUT/ams_parse_test"
+
+# The store of the materials is plain C, and is compiled as C, the way the
+# firmware compiles it.
+cc -std=c99 -O1 -Wall \
+    -I"$ROOT/src" \
+    -c "$ROOT/src/xtouch/materials.c" \
+    -o "$OUT/materials.o"
+
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$ARDUINO_JSON" \
+    -DARDUINOJSON_ENABLE_STD_STRING=0 \
+    -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 \
+    "$ROOT/test/native/cloud_test.cpp" \
+    "$OUT/materials.o" \
+    -o "$OUT/cloud_test"
+
+"$OUT/cloud_test"
 
 g++ -std=c++14 -O1 -Wall \
     -I"$ROOT/src" \

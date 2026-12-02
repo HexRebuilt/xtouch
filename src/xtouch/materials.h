@@ -16,6 +16,8 @@
 // The store is plain C so the UI (C) and the transport layer (C++) can both
 // reach it. JSON parsing and caching live in materials.hpp.
 
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -59,10 +61,19 @@ int xtouch_materials_find_index_by_id(const char *id);
 // The generic preset for a material type, used to pre-fill a manual entry.
 const XTouchMaterial *xtouch_materials_generic_for_type(const char *type);
 
+// Normalizes "#RRGGBB", "RRGGBB" or "RRGGBBAA" into the "RRGGBBAA" form the
+// printer expects. An empty text becomes white.
+void xtouch_materials_normalize_color(const char *input, char *output, size_t size);
+
 // Adds or updates an entry. Returns the index of the entry, or -1 when the
 // library is full and the id is new.
 int xtouch_materials_add(const char *id, const char *type, const char *name, const char *color,
                          int temp_min, int temp_max, int stock, uint8_t source);
+
+// Changes the temperatures of an entry that is already in the library. The
+// entry keeps its color and its stock. Returns false when there is no entry
+// with that id.
+bool xtouch_materials_update_temps(const char *id, int temp_min, int temp_max);
 
 // Drops every remote entry, keeping the generic presets.
 void xtouch_materials_clear_remote(void);

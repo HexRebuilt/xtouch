@@ -10,10 +10,12 @@
 //   BAMBUddY_MQTT  a Bambuddy instance publishing to the user's MQTT broker
 //   BAMBUddY_REST  a Bambuddy instance polled over its REST API
 //   HA_MQTT        a Home Assistant MQTT feed
+//   BAMBU_CLOUD    the cloud of Bambu, through the account of the user
 //
 // The Bambuddy payload carries the same fields as the printer's push_status
 // (temperatures, speeds, print state and the full AMS inventory), so one
-// mapper serves both.
+// mapper serves both. The cloud publishes the very same payload, so the
+// cloud is read with the same reader as well.
 
 #include "types.h"
 

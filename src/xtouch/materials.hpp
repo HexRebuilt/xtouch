@@ -25,40 +25,8 @@ static inline void xtouch_materials_copy(char *destination, size_t size, const c
     destination[size - 1] = '\0';
 }
 
-// Normalizes "#RRGGBB", "RRGGBB" or "RRGGBBAA" into the "RRGGBBAA" form the
-// printer expects.
-static inline void xtouch_materials_normalize_color(const char *input, char *output, size_t size)
-{
-    if (input == NULL || input[0] == '\0')
-    {
-        xtouch_materials_copy(output, size, "FFFFFFFF");
-        return;
-    }
-
-    const char *source = input;
-    if (source[0] == '#')
-    {
-        source++;
-    }
-
-    size_t length = strlen(source);
-    if (length >= 8)
-    {
-        xtouch_materials_copy(output, size, source);
-        for (size_t i = 0; output[i] != '\0'; i++)
-        {
-            output[i] = (char)toupper(output[i]);
-        }
-        return;
-    }
-
-    // "#RRGGBB" or "RRGGBB" -> "RRGGBBFF"
-    snprintf(output, size, "%.6sFF", source);
-    for (size_t i = 0; output[i] != '\0'; i++)
-    {
-        output[i] = (char)toupper(output[i]);
-    }
-}
+// The color of a filament is normalized in the store, so every source of
+// filaments (Bambuddy, the Bambu Cloud, the user) speaks the same color.
 
 // Parses the "filaments" array of the Bambuddy inventory-filaments response.
 // Each entry describes one filament type and colour in stock, with the

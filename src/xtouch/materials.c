@@ -1,4 +1,6 @@
 #include "materials.h"
+#include <ctype.h>
+#include <stdio.h>
 #include <string.h>
 
 // The material library store.
@@ -130,6 +132,44 @@ const XTouchMaterial *xtouch_materials_generic_for_type(const char *type)
     return NULL;
 }
 
+// Normalizes "#RRGGBB", "RRGGBB" or "RRGGBBAA" into the "RRGGBBAA" form the
+// printer expects. An empty text becomes white.
+void xtouch_materials_normalize_color(const char *input, char *output, size_t size)
+{
+    if (output == NULL || size == 0)
+    {
+        return;
+    }
+
+    if (input == NULL || input[0] == '\0')
+    {
+        xtouch_materials_copy(output, size, "FFFFFFFF");
+        return;
+    }
+
+    const char *source = input;
+    if (source[0] == '#')
+    {
+        source++;
+    }
+
+    size_t length = strlen(source);
+    if (length >= 8)
+    {
+        xtouch_materials_copy(output, size, source);
+    }
+    else
+    {
+        // "#RRGGBB" or "RRGGBB" -> "RRGGBBFF"
+        snprintf(output, size, "%.6sFF", source);
+    }
+
+    for (size_t i = 0; output[i] != '\0'; i++)
+    {
+        output[i] = (char)toupper((unsigned char)output[i]);
+    }
+}
+
 int xtouch_materials_add(const char *id, const char *type, const char *name, const char *color,
                          int temp_min, int temp_max, int stock, uint8_t source)
 {
@@ -160,6 +200,20 @@ int xtouch_materials_add(const char *id, const char *type, const char *name, con
     material->source = source;
 
     return index;
+}
+
+bool xtouch_materials_update_temps(const char *id, int temp_min, int temp_max)
+{
+    int index = xtouch_materials_find_index_by_id(id);
+    if (index < 0)
+    {
+        return false;
+    }
+
+    xtouch_material_store[index].temp_min = temp_min;
+    xtouch_material_store[index].temp_max = temp_max;
+
+    return true;
 }
 
 void xtouch_materials_clear_remote(void)

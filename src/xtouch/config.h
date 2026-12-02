@@ -2,6 +2,7 @@
 #define _XLCD_JSONCONFIG
 
 #include <ArduinoJson.h>
+#include <string.h>
 #include "filesystem.h"
 #include "paths.h"
 #include "provision_form.hpp"
@@ -18,6 +19,11 @@
     "accessCode": "24660910",
     "serialNumber": "01S00C342600288",
     "printerModel": "P1P"
+  },
+  "cloud": {
+    "region": "world",
+    "email": "user@example.org",
+    "password": "the password of the account"
   }
 }
 */
@@ -51,39 +57,42 @@ DynamicJsonDocument xtouch_load_config()
 {
     DynamicJsonDocument config = xtouch_filesystem_readJson(LittleFS, xtouch_paths_config);
 
-    char ssid[64];
-    char password[64];
-    char otaUrl[128];
+    XTouchFormFields fields;
+    memset(&fields, 0, sizeof(fields));
 
     // The fields are emptied first, so a configuration that is only half
     // there cannot leave the old value of a field behind.
-    ssid[0] = '\0';
-    password[0] = '\0';
-    otaUrl[0] = '\0';
     xTouchConfig.xTouchHost[0] = '\0';
     xTouchConfig.xTouchAccessCode[0] = '\0';
     xTouchConfig.xTouchSerialNumber[0] = '\0';
     xTouchConfig.xTouchPrinterModel[0] = '\0';
+    xTouchConfig.xTouchCloudRegion[0] = '\0';
+    xTouchConfig.xTouchCloudEmail[0] = '\0';
+    xTouchConfig.xTouchCloudPassword[0] = '\0';
 
-    xtouch_form_read_config(config,
-                            ssid, sizeof(ssid),
-                            password, sizeof(password),
-                            xTouchConfig.xTouchHost, sizeof(xTouchConfig.xTouchHost),
-                            xTouchConfig.xTouchAccessCode, sizeof(xTouchConfig.xTouchAccessCode),
-                            xTouchConfig.xTouchSerialNumber, sizeof(xTouchConfig.xTouchSerialNumber),
-                            xTouchConfig.xTouchPrinterModel, sizeof(xTouchConfig.xTouchPrinterModel),
-                            otaUrl, sizeof(otaUrl));
+    xtouch_form_read_config(config, fields);
 
     // The name of the printer is not part of the form of the portal: it is
     // only in the file of the configuration.
     xtouch_config_copy(xTouchConfig.xTouchPrinterName, sizeof(xTouchConfig.xTouchPrinterName),
                         config["mqtt"]["printerName"].as<const char *>());
 
+    xtouch_config_copy(xTouchConfig.xTouchHost, sizeof(xTouchConfig.xTouchHost), fields.host);
+    xtouch_config_copy(xTouchConfig.xTouchAccessCode, sizeof(xTouchConfig.xTouchAccessCode), fields.accessCode);
+    xtouch_config_copy(xTouchConfig.xTouchSerialNumber, sizeof(xTouchConfig.xTouchSerialNumber), fields.serial);
+    xtouch_config_copy(xTouchConfig.xTouchPrinterModel, sizeof(xTouchConfig.xTouchPrinterModel), fields.model);
+
+    // The account of the cloud: with it the device can be paired with a
+    // printer without typing the code of the printer by hand.
+    xtouch_config_copy(xTouchConfig.xTouchCloudRegion, sizeof(xTouchConfig.xTouchCloudRegion), fields.cloudRegion);
+    xtouch_config_copy(xTouchConfig.xTouchCloudEmail, sizeof(xTouchConfig.xTouchCloudEmail), fields.cloudEmail);
+    xtouch_config_copy(xTouchConfig.xTouchCloudPassword, sizeof(xTouchConfig.xTouchCloudPassword), fields.cloudPassword);
+
     // The place where the device looks for its updates. Without one in the
     // configuration the device keeps the place it knows.
-    if (otaUrl[0] != '\0')
+    if (fields.otaUrl[0] != '\0')
     {
-        xtouch_config_copy(xTouchConfig.xTouchOtaUrl, sizeof(xTouchConfig.xTouchOtaUrl), otaUrl);
+        xtouch_config_copy(xTouchConfig.xTouchOtaUrl, sizeof(xTouchConfig.xTouchOtaUrl), fields.otaUrl);
     }
     else
     {

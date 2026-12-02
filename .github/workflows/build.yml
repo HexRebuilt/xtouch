@@ -4,11 +4,13 @@ name: Build and publish
 # flashes the device is served from here as well, so the place where the
 # firmware is built and the place where it is offered are the same.
 
+# The work of the project happens on one branch. The build runs for that
+# branch and for the requests that come out of it.
 on:
   push:
-    branches: ["main", "develop", "feature/**"]
+    branches: ["main"]
   pull_request:
-    branches: ["main", "develop"]
+    branches: ["main"]
   workflow_dispatch:
 
 # A new push makes the work of the old one pointless.

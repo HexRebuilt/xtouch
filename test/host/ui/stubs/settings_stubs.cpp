@@ -62,6 +62,7 @@ bool xtouch_bblp_is_x1s() { return false; }
 // The parts of the settings screen that do something.
 void onSettingsResetDevice(lv_event_t *e) { (void)e; }
 void onSettingsNetwork(lv_event_t *e) { (void)e; }
+void onSettingsCloud(lv_event_t *e) { (void)e; }
 void onSettingsWOP(lv_event_t *e) { (void)e; }
 void onSettingsAuxFan(lv_event_t *e) { (void)e; }
 void onSettingsChamberFan(lv_event_t *e) { (void)e; }
@@ -184,5 +185,13 @@ void xtouch_materials_set_source(const char *url, const char *key)
 // The settings of the source of the data are stored on the device; the
 // harness has no filesystem for them.
 void xtouch_datasource_save_config(void) {}
+
+// The printer of the account of the user.
+//
+// The harness has no cloud, so the device is never paired with a printer.
+// The row of the settings screen shows that there is no printer, which is
+// the state a device without an account is in.
+bool xtouch_cloud_paired(void) { return false; }
+const char *xtouch_cloud_paired_name(void) { return ""; }
 
 } // extern "C"

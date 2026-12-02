@@ -26,6 +26,7 @@
 #include "xtouch/coldboot.h"
 #include "xtouch/materials.h"
 #include "xtouch/materials.hpp"
+#include "xtouch/cloud.h"
 #include "xtouch/datasource.h"
 #include "xtouch/datasource_bambuddy.hpp"
 #include "xtouch/provisioning.h"
@@ -67,6 +68,20 @@ void setup()
 
   if (xtouch_wifi_setup())
   {
+    // The account of the user, when there is one, gives the device the
+    // printer it watches and the filaments of the account. It is asked
+    // before anything else, so the rest of the device already knows the
+    // printer it works with.
+    if (xTouchConfig.xTouchCloudEmail[0] != '\0')
+    {
+      lv_label_set_text(introScreenCaption, LV_SYMBOL_CHARGE " Connecting to the Bambu Cloud");
+      lv_timer_handler();
+      lv_task_handler();
+      delay(32);
+
+      xtouch_cloud_setup();
+    }
+
     xtouch_firmware_checkOnlineFirmwareUpdate();
 
     xtouch_screen_setupScreenTimer();

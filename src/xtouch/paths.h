@@ -11,6 +11,13 @@ static const char *xtouch_paths_settings = "/xtouch/settings.json";
 static const char *xtouch_paths_touch = "/xtouch/touch.json";
 static const char *xtouch_paths_materials = "/xtouch/materials.json";
 
+// The printer the device is paired with in the Bambu Cloud.
+static const char *xtouch_paths_pair = "/xtouch/pair.json";
+
+// The printers of the account of the user, as the cloud told them the last
+// time the device asked.
+static const char *xtouch_paths_printers = "/xtouch/printers.json";
+
 static const char *xtouch_paths_firmware_ota_json = "/xtouch/ota.json";
 
 // The place where the device looks for the update of itself.

@@ -24,6 +24,8 @@
 #include "xtouch/provision_http.hpp"
 #include "xtouch/provision_form.hpp"
 #include "xtouch/provision_portal.hpp"
+#include "xtouch/cloud.h"
+#include "xtouch/datasource.h"
 #include "xtouch/filesystem.h"
 #include "xtouch/paths.h"
 #include "xtouch/debug.h"
@@ -321,13 +323,37 @@ static bool provision_write_response(XTouchTlsSession *session, int code,
     return true;
 }
 
+// The values the device knows, so the page of the portal can show them and
+// the user only has to type what he wants to change.
+//
+// The passwords are never shown: an empty field keeps the password the
+// device knows.
+static void provision_current_fields(XTouchFormFields &fields)
+{
+    memset(&fields, 0, sizeof(fields));
+
+    if (!xtouch_filesystem_exist(LittleFS, xtouch_paths_config))
+    {
+        return;
+    }
+
+    DynamicJsonDocument document = xtouch_filesystem_readJson(LittleFS, xtouch_paths_config);
+
+    xtouch_form_read_config(document, fields);
+
+    // The passwords stay out of the page.
+    fields.password[0] = '\0';
+    fields.cloudPassword[0] = '\0';
+}
+
 // Writes the configuration the firmware reads at boot. The part of the
 // printer that the form leaves empty is kept, so a device that is set up
 // again does not forget its printer.
-static bool provision_save_config(const char *ssid, const char *password,
-                                  const char *host, const char *accessCode,
-                                  const char *serial, const char *model,
-                                  const char *otaUrl)
+//
+// The fields are not taken as a constant reference: the document has to
+// copy the texts of the fields, and ArduinoJson only copies a text that is
+// given as a "char *".
+static bool provision_save_config(XTouchFormFields &fields)
 {
     DynamicJsonDocument document(2048);
 
@@ -345,7 +371,7 @@ static bool provision_save_config(const char *ssid, const char *password,
         }
     }
 
-    xtouch_form_build_config(ssid, password, host, accessCode, serial, model, otaUrl, document);
+    xtouch_form_build_config(fields, document);
 
     file = LittleFS.open(xtouch_paths_config, FILE_WRITE);
 
@@ -373,6 +399,38 @@ static int provision_client_read(void *context, unsigned char *buffer, size_t le
 
 // Writes to the socket of the browser.
 static int provision_client_write(void *context, const unsigned char *buffer, size_t length);
+
+// Fills the list of the printers of the account, as the portal offers them.
+//
+// The printers are the ones the cloud told the device the last time it
+// asked, so the portal can offer them without waiting for the cloud.
+//
+// Returns the number of printers found.
+static int provision_portal_printers(XTouchPortalPrinter *printers, int max)
+{
+    if (printers == NULL || max <= 0)
+    {
+        return 0;
+    }
+
+    XTouchCloudDevice devices[XTOUCH_CLOUD_DEVICE_MAX];
+    int deviceCount = xtouch_cloud_cached_devices(devices, XTOUCH_CLOUD_DEVICE_MAX);
+
+    int printerCount = 0;
+
+    for (int i = 0; i < deviceCount && printerCount < max; i++)
+    {
+        strncpy(printers[printerCount].id, devices[i].id, sizeof(printers[printerCount].id) - 1);
+        strncpy(printers[printerCount].name, devices[i].name, sizeof(printers[printerCount].name) - 1);
+        strncpy(printers[printerCount].model, devices[i].model, sizeof(printers[printerCount].model) - 1);
+        printers[printerCount].id[sizeof(printers[printerCount].id) - 1] = '\0';
+        printers[printerCount].name[sizeof(printers[printerCount].name) - 1] = '\0';
+        printers[printerCount].model[sizeof(printers[printerCount].model) - 1] = '\0';
+        printerCount++;
+    }
+
+    return printerCount;
+}
 
 // Serves one request of the browser.
 static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
@@ -440,38 +498,46 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
 
     if (parsed.method == XTOUCH_HTTP_GET && strcmp(parsed.path, "/") == 0)
     {
+        XTouchFormFields current;
+        provision_current_fields(current);
+
+        // The printers of the account, as the cloud told them the last time
+        // the device asked.
+        XTouchPortalPrinter printers[XTOUCH_PORTAL_PRINTERS_MAX];
+        int printerCount = provision_portal_printers(printers, XTOUCH_PORTAL_PRINTERS_MAX);
+
         size_t pageLen = xtouch_portal_page(context->page, sizeof(context->page),
                                             provisionSsid, provisionSsid, provisionPassword,
-                                            XTOUCH_PORTAL_URL);
+                                            XTOUCH_PORTAL_URL, &current,
+                                            printers, printerCount, xtouch_cloud_paired_id());
         provision_write_response(&context->session, 200, "text/html; charset=utf-8",
                                  context->page, pageLen);
     }
     else if (parsed.method == XTOUCH_HTTP_POST && strcmp(parsed.path, "/save") == 0)
     {
-        char ssid[64];
-        char password[64];
-        char host[64];
-        char accessCode[32];
-        char serial[32];
-        char model[32];
-        char otaUrl[128];
+        XTouchFormFields fields;
+        memset(&fields, 0, sizeof(fields));
 
-        bool haveSsid = xtouch_form_get(body, bodyLen, XTOUCH_FORM_SSID, ssid, sizeof(ssid));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_PASSWORD, password, sizeof(password));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_HOST, host, sizeof(host));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_ACCESS_CODE, accessCode, sizeof(accessCode));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_SERIAL, serial, sizeof(serial));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_MODEL, model, sizeof(model));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_OTA_URL, otaUrl, sizeof(otaUrl));
+        bool haveSsid = xtouch_form_get(body, bodyLen, XTOUCH_FORM_SSID, fields.ssid, sizeof(fields.ssid));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_PASSWORD, fields.password, sizeof(fields.password));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_HOST, fields.host, sizeof(fields.host));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_ACCESS_CODE, fields.accessCode, sizeof(fields.accessCode));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_SERIAL, fields.serial, sizeof(fields.serial));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_MODEL, fields.model, sizeof(fields.model));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_OTA_URL, fields.otaUrl, sizeof(fields.otaUrl));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_CLOUD_REGION, fields.cloudRegion, sizeof(fields.cloudRegion));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_CLOUD_EMAIL, fields.cloudEmail, sizeof(fields.cloudEmail));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_CLOUD_PASSWORD, fields.cloudPassword, sizeof(fields.cloudPassword));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_CLOUD_PRINTER, fields.cloudPrinter, sizeof(fields.cloudPrinter));
 
-        if (!haveSsid || ssid[0] == '\0')
+        if (!haveSsid || fields.ssid[0] == '\0')
         {
             size_t pageLen = xtouch_portal_error(context->page, sizeof(context->page),
                                                  "The name of the network is missing.");
             provision_write_response(&context->session, 400, "text/html; charset=utf-8",
                                      context->page, pageLen);
         }
-        else if (!provision_save_config(ssid, password, host, accessCode, serial, model, otaUrl))
+        else if (!provision_save_config(fields))
         {
             size_t pageLen = xtouch_portal_error(context->page, sizeof(context->page),
                                                  "The settings could not be stored.");
@@ -480,12 +546,57 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
         }
         else
         {
+            // The printer the user chose out of the account is the printer
+            // the device watches from now on.
+            if (fields.cloudPrinter[0] != '\0')
+            {
+                XTouchCloudDevice printer;
+                if (xtouch_cloud_find_device(fields.cloudPrinter, &printer))
+                {
+                    xtouch_cloud_pair(&printer);
+                    xTouchConfig.xTouchDataSource = XTOUCH_DATASOURCE_BAMBU_CLOUD;
+                    xtouch_datasource_save_config();
+                    ConsoleInfo.printf("[XTouch][Provision] Paired with %s\n", printer.name);
+                }
+                else
+                {
+                    ConsoleError.println(F("[XTouch][Provision] The chosen printer is not in the account"));
+                }
+            }
+
             size_t pageLen = xtouch_portal_done(context->page, sizeof(context->page), provisionSsid);
             provision_write_response(&context->session, 200, "text/html; charset=utf-8",
                                      context->page, pageLen);
             provisionSaved = true;
             provision_set_state(XTOUCH_PROVISION_SAVED, "The settings were stored.");
         }
+    }
+    else if (parsed.method == XTOUCH_HTTP_POST && strcmp(parsed.path, "/unpair") == 0)
+    {
+        // The user forgets the printer of the account. The account stays, so
+        // the user can pair again later, but the device goes back to the
+        // printer on the network.
+        xtouch_cloud_unpair();
+
+        xTouchConfig.xTouchDataSource = XTOUCH_DATASOURCE_PRINTER;
+        xtouch_datasource_save_config();
+
+        ConsoleInfo.println(F("[XTouch][Provision] The printer of the account was forgotten"));
+
+        // The page is shown again, so the user sees that the printer is
+        // gone and can choose another one.
+        XTouchFormFields current;
+        provision_current_fields(current);
+
+        XTouchPortalPrinter printers[XTOUCH_PORTAL_PRINTERS_MAX];
+        int printerCount = provision_portal_printers(printers, XTOUCH_PORTAL_PRINTERS_MAX);
+
+        size_t pageLen = xtouch_portal_page(context->page, sizeof(context->page),
+                                            provisionSsid, provisionSsid, provisionPassword,
+                                            XTOUCH_PORTAL_URL, &current,
+                                            printers, printerCount, xtouch_cloud_paired_id());
+        provision_write_response(&context->session, 200, "text/html; charset=utf-8",
+                                 context->page, pageLen);
     }
     else
     {

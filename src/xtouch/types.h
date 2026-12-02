@@ -243,6 +243,14 @@ extern "C"
         char xTouchBambuddyUrl[64];
         char xTouchBambuddyApiKey[64];
 
+        // The account of the user in the Bambu Cloud. The account gives the
+        // printers of the user, the code of the printer and the filaments of
+        // the user, so the device can be paired without typing the code of
+        // the printer by hand.
+        char xTouchCloudRegion[8];
+        char xTouchCloudEmail[48];
+        char xTouchCloudPassword[48];
+
         // Status source and its credentials.
         int xTouchDataSource;
         char xTouchBrokerHost[64];
@@ -271,6 +279,7 @@ extern "C"
         XTOUCH_DATASOURCE_BAMBUDDY_MQTT = 1,
         XTOUCH_DATASOURCE_BAMBUDDY_REST = 2,
         XTOUCH_DATASOURCE_HA_MQTT = 3,
+        XTOUCH_DATASOURCE_BAMBU_CLOUD = 4, // the cloud of Bambu, through the account
     };
 
     /* HMS */

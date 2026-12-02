@@ -105,11 +105,31 @@ static void test_form_get(void)
     check(!xtouch_form_get(body, strlen(body), "serial", small, sizeof(small)), "a value that does not fit is refused");
 }
 
+// The fields of a form that is filled in.
+static XTouchFormFields filled_fields(void)
+{
+    XTouchFormFields fields;
+    memset(&fields, 0, sizeof(fields));
+
+    strcpy(fields.ssid, "MyNet");
+    strcpy(fields.password, "secret");
+    strcpy(fields.host, "192.168.1.10");
+    strcpy(fields.accessCode, "12345678");
+    strcpy(fields.serial, "01S00C342600288");
+    strcpy(fields.model, "P1P");
+    strcpy(fields.otaUrl, "https://example.org/xtouch/ota.json");
+    strcpy(fields.cloudRegion, "china");
+    strcpy(fields.cloudEmail, "user@example.org");
+    strcpy(fields.cloudPassword, "the secret");
+
+    return fields;
+}
+
 static void test_build_config(void)
 {
-    DynamicJsonDocument doc(1024);
-    xtouch_form_build_config("MyNet", "secret", "192.168.1.10", "12345678", "01S00C342600288", "P1P",
-                            "https://example.org/xtouch/ota.json", doc);
+    DynamicJsonDocument doc(2048);
+    XTouchFormFields fields = filled_fields();
+    xtouch_form_build_config(fields, doc);
 
     checkString(doc["ssid"].as<const char *>(), "MyNet", "the network is in the document");
     checkString(doc["pwd"].as<const char *>(), "secret", "the password is in the document");
@@ -120,65 +140,82 @@ static void test_build_config(void)
     check(doc["timeout"].as<int>() > 0, "the document carries a connection timeout");
     checkString(doc["otaUrl"].as<const char *>(), "https://example.org/xtouch/ota.json",
                 "the place of the updates is in the document");
+    checkString(doc["cloud"]["region"].as<const char *>(), "china", "the region is in the document");
+    checkString(doc["cloud"]["email"].as<const char *>(), "user@example.org", "the account is in the document");
+    checkString(doc["cloud"]["password"].as<const char *>(), "the secret", "the password of the account is in the document");
 
     // Without a place of its own the device keeps the place it knows, so
     // the document does not carry an empty one.
     DynamicJsonDocument plain(1024);
-    xtouch_form_build_config("MyNet", "secret", NULL, NULL, NULL, NULL, "", plain);
+    XTouchFormFields empty = filled_fields();
+    empty.otaUrl[0] = '\0';
+    empty.host[0] = '\0';
+    empty.accessCode[0] = '\0';
+    empty.serial[0] = '\0';
+    empty.model[0] = '\0';
+    empty.cloudRegion[0] = '\0';
+    empty.cloudEmail[0] = '\0';
+    empty.cloudPassword[0] = '\0';
+    xtouch_form_build_config(empty, plain);
 
     check(!plain.containsKey("otaUrl"),
           "an empty place of the updates is left out of the document");
+    check(!plain.containsKey("cloud"),
+          "an empty account of the cloud is left out of the document");
+    check(!plain["mqtt"].containsKey("host"),
+          "an empty printer is left out of the document");
+
+    // An empty password keeps the password the device knows, so the user
+    // does not have to type it again to change something else.
+    DynamicJsonDocument kept(1024);
+    kept["pwd"] = "the old password";
+    XTouchFormFields noPassword = filled_fields();
+    noPassword.password[0] = '\0';
+    xtouch_form_build_config(noPassword, kept);
+    checkString(kept["pwd"].as<const char *>(), "the old password",
+                "an empty password keeps the password the device knows");
 }
 
 static void test_read_config(void)
 {
-    DynamicJsonDocument doc(1024);
-    xtouch_form_build_config("MyNet", "secret", "192.168.1.10", "12345678", "01S00C342600288", "P1P",
-                            "https://example.org/xtouch/ota.json", doc);
+    DynamicJsonDocument doc(2048);
+    XTouchFormFields written = filled_fields();
+    xtouch_form_build_config(written, doc);
 
-    char ssid[32], password[32], host[32], accessCode[16], serial[32], model[32], otaUrl[64];
-    memset(ssid, 0, sizeof(ssid));
-    memset(password, 0, sizeof(password));
-    memset(host, 0, sizeof(host));
-    memset(accessCode, 0, sizeof(accessCode));
-    memset(serial, 0, sizeof(serial));
-    memset(model, 0, sizeof(model));
-    memset(otaUrl, 0, sizeof(otaUrl));
+    XTouchFormFields fields;
+    memset(&fields, 0, sizeof(fields));
 
-    check(xtouch_form_read_config(doc, ssid, sizeof(ssid), password, sizeof(password), host, sizeof(host),
-                                  accessCode, sizeof(accessCode), serial, sizeof(serial), model, sizeof(model),
-                                  otaUrl, sizeof(otaUrl)),
-          "a complete document is read");
-    checkString(ssid, "MyNet", "the network survives the round trip");
-    checkString(password, "secret", "the password survives the round trip");
-    checkString(host, "192.168.1.10", "the printer host survives the round trip");
-    checkString(accessCode, "12345678", "the access code survives the round trip");
-    checkString(serial, "01S00C342600288", "the serial number survives the round trip");
-    checkString(model, "P1P", "the printer model survives the round trip");
-    checkString(otaUrl, "https://example.org/xtouch/ota.json",
+    check(xtouch_form_read_config(doc, fields), "a complete document is read");
+    checkString(fields.ssid, "MyNet", "the network survives the round trip");
+    checkString(fields.password, "secret", "the password survives the round trip");
+    checkString(fields.host, "192.168.1.10", "the printer host survives the round trip");
+    checkString(fields.accessCode, "12345678", "the access code survives the round trip");
+    checkString(fields.serial, "01S00C342600288", "the serial number survives the round trip");
+    checkString(fields.model, "P1P", "the printer model survives the round trip");
+    checkString(fields.otaUrl, "https://example.org/xtouch/ota.json",
                 "the place of the updates survives the round trip");
+    checkString(fields.cloudRegion, "china", "the region survives the round trip");
+    checkString(fields.cloudEmail, "user@example.org", "the account survives the round trip");
+    checkString(fields.cloudPassword, "the secret", "the password of the account survives the round trip");
 
     // A document without a network is not a configuration.
     DynamicJsonDocument empty(512);
-    check(!xtouch_form_read_config(empty, ssid, sizeof(ssid), password, sizeof(password), host, sizeof(host),
-                                   accessCode, sizeof(accessCode), serial, sizeof(serial), model, sizeof(model),
-                                  otaUrl, sizeof(otaUrl)),
+    XTouchFormFields nothing;
+    memset(&nothing, 0, sizeof(nothing));
+    check(!xtouch_form_read_config(empty, nothing),
           "a document without a network is refused");
 
     // A value that is too long is cut, not copied over the end.
     DynamicJsonDocument longDoc(1024);
-    longDoc["ssid"] = "0123456789012345678901234567890123456789";
+    longDoc["ssid"] = "0123456789012345678901234567890123456789012345678901234567890123456789";
     longDoc["pwd"] = "x";
-    char smallSsid[8];
-    char smallPassword[8];
-    memset(smallSsid, 0, sizeof(smallSsid));
-    memset(smallPassword, 0, sizeof(smallPassword));
-    check(xtouch_form_read_config(longDoc, smallSsid, sizeof(smallSsid), smallPassword, sizeof(smallPassword), host,
-                                  sizeof(host), accessCode, sizeof(accessCode), serial, sizeof(serial), model, sizeof(model),
-                                  otaUrl, sizeof(otaUrl)),
+    XTouchFormFields fields2;
+    memset(&fields2, 0, sizeof(fields2));
+    check(xtouch_form_read_config(longDoc, fields2),
           "a document with a long network is read");
-    check(strlen(smallSsid) == sizeof(smallSsid) - 1, "a long network is cut to the size of the field");
-    checkString(smallSsid, "0123456", "the cut network keeps its first characters");
+    check(strlen(fields2.ssid) == XTOUCH_FORM_SSID_MAX - 1, "a long network is cut to the size of the field");
+    checkString(fields2.ssid, "012345678901234567890123456789012345678901234567890123456789012",
+                "the cut network keeps its first characters");
 }
 
 int main(void)

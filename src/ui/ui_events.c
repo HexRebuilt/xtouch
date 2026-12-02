@@ -101,6 +101,15 @@ void onSettingsNetwork(lv_event_t *e)
     ui_provision_open(true);
 }
 
+void onSettingsCloud(lv_event_t *e)
+{
+    // The account and the printer of the account are changed in the portal:
+    // there is room for them there, and the phone shows them better than
+    // the small screen does.
+    xtouch_provision_start();
+    ui_provision_open(true);
+}
+
 void onSettingsWOP(lv_event_t *e)
 {
     xTouchConfig.xTouchWakeOnPrint = !xTouchConfig.xTouchWakeOnPrint;

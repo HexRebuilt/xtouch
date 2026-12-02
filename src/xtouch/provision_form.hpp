@@ -11,15 +11,12 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "provision_fields.h"
+
 // The keys of the portal form. They are also the keys of the query string,
 // so a configuration can be handed over as a link.
-#define XTOUCH_FORM_SSID "ssid"
-#define XTOUCH_FORM_PASSWORD "pwd"
-#define XTOUCH_FORM_HOST "host"
-#define XTOUCH_FORM_ACCESS_CODE "accessCode"
-#define XTOUCH_FORM_SERIAL "serial"
-#define XTOUCH_FORM_MODEL "model"
-#define XTOUCH_FORM_OTA_URL "otaUrl"
+// (The keys and the fields themselves are in provision_fields.h, so the page
+// of the portal can use them without Arduino.)
 
 static int xtouch_form_hex_value(char c)
 {
@@ -157,41 +154,66 @@ inline bool xtouch_form_get(const char *body, size_t bodyLen, const char *key, c
 //
 // The printer part is optional: without it the device keeps the printer it
 // already knows. The same goes for the place where the device looks for its
-// updates: without it the device keeps the place it already knows.
-inline void xtouch_form_build_config(const char *ssid,
-                               const char *password,
-                               const char *host,
-                               const char *accessCode,
-                               const char *serial,
-                               const char *model,
-                               const char *otaUrl,
+// updates and for the account of the cloud: without them the device keeps
+// what it knows.
+//
+// The fields are not taken as a constant reference on purpose: ArduinoJson
+// copies a text that is given as a "char *" and only remembers the address
+// of a text that is given as a "const char *". A document that only
+// remembers an address would point at a buffer that is gone by the time the
+// document is written.
+inline void xtouch_form_build_config(XTouchFormFields &fields,
                                DynamicJsonDocument &doc)
 {
-    doc["ssid"] = (ssid != NULL) ? ssid : "";
-    doc["pwd"] = (password != NULL) ? password : "";
+    doc[XTOUCH_FORM_SSID] = fields.ssid;
     doc["timeout"] = 15000;
+
+    // An empty password keeps the password the device knows, so the user
+    // does not have to type it again to change something else.
+    if (fields.password[0] != '\0')
+    {
+        doc[XTOUCH_FORM_PASSWORD] = fields.password;
+    }
 
     JsonObject mqtt = doc["mqtt"].to<JsonObject>();
 
-    if (host != NULL && host[0] != '\0')
+    if (fields.host[0] != '\0')
     {
-        mqtt["host"] = host;
+        mqtt["host"] = fields.host;
     }
-    if (accessCode != NULL && accessCode[0] != '\0')
+    if (fields.accessCode[0] != '\0')
     {
-        mqtt["accessCode"] = accessCode;
+        mqtt["accessCode"] = fields.accessCode;
     }
-    if (serial != NULL && serial[0] != '\0')
+    if (fields.serial[0] != '\0')
     {
-        mqtt["serialNumber"] = serial;
+        mqtt["serialNumber"] = fields.serial;
     }
-    if (model != NULL && model[0] != '\0')
+    if (fields.model[0] != '\0')
     {
-        mqtt["printerModel"] = model;
+        mqtt["printerModel"] = fields.model;
     }
-    if (otaUrl != NULL && otaUrl[0] != '\0')
+    if (fields.otaUrl[0] != '\0')
     {
-        doc[XTOUCH_FORM_OTA_URL] = otaUrl;
+        doc[XTOUCH_FORM_OTA_URL] = fields.otaUrl;
+    }
+
+    if (fields.cloudRegion[0] != '\0' || fields.cloudEmail[0] != '\0' || fields.cloudPassword[0] != '\0')
+    {
+        JsonObject cloud = doc["cloud"].to<JsonObject>();
+
+        if (fields.cloudRegion[0] != '\0')
+        {
+            cloud["region"] = fields.cloudRegion;
+        }
+        if (fields.cloudEmail[0] != '\0')
+        {
+            cloud["email"] = fields.cloudEmail;
+        }
+        if (fields.cloudPassword[0] != '\0')
+        {
+            cloud["password"] = fields.cloudPassword;
+        }
     }
 }
 
@@ -216,28 +238,25 @@ static void xtouch_form_copy(char *dst, size_t dstLen, const char *value)
 // strings are copied with a limit, so a damaged file cannot overflow them.
 // Returns false when the document has no network at all.
 inline bool xtouch_form_read_config(const DynamicJsonDocument &doc,
-                              char *ssid, size_t ssidLen,
-                              char *password, size_t passwordLen,
-                              char *host, size_t hostLen,
-                              char *accessCode, size_t accessCodeLen,
-                              char *serial, size_t serialLen,
-                              char *model, size_t modelLen,
-                              char *otaUrl, size_t otaUrlLen)
+                              XTouchFormFields &fields)
 {
     if (!doc.containsKey(XTOUCH_FORM_SSID))
     {
         return false;
     }
 
-    xtouch_form_copy(ssid, ssidLen, doc[XTOUCH_FORM_SSID].as<const char *>());
-    xtouch_form_copy(password, passwordLen, doc[XTOUCH_FORM_PASSWORD].as<const char *>());
-    xtouch_form_copy(host, hostLen, doc["mqtt"]["host"].as<const char *>());
-    xtouch_form_copy(accessCode, accessCodeLen, doc["mqtt"]["accessCode"].as<const char *>());
-    xtouch_form_copy(serial, serialLen, doc["mqtt"]["serialNumber"].as<const char *>());
-    xtouch_form_copy(model, modelLen, doc["mqtt"]["printerModel"].as<const char *>());
-    xtouch_form_copy(otaUrl, otaUrlLen, doc[XTOUCH_FORM_OTA_URL].as<const char *>());
+    xtouch_form_copy(fields.ssid, sizeof(fields.ssid), doc[XTOUCH_FORM_SSID].as<const char *>());
+    xtouch_form_copy(fields.password, sizeof(fields.password), doc[XTOUCH_FORM_PASSWORD].as<const char *>());
+    xtouch_form_copy(fields.host, sizeof(fields.host), doc["mqtt"]["host"].as<const char *>());
+    xtouch_form_copy(fields.accessCode, sizeof(fields.accessCode), doc["mqtt"]["accessCode"].as<const char *>());
+    xtouch_form_copy(fields.serial, sizeof(fields.serial), doc["mqtt"]["serialNumber"].as<const char *>());
+    xtouch_form_copy(fields.model, sizeof(fields.model), doc["mqtt"]["printerModel"].as<const char *>());
+    xtouch_form_copy(fields.otaUrl, sizeof(fields.otaUrl), doc[XTOUCH_FORM_OTA_URL].as<const char *>());
+    xtouch_form_copy(fields.cloudRegion, sizeof(fields.cloudRegion), doc["cloud"]["region"].as<const char *>());
+    xtouch_form_copy(fields.cloudEmail, sizeof(fields.cloudEmail), doc["cloud"]["email"].as<const char *>());
+    xtouch_form_copy(fields.cloudPassword, sizeof(fields.cloudPassword), doc["cloud"]["password"].as<const char *>());
 
-    return ssid != NULL && ssid[0] != '\0';
+    return fields.ssid[0] != '\0';
 }
 
 #endif

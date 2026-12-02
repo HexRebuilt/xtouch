@@ -2,6 +2,7 @@
 #include "ui_comp_amseditor.h"
 #include "xtouch/materials.h"
 #include "xtouch/datasource.h"
+#include "xtouch/cloud.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1222,20 +1223,36 @@ static void ui_amsEditor_buildStatus(lv_obj_t *parent)
 {
     lv_obj_t *titleLabel = ui_amsEditor_createLabel(parent, "STATUS SOURCE", UI_AMS_TEXT);
 
-    // Source choice
-    lv_obj_t *modes = lv_obj_create(parent);
-    lv_obj_set_size(modes, 300, 24);
-    lv_obj_set_style_bg_opa(modes, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(modes, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(modes, 0, LV_PART_MAIN);
-    lv_obj_set_flex_flow(modes, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(modes, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-    lv_obj_clear_flag(modes, LV_OBJ_FLAG_SCROLLABLE);
+    // The choice of the source. Five sources do not fit on one line of a
+    // 2.8 inch screen, so they stand in two lines of three and two.
+    const char *modeNames[] = {"PRINTER", "BAM MQTT", "BAM REST", "HA MQTT", "CLOUD"};
+    const int modeWidths[] = {86, 104, 104, 104, 90};
 
-    const char *modeNames[] = {"PRINTER", "BAM MQTT", "BAM REST", "HA MQTT"};
-    for (int i = 0; i < 4; i++)
+    lv_obj_t *modesFirst = lv_obj_create(parent);
+    lv_obj_set_size(modesFirst, 300, 24);
+    lv_obj_set_style_bg_opa(modesFirst, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(modesFirst, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(modesFirst, 0, LV_PART_MAIN);
+    lv_obj_set_flex_flow(modesFirst, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(modesFirst, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_column(modesFirst, 2, LV_PART_MAIN);
+    lv_obj_clear_flag(modesFirst, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *modesSecond = lv_obj_create(parent);
+    lv_obj_set_size(modesSecond, 300, 24);
+    lv_obj_set_style_bg_opa(modesSecond, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(modesSecond, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(modesSecond, 0, LV_PART_MAIN);
+    lv_obj_set_flex_flow(modesSecond, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(modesSecond, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_column(modesSecond, 2, LV_PART_MAIN);
+    lv_obj_clear_flag(modesSecond, LV_OBJ_FLAG_SCROLLABLE);
+
+    for (int i = 0; i < 5; i++)
     {
-        lv_obj_t *chip = ui_amsEditor_createButton(modes, modeNames[i], 72, 22, ui_amsEditor_onStatusModeClicked, (void *)(intptr_t)i);
+        lv_obj_t *row = (i < 3) ? modesFirst : modesSecond;
+        lv_obj_t *chip = ui_amsEditor_createButton(row, modeNames[i], modeWidths[i], 22, ui_amsEditor_onStatusModeClicked, (void *)(intptr_t)i);
+
         if (xTouchConfig.xTouchDataSource == i)
         {
             lv_obj_set_style_bg_color(chip, lv_color_hex(UI_AMS_ACCENT), LV_PART_MAIN);
@@ -1269,6 +1286,26 @@ static void ui_amsEditor_buildStatus(lv_obj_t *parent)
         ui_amsEditor_createFieldRow(parent, "PASS", xTouchConfig.xTouchBrokerPassword, 52, 100, UI_AMS_FIELD_PASSWORD);
         ui_amsEditor_createFieldRow(parent, "TOPIC", xTouchConfig.xTouchStatusTopic, 52, 244, UI_AMS_FIELD_TOPIC);
         break;
+
+    case XTOUCH_DATASOURCE_BAMBU_CLOUD:
+    {
+        // The account of the user and the printer of the account are not
+        // typed on the small screen: they are set in the portal, where there
+        // is room for them.
+        lv_obj_t *account = ui_amsEditor_createLabel(parent, "", UI_AMS_MUTED);
+        lv_obj_set_width(account, 300);
+        lv_obj_set_style_text_align(account, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+
+        if (xtouch_cloud_paired())
+        {
+            lv_label_set_text_fmt(account, "PRINTER: %s", xtouch_cloud_paired_name());
+        }
+        else
+        {
+            lv_label_set_text(account, "NO PRINTER IN THE ACCOUNT - USE THE PORTAL");
+        }
+        break;
+    }
 
     case XTOUCH_DATASOURCE_PRINTER:
     default:

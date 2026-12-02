@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include "../ui.h"
 #include "../ui_msgs.h"
+#include "xtouch/cloud.h"
 
 void ui_event_comp_settingsComponent_resetDeviceButton(lv_event_t *e)
 {
@@ -17,6 +18,15 @@ void ui_event_comp_settingsComponent_networkButton(lv_event_t *e)
     if (event_code == LV_EVENT_CLICKED)
     {
         onSettingsNetwork(e);
+    }
+}
+
+void ui_event_comp_settingsComponent_cloudButton(lv_event_t *e)
+{
+    lv_event_code_t event_code = lv_event_get_code(e);
+    if (event_code == LV_EVENT_CLICKED)
+    {
+        onSettingsCloud(e);
     }
 }
 
@@ -636,8 +646,39 @@ lv_obj_t *ui_settingsComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_style_pad_bottom(cui_networkButton, 16, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(cui_networkButton, lv_color_hex(0xffffff), LV_PART_MAIN | LV_STATE_DEFAULT);
 
-    lv_obj_t **children = lv_mem_alloc(sizeof(lv_obj_t *) * _UI_COMP_SETTINGSCOMPONENT_NUM);
-    children[UI_COMP_SETTINGSCOMPONENT_SETTINGSCOMPONENT] = cui_settingsComponent;
+    // The printer of the account of the user. The row is only there when
+    // there is an account: without one there is nothing to show.
+    lv_obj_t *cui_cloudButton;
+    cui_cloudButton = lv_label_create(cui_settingsComponent);
+    lv_obj_set_width(cui_cloudButton, lv_pct(100));
+    lv_obj_set_height(cui_cloudButton, LV_SIZE_CONTENT); /// 1
+    if (xtouch_cloud_paired())
+    {
+        lv_label_set_text_fmt(cui_cloudButton, LV_SYMBOL_UPLOAD " %s", xtouch_cloud_paired_name());
+    }
+    else
+    {
+        lv_label_set_text(cui_cloudButton, LV_SYMBOL_UPLOAD " No printer in the account");
+    }
+    lv_obj_add_flag(cui_cloudButton, LV_OBJ_FLAG_CLICKABLE);    /// Flags
+    lv_obj_clear_flag(cui_cloudButton, LV_OBJ_FLAG_SCROLLABLE); /// Flags
+    lv_obj_set_scrollbar_mode(cui_cloudButton, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_radius(cui_cloudButton, 6, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_color(cui_cloudButton, lv_color_hex(0x333333), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(cui_cloudButton, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_left(cui_cloudButton, 16, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_right(cui_cloudButton, 16, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_top(cui_cloudButton, 12, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_bottom(cui_cloudButton, 12, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(cui_cloudButton, lv_color_hex(0xffffff), LV_PART_MAIN | LV_STATE_DEFAULT);
+
+    if (xTouchConfig.xTouchCloudEmail[0] == '\0')
+    {
+        // Without an account of the cloud there is nothing to show.
+        lv_obj_add_flag(cui_cloudButton, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    lv_obj_t **children = lv_mem_alloc(sizeof(lv_obj_t *) * _UI_COMP_SETTINGSCOMPONENT_NUM);    children[UI_COMP_SETTINGSCOMPONENT_SETTINGSCOMPONENT] = cui_settingsComponent;
     children[UI_COMP_SETTINGSCOMPONENT_SCREEN_TITLE] = cui_screenTitle;
     children[UI_COMP_SETTINGSCOMPONENT_BACKLIGHT] = cui_settingsBackLightPanel;
     children[UI_COMP_SETTINGSCOMPONENT_BACKLIGHT_LABEL] = cui_settingsBackLightPanelLabel;
@@ -670,12 +711,14 @@ lv_obj_t *ui_settingsComponent_create(lv_obj_t *comp_parent)
     children[UI_COMP_SETTINGSCOMPONENT_OTA_SWITCH] = ui_settings_otaSwitch;
     children[UI_COMP_SETTINGSCOMPONENT_RESETDEVICEBUTTON] = cui_reseDeviceButton;
     children[UI_COMP_SETTINGSCOMPONENT_NETWORKBUTTON] = cui_networkButton;
+    children[UI_COMP_SETTINGSCOMPONENT_CLOUDBUTTON] = cui_cloudButton;
 
     lv_obj_add_event_cb(cui_settingsComponent, get_component_child_event_cb, LV_EVENT_GET_COMP_CHILD, children);
     lv_obj_add_event_cb(cui_settingsComponent, del_component_child_event_cb, LV_EVENT_DELETE, children);
 
     lv_obj_add_event_cb(cui_reseDeviceButton, ui_event_comp_settingsComponent_resetDeviceButton, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(cui_networkButton, ui_event_comp_settingsComponent_networkButton, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(cui_cloudButton, ui_event_comp_settingsComponent_cloudButton, LV_EVENT_CLICKED, NULL);
 
     lv_obj_add_event_cb(ui_settingsTFTOFFSlider, ui_event_comp_settingsComponent_onTFTOFF, LV_EVENT_ALL, NULL);
     lv_obj_add_event_cb(ui_settingsBackLightPanelSlider, ui_event_comp_settingsComponent_onBackLight, LV_EVENT_ALL, NULL);

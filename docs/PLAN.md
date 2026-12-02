@@ -446,8 +446,71 @@ Files: `src/xtouch/provisioning.h` (new), `connection.h`, `main.cpp`,
 
 ### Phase 6 — Pro extras (optional, prioritized after sign-off)
 - Skip objects (MQTT `skip_objects`), temp/fan profiles, custom material presets,
-  multi-printer (3–5), Bambu Cloud (reuse develop branch), Klipper (Moonraker).
+  multi-printer (3–5), Bambu Cloud, Klipper (Moonraker).
 - Each behind a build flag; path B (no OTA) if flash demands it.
+
+### Phase 6a — The Bambu Cloud — **done**
+
+The account of the user gives the device the printers of the account, the code
+of the printer and the filaments of the account. The device asks the account
+by itself, so the user does not have to type the code of the printer by hand.
+
+#### What was built
+- `cloud.h` — what the rest of the firmware talks to.
+- `cloud_core.hpp` — the parts that need no network: the places of the cloud
+  (the accounts of China live on another address), what the answers look like
+  and how they are read. Free of Arduino, so the native test checks it.
+- `cloud.cpp` — the parts that do need the network: the sign in, the list of
+  the printers, the filaments of the account and the presets of the account.
+- `datasource_cloud.hpp` — the status that comes from the cloud. The cloud
+  publishes the very same payload the printer publishes itself, so the same
+  reader serves both.
+- The account lives in the **portal**, not on the small screen: the region,
+  the email, the password and the choice of the printer are typed on the
+  phone. The screen shows the printer the device watches and opens the portal
+  when it is touched.
+- The printer of the account is chosen out of a list in the portal. With one
+  printer in the account the device pairs with it by itself.
+- **Forgetting the printer** is a button in the portal. The account stays, so
+  the user can pair again later, but the device does not pick a printer by
+  itself any more.
+
+#### The places of the cloud
+| What | Where |
+|---|---|
+| Sign in | `https://api.bambulab.com/v1/user-service/user/login` |
+| The printers of the account | `https://api.bambulab.com/v1/iot-service/api/user/bind` |
+| The filaments of the account | `https://api.bambulab.com/v1/design-user-service/my/filament/v2` |
+| The presets of the account | `https://api.bambulab.com/v1/iot-service/api/slicer/setting?version=1.10.0.89&public=false` |
+| The status of the printer | `us.mqtt.bambulab.com:8883`, topic `device/<serial>/status` |
+
+The accounts of China use `api.bambulab.cn` and `cn.mqtt.bambulab.com`. The
+certificate of the cloud is pinned, so the password of the account only ever
+goes to the cloud. The name of the user is in the token of the account, and
+the token is the password of the connection to the printers in the cloud.
+
+#### How it was tested
+- `test/native/cloud_test.cpp` (82 checks): the places of the cloud, the
+  reading of the token, the name of the user, the answer of the sign in, the
+  printers of the account, the filaments of the account and the presets.
+- `test/native/provision_portal_test.cpp`: the list of the printers, the
+  printer that is chosen and the way out of the cloud.
+- The harness of the screen (421 checks) builds the settings screen with the
+  new row and measures the memory of the worst case.
+
+#### What the upstream branch had, and what happened to it
+The branch `develop` of the upstream project carried a first attempt at the
+cloud. It was not taken as it is: it read the configuration from the SD card,
+it restarted the device when something was wrong, it chose the printer with a
+roller that blocked the screen, and it had no test. The account and the
+printer of the account are chosen in the portal here, the pair is kept on the
+disk of the device and the branch is not needed any more.
+
+### One branch
+
+The work of the project happens on `main`. The branches of the upstream
+project were inherited with the first clone and are not needed here: the
+`upstream` remote keeps them, so nothing is lost by closing them in the fork.
 
 ---
 
