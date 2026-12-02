@@ -185,7 +185,32 @@ int xtouch_materials_add(const char *id, const char *type, const char *name, con
         {
             return -1;
         }
-        index = xtouch_material_count++;
+
+        // The spools of the user come before the presets of the firmware:
+        // the user is looking for the spool that is on the shelf, and the
+        // presets are only there for the spools he does not know.
+        int insert = xtouch_material_count;
+
+        if (source != XTOUCH_MATERIAL_SOURCE_GENERIC)
+        {
+            for (int i = 0; i < xtouch_material_count; i++)
+            {
+                if (xtouch_material_store[i].source == XTOUCH_MATERIAL_SOURCE_GENERIC)
+                {
+                    insert = i;
+                    break;
+                }
+            }
+        }
+
+        // The entries from the place of the new one move one place down.
+        for (int i = xtouch_material_count; i > insert; i--)
+        {
+            xtouch_material_store[i] = xtouch_material_store[i - 1];
+        }
+
+        xtouch_material_count++;
+        index = insert;
         memset(&xtouch_material_store[index], 0, sizeof(xtouch_material_store[index]));
     }
 

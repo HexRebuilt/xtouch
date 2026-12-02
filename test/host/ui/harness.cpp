@@ -396,6 +396,19 @@ static void harness_display_init(void)
     displayDriver.draw_buf = &drawBuffer;
     displayDriver.flush_cb = harness_flush;
     lv_disp_drv_register(&displayDriver);
+
+    // The theme of the device, the very same one the device puts on its
+    // screen when it starts: the dark one. The framework puts a light
+    // theme on the screen by itself, so the dark one has to be put there
+    // after it. Without it the objects of the harness have other colours
+    // than the objects of the device, and a screen that looks right in the
+    // harness can be wrong on the device.
+    lv_disp_t *display = lv_disp_get_default();
+    lv_theme_t *theme = lv_theme_default_init(display,
+                                              lv_palette_main(LV_PALETTE_BLUE),
+                                              lv_palette_main(LV_PALETTE_RED),
+                                              true, LV_FONT_DEFAULT);
+    lv_disp_set_theme(display, theme);
 }
 
 // Writes the screen to a file, so the result can be looked at.

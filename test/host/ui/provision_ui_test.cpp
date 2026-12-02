@@ -18,6 +18,7 @@
 #include "harness.h"
 #include "xtouch/types.h"
 #include "xtouch/datasource.h"
+#include "xtouch/materials.h"
 
 
 // The code of the network is made by the same library the device uses, so
@@ -89,7 +90,7 @@ static void areaOf(lv_obj_t *object, lv_area_t *area)
 }
 
 // Every label of the screen, with the text it carries.
-#define MAX_LABELS 32
+#define MAX_LABELS 96
 
 typedef struct
 {
@@ -183,6 +184,39 @@ static lv_obj_t *findByText(lv_obj_t *parent, const char *text)
     return NULL;
 }
 
+// Finds the first label of the tree that carries exactly the given text.
+//
+// The texts of the buttons are often a part of a longer text, so this is
+// the way to look for a button that says exactly what is wanted.
+static lv_obj_t *findExactText(lv_obj_t *parent, const char *text)
+{
+    uint32_t children = lv_obj_get_child_cnt(parent);
+
+    for (uint32_t i = 0; i < children; i++)
+    {
+        lv_obj_t *child = lv_obj_get_child(parent, i);
+
+        if (lv_obj_check_type(child, &lv_label_class))
+        {
+            const char *value = lv_label_get_text(child);
+
+            if (value != NULL && strcmp(value, text) == 0)
+            {
+                return child;
+            }
+        }
+
+        lv_obj_t *found = findExactText(child, text);
+
+        if (found != NULL)
+        {
+            return found;
+        }
+    }
+
+    return NULL;
+}
+
 // Presses the button that carries the given text, the way the user presses it.
 //
 // The text of a button of this user interface sits in a label inside the
@@ -203,6 +237,40 @@ static void pressButton(lv_obj_t *parent, const char *text)
     lv_timer_handler();
 }
 
+// Presses the button whose text is exactly the given text.
+static void pressExact(lv_obj_t *parent, const char *text)
+{
+    lv_obj_t *label = findExactText(parent, text);
+
+    if (label == NULL)
+    {
+        return;
+    }
+
+    lv_obj_t *button = lv_obj_get_parent(label);
+
+    lv_event_send(button != NULL ? button : label, LV_EVENT_CLICKED, NULL);
+    lv_timer_handler();
+}
+
+// Presses the label that carries the given text, the way the user presses it.
+//
+// The filters of the list of the materials and the kinds of the material of
+// a material of the user are labels and not buttons: the press belongs to
+// the label itself and not to the box around it.
+static void pressLabel(lv_obj_t *parent, const char *text)
+{
+    lv_obj_t *label = findExactText(parent, text);
+
+    if (label == NULL)
+    {
+        return;
+    }
+
+    lv_event_send(label, LV_EVENT_CLICKED, NULL);
+    lv_timer_handler();
+}
+
 // Whether the object can really be seen.
 //
 // An object inside a hidden object is not on the screen, even though the
@@ -218,6 +286,225 @@ static bool isReallyVisible(lv_obj_t *object)
     }
 
     return true;
+}
+
+// The part of the screen where an object can really be seen.
+//
+// An object can stand outside of the screen when it is in a box that is
+// scrolled: the box shows a part of its content, and the rest is reached by
+// scrolling. The area of the box is the limit of what can be seen.
+static void visibleAreaOf(lv_obj_t *object, lv_area_t *area)
+{
+    areaOf(object, area);
+
+    for (lv_obj_t *parent = lv_obj_get_parent(object); parent != NULL; parent = lv_obj_get_parent(parent))
+    {
+        lv_area_t parentArea;
+        areaOf(parent, &parentArea);
+
+        // The visible part is the part both have in common.
+        if (area->x1 < parentArea.x1)
+        {
+            area->x1 = parentArea.x1;
+        }
+        if (area->y1 < parentArea.y1)
+        {
+            area->y1 = parentArea.y1;
+        }
+        if (area->x2 > parentArea.x2)
+        {
+            area->x2 = parentArea.x2;
+        }
+        if (area->y2 > parentArea.y2)
+        {
+            area->y2 = parentArea.y2;
+        }
+    }
+}
+
+// Whether the user can scroll to a text that is not on the screen.
+static bool canBeScrolledTo(lv_obj_t *object)
+{
+    for (lv_obj_t *parent = lv_obj_get_parent(object); parent != NULL; parent = lv_obj_get_parent(parent))
+    {
+        if (lv_obj_has_flag(parent, LV_OBJ_FLAG_SCROLLABLE))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Writes down how much memory the screen is using.
+static void memoryMark(const char *what)
+{
+    printf("  [mem] %-26s used %6u free %6u peak %6u objects %d\n", what,
+           (unsigned int)harness_memory_used(),
+           (unsigned int)harness_memory_free(),
+           (unsigned int)harness_memory_peak(),
+           harness_count(lv_layer_top()));
+}
+
+// Where the text of a label stands inside the box of the label.
+//
+// The text can stand in the middle of its box or at its right end, so the
+// place of the text is asked for instead of being assumed.
+static void textPlace(lv_obj_t *object, const lv_area_t *area, lv_coord_t textWidth, lv_coord_t *x, lv_coord_t *y)
+{
+    lv_coord_t padLeft = lv_obj_get_style_pad_left(object, LV_PART_MAIN);
+    lv_coord_t padRight = lv_obj_get_style_pad_right(object, LV_PART_MAIN);
+    lv_coord_t padTop = lv_obj_get_style_pad_top(object, LV_PART_MAIN);
+
+    lv_coord_t left = area->x1 + padLeft;
+    lv_coord_t room = (area->x2 - area->x1 + 1) - padLeft - padRight;
+
+    lv_text_align_t align = lv_obj_get_style_text_align(object, LV_PART_MAIN);
+
+    if (align == LV_TEXT_ALIGN_CENTER)
+    {
+        left += (room - textWidth) / 2;
+    }
+    else if (align == LV_TEXT_ALIGN_RIGHT)
+    {
+        left += room - textWidth;
+    }
+
+    *x = left;
+    *y = area->y1 + padTop;
+}
+
+// Looks at every text of a screen and says what is wrong with it.
+//
+// Every text has to fit its own box, it has to stand on the screen and it
+// must not lie on top of another text. The name of the screen is part of
+// every message, so a failure says which screen is broken.
+//
+// The colour of the background is the colour the text stands out from. When
+// it is zero, the check of the paint is left out.
+static void checkTheLayout(lv_obj_t *root, uint32_t background, const char *screen)
+{
+    LabelEntry labels[MAX_LABELS];
+    int count = collectLabels(root, labels, 0);
+
+    char what[220];
+
+    snprintf(what, sizeof(what), "the screen of the %s does not carry more texts than the test can hold", screen);
+    printf("  the %s carries %d texts\n", screen, count);
+    check(count < MAX_LABELS, what);
+
+    // The screen has to be drawn before the text can be looked at.
+    lv_timer_handler();
+    lv_refr_now(lv_disp_get_default());
+
+    for (int i = 0; i < count; i++)
+    {
+        const char *text = labels[i].text != NULL ? labels[i].text : "";
+
+        // An empty text draws nothing, so there is nothing to look at.
+        if (text[0] == '\0')
+        {
+            continue;
+        }
+
+        // The part of the text the user can see. A text in a box that is
+        // scrolled can be outside of the screen.
+        lv_area_t visible;
+        visibleAreaOf(labels[i].object, &visible);
+
+        bool onScreen = visible.x1 <= visible.x2 && visible.y1 <= visible.y2 &&
+                        visible.x1 >= 0 && visible.y1 >= 0 &&
+                        visible.x2 < 320 && visible.y2 < 240;
+
+        snprintf(what, sizeof(what),
+                 "the text \"%s\" of the %s is on the screen or can be scrolled to", text, screen);
+        check(onScreen || canBeScrolledTo(labels[i].object), what);
+
+        // The text has to fit its own box, otherwise it is cut off.
+        lv_point_t size;
+        lv_txt_get_size(&size, text, lv_obj_get_style_text_font(labels[i].object, LV_PART_MAIN),
+                        lv_obj_get_style_text_letter_space(labels[i].object, LV_PART_MAIN),
+                        lv_obj_get_style_text_line_space(labels[i].object, LV_PART_MAIN),
+                        LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+
+        snprintf(what, sizeof(what), "the text \"%s\" of the %s fits its box", text, screen);
+        check(size.x <= (labels[i].area.x2 - labels[i].area.x1 + 1), what);
+
+        snprintf(what, sizeof(what), "the text \"%s\" of the %s fits the height of its box", text, screen);
+        check(size.y <= (labels[i].area.y2 - labels[i].area.y1 + 1), what);
+
+        printf("  the text \"%s\" of the %s is %d by %d pixels at %d,%d\n",
+               text, screen, (int)size.x, (int)size.y,
+               (int)labels[i].area.x1, (int)labels[i].area.y1);
+
+        // The text has to be really on the screen: an object can be there
+        // and still be hidden behind something else.
+        if (background != 0 && onScreen && !lv_obj_has_flag(labels[i].object, LV_OBJ_FLAG_HIDDEN))
+        {
+            lv_coord_t textX = 0;
+            lv_coord_t textY = 0;
+            textPlace(labels[i].object, &labels[i].area, size.x, &textX, &textY);
+
+            lv_area_t painted;
+            painted.x1 = textX;
+            painted.y1 = textY;
+            painted.x2 = textX + size.x - 1;
+            painted.y2 = textY + size.y - 1;
+
+            if (painted.x1 < visible.x1)
+            {
+                painted.x1 = visible.x1;
+            }
+            if (painted.y1 < visible.y1)
+            {
+                painted.y1 = visible.y1;
+            }
+            if (painted.x2 > visible.x2)
+            {
+                painted.x2 = visible.x2;
+            }
+            if (painted.y2 > visible.y2)
+            {
+                painted.y2 = visible.y2;
+            }
+
+            snprintf(what, sizeof(what), "the text \"%s\" of the %s is really on the screen", text, screen);
+            check(harness_count_different(&painted, lv_color_hex(background)) > 0, what);
+        }
+
+        for (int j = i + 1; j < count; j++)
+        {
+            const char *other = labels[j].text != NULL ? labels[j].text : "";
+
+            if (other[0] == '\0')
+            {
+                continue;
+            }
+
+            lv_area_t otherVisible;
+            visibleAreaOf(labels[j].object, &otherVisible);
+
+            // Two texts that are not on the screen cannot lie on top of
+            // each other.
+            bool otherOnScreen = otherVisible.x1 <= otherVisible.x2 &&
+                                 otherVisible.y1 <= otherVisible.y2;
+
+            if (!onScreen || !otherOnScreen)
+            {
+                continue;
+            }
+
+            bool overlap = !(visible.x2 < otherVisible.x1 ||
+                             otherVisible.x2 < visible.x1 ||
+                             visible.y2 < otherVisible.y1 ||
+                             otherVisible.y2 < visible.y1);
+
+            snprintf(what, sizeof(what),
+                     "the texts \"%s\" and \"%s\" of the %s do not lie on top of each other",
+                     text, other, screen);
+            check(!overlap, what);
+        }
+    }
 }
 
 // The colour of a pixel of the screen.
@@ -1705,6 +1992,255 @@ static void test_the_choice_of_the_source(void)
     forgetScreen(&ui_filamentScreen);
 }
 
+// The choice of the material of a slot.
+//
+// This is the heart of the editor of the AMS: the user picks the spool of a
+// slot of an AMS or of the external spool, and the device tells the printer
+// what is in it. The spools of the account of the user are in the list too,
+// with a name that can be longer than the row it stands in.
+static void test_the_choice_of_the_material(void)
+{
+    printf("the choice of the material\n");
+
+    // The library of the materials is the one of the device.
+    xtouch_materials_init();
+
+    // A spool of the account of the user, with a name that is longer than
+    // the row it stands in.
+    xtouch_materials_add("GFLR1", "PLA SILK", "Bambu PLA Silk Galaxy Black",
+                         "000000FF", 190, 230, 2, XTOUCH_MATERIAL_SOURCE_REMOTE);
+
+    // The printer has two units of AMS and an external spool.
+    memset(&bambuStatus, 0, sizeof(bambuStatus));
+
+    bambuStatus.ams_unit_count = 2;
+
+    for (int unit = 0; unit < 2; unit++)
+    {
+        XTouchAmsUnit *amsUnit = &bambuStatus.ams_units[unit];
+        amsUnit->id = unit;
+        amsUnit->exist = true;
+        amsUnit->humidity = 40 + unit * 5;
+        amsUnit->temp = 24.0f + unit;
+
+        for (int tray = 0; tray < XTOUCH_AMS_MAX_TRAYS; tray++)
+        {
+            XTouchAmsTray *amsTray = &amsUnit->trays[tray];
+            amsTray->id = tray;
+            amsTray->ams_id = unit;
+            amsTray->nozzle_temp_min = 190;
+            amsTray->nozzle_temp_max = 230;
+        }
+    }
+
+    // The first unit: a spool of PLA, one with a long name of material, an
+    // empty slot and a spool of PETG.
+    XTouchAmsUnit *first = &bambuStatus.ams_units[0];
+
+    first->trays[0].exist = true;
+    first->trays[0].remain = 80;
+    strcpy(first->trays[0].tray_type, "PLA");
+    strcpy(first->trays[0].tray_color, "0000FFFF");
+    strcpy(first->trays[0].tray_info_idx, "GFL99");
+
+    first->trays[1].exist = true;
+    first->trays[1].remain = 65;
+    // The kind of the material of the printer is cut to eleven letters, so
+    // this is the longest one the device ever sees.
+    strcpy(first->trays[1].tray_type, "PLA HIGH SP");
+    strcpy(first->trays[1].tray_color, "FF0000FF");
+    strcpy(first->trays[1].tray_info_idx, "GFL95");
+
+    first->trays[3].exist = true;
+    first->trays[3].remain = 40;
+    strcpy(first->trays[3].tray_type, "PETG");
+    strcpy(first->trays[3].tray_color, "00FF00FF");
+    strcpy(first->trays[3].tray_info_idx, "GFG99");
+
+    // The external spool.
+    bambuStatus.vt_tray_count = 1;
+    XTouchAmsTray *external = &bambuStatus.vt_tray[0];
+    external->id = 0;
+    external->ams_id = 255;
+    external->exist = true;
+    external->remain = 45;
+    external->nozzle_temp_min = 240;
+    external->nozzle_temp_max = 270;
+    strcpy(external->tray_type, "ABS");
+    strcpy(external->tray_color, "FFFFFFFF");
+    strcpy(external->tray_info_idx, "GFB99");
+
+    ui_homeScreen = lv_obj_create(NULL);
+    lv_obj_del(ui_homeScreen);
+
+    ui_filamentScreen_screen_init();
+    lv_disp_load_scr(ui_filamentScreen);
+    lv_timer_handler();
+    memoryMark("the filament screen");
+
+    ui_amsEditor_open();
+    lv_timer_handler();
+    memoryMark("the editor, manager");
+
+    // The first unit of the AMS is on the screen, with the humidity and the
+    // temperature of the unit.
+    check(findByText(lv_layer_top(), "AMS 1") != NULL,
+          "the editor of the AMS shows the first unit");
+    check(findByText(lv_layer_top(), "40% RH") != NULL,
+          "the editor of the AMS shows the humidity of the unit");
+
+    // There are two units and an external spool, so three pages.
+    check(findByText(lv_layer_top(), "1/3") != NULL,
+          "the editor of the AMS counts the pages of the units");
+
+    // The slots of the unit are on the screen. The number of the slot and
+    // the kind of the material stand on lines of their own.
+    check(findExactText(lv_layer_top(), "1") != NULL, "the number of the first slot is on the screen");
+    check(findExactText(lv_layer_top(), "PLA") != NULL, "the kind of the first slot is on the screen");
+    // The kind of the material of the printer is cut to the room of the
+    // tile, so the user sees that it is cut and not that it is wrong.
+    check(findExactText(lv_layer_top(), "PLA HI...") != NULL,
+          "the kind of the second slot is on the screen");
+    check(findExactText(lv_layer_top(), "PETG") != NULL, "the fourth slot is on the screen");
+    check(findExactText(lv_layer_top(), "EMPTY") != NULL, "the empty slot says so");
+
+    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the list of the units");
+
+    // The next page is the second unit, the one after that the external
+    // spool.
+    pressButton(lv_layer_top(), ">");
+    check(findByText(lv_layer_top(), "2/3") != NULL, "the second unit is on the screen");
+
+    pressButton(lv_layer_top(), ">");
+    check(findByText(lv_layer_top(), "3/3") != NULL, "the third page is on the screen");
+    check(findByText(lv_layer_top(), "EXTERNAL SPOOL") != NULL,
+          "the external spool has a page of its own");
+
+    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the page of the external spool");
+
+    // Back to the first unit.
+    pressButton(lv_layer_top(), "<");
+    pressButton(lv_layer_top(), "<");
+
+    // The slot is chosen: the editor shows what is in it.
+    pressExact(lv_layer_top(), "PLA");
+
+    check(findByText(lv_layer_top(), "AMS 1   SLOT 1") != NULL,
+          "the editor of the AMS shows the slot that is being changed");
+    check(findByText(lv_layer_top(), "GFL99") != NULL,
+          "the editor of the AMS shows the material of the slot");
+    check(findByText(lv_layer_top(), "REMAINING 80%") != NULL,
+          "the editor of the AMS shows what is left of the spool");
+
+    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the slot");
+    memoryMark("the slot");
+
+    // The list of the materials.
+    pressButton(lv_layer_top(), "CHOOSE MATERIAL");
+
+    printf("  the list of the materials uses %u bytes, %u are left\n",
+           (unsigned int)harness_memory_used(), (unsigned int)harness_memory_free());
+
+    check(findByText(lv_layer_top(), "ALL") != NULL,
+          "the list of the materials has the filter of all of them");
+    check(findByText(lv_layer_top(), "PLA SILK") != NULL,
+          "the list of the materials has a filter for every kind");
+    check(findByText(lv_layer_top(), "Bambu PLA Silk") != NULL,
+          "the list of the materials has the spools of the account");
+    check(findByText(lv_layer_top(), "x2") != NULL,
+          "the list of the materials says how many spools there are");
+
+    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the list of the materials");
+    memoryMark("the picker");
+
+    // The filter of one kind of material.
+    pressLabel(lv_layer_top(), "ABS");
+
+    lv_obj_t *abs = findByText(lv_layer_top(), "ABS");
+    check(abs != NULL, "the list of the materials has the kind of material");
+
+    // The materials of the other kinds are not in the list any more. The
+    // name of a material is not the same as its kind, so the name of a
+    // material of another kind is not on the screen.
+    lv_obj_t *silk = findByText(lv_layer_top(), "PLA Silk");
+    check(silk == NULL || !isReallyVisible(silk),
+          "the list of the materials only shows the kind that was chosen");
+
+    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the list of one kind of material");
+
+    // All of them again.
+    pressLabel(lv_layer_top(), "ALL");
+
+    // A spool of the account of the user is chosen.
+    pressButton(lv_layer_top(), "Bambu PLA Silk");
+
+    check(findByText(lv_layer_top(), "AMS 1   SLOT 1") != NULL,
+          "the editor of the AMS goes back to the slot");
+
+    // The device tells the printer what is in the slot.
+    check(strcmp(xTouchAmsFilamentSetting.tray_info_idx, "GFLR1") == 0,
+          "the device tells the printer the id of the spool that was chosen");
+    check(strcmp(xTouchAmsFilamentSetting.tray_type, "PLA SILK") == 0,
+          "the device tells the printer the kind of the spool that was chosen");
+    check(xTouchAmsFilamentSetting.ams_id == 0 && xTouchAmsFilamentSetting.slot_id == 0,
+          "the device tells the printer the slot that was chosen");
+    check(xTouchAmsFilamentSetting.nozzle_temp_min == 190 &&
+              xTouchAmsFilamentSetting.nozzle_temp_max == 230,
+          "the device tells the printer the temperatures of the spool");
+
+    // The manual entry: a material the library does not know.
+    pressButton(lv_layer_top(), "CHOOSE MATERIAL");
+    pressButton(lv_layer_top(), "CUSTOM");
+
+    check(findByText(lv_layer_top(), "CUSTOM MATERIAL") != NULL,
+          "the editor of the AMS has a place for a material of its own");
+    check(findByText(lv_layer_top(), "MIN 190") != NULL,
+          "the manual entry has the lowest temperature");
+    check(findByText(lv_layer_top(), "MAX 230") != NULL,
+          "the manual entry has the highest temperature");
+
+    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the manual entry");
+    memoryMark("the manual entry");
+
+    // The kind of material is chosen, the temperatures are moved and the
+    // material is saved.
+    pressLabel(lv_layer_top(), "TPU");
+
+    // The kind of the material brings the temperatures and the id of the
+    // generic material of that kind with it, so the printer always gets a
+    // material it knows.
+    check(findByText(lv_layer_top(), "MIN 200") != NULL &&
+              findByText(lv_layer_top(), "MAX 240") != NULL,
+          "the manual entry takes the temperatures of the kind that was chosen");
+
+    pressButton(lv_layer_top(), "SAVE");
+
+    check(strcmp(xTouchAmsFilamentSetting.tray_type, "TPU") == 0,
+          "the device tells the printer the kind of the material of the user");
+    check(strcmp(xTouchAmsFilamentSetting.tray_info_idx, "GFU99") == 0,
+          "the device tells the printer the id of the kind of the user");
+
+    // The material of the user is in the library now.
+    const XTouchMaterial *tpu = xtouch_materials_find_by_id("GFU99");
+    check(tpu != NULL && tpu->source == XTOUCH_MATERIAL_SOURCE_CUSTOM,
+          "the material of the user is in the library of the device");
+
+    // The slot is emptied: the printer is told there is no spool in it.
+    pressButton(lv_layer_top(), "CLEAR");
+
+    check(strcmp(xTouchAmsFilamentSetting.tray_info_idx, "no_filament") == 0,
+          "the device tells the printer the slot is empty");
+
+    // The device is put back the way it was.
+    memset(&bambuStatus, 0, sizeof(bambuStatus));
+    memset(&xTouchAmsFilamentSetting, 0, sizeof(xTouchAmsFilamentSetting));
+
+    ui_amsEditor_close();
+    lv_timer_handler();
+
+    forgetScreen(&ui_filamentScreen);
+}
+
 int main(int argc, char **argv)
 {
     // The output has to appear at once, so a crash does not swallow it.
@@ -1738,6 +2274,7 @@ int main(int argc, char **argv)
     test_over_the_settings_screen();
     test_the_cloud_of_the_device();
     test_the_choice_of_the_source();
+    test_the_choice_of_the_material();
     test_the_portal_at_the_start_of_the_device();
     test_when_the_memory_is_full();
     test_a_long_name();

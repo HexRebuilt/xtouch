@@ -91,6 +91,7 @@ static void ui_amsEditor_buildPicker(lv_obj_t *parent);
 static void ui_amsEditor_buildCustom(lv_obj_t *parent);
 static void ui_amsEditor_buildSource(lv_obj_t *parent);
 static void ui_amsEditor_buildStatus(lv_obj_t *parent);
+static void ui_amsEditor_createKeyboard(void);
 static void ui_amsEditor_rebuild(void);
 
 static lv_color_t ui_ams_color_from_hex(const char *hex)
@@ -104,6 +105,227 @@ static lv_color_t ui_ams_color_from_hex(const char *hex)
     strncpy(buffer, hex, 6);
     buffer[6] = '\0';
     return lv_color_hex(strtoul(buffer, NULL, 16));
+}
+
+// --- the styles of the editor ---------------------------------------------
+//
+// The memory of the 2.8 is small: a style of its own for every button and
+// every label would take more of it than the screens themselves. Every
+// object of the editor shares its styles with the other objects of the same
+// kind, and the few that need a colour of their own add it on top.
+static lv_style_t ui_amsStyleOverlay;
+static lv_style_t ui_amsStylePlain;
+static lv_style_t ui_amsStyleCard;
+static lv_style_t ui_amsStyleTile;
+static lv_style_t ui_amsStyleButton;
+static lv_style_t ui_amsStyleButtonDown;
+static lv_style_t ui_amsStyleChip;
+static lv_style_t ui_amsStyleChipDown;
+static lv_style_t ui_amsStyleAccent;
+static lv_style_t ui_amsStyleText;
+static lv_style_t ui_amsStyleMuted;
+static lv_style_t ui_amsStyleSwatch;
+static lv_style_t ui_amsStyleSwatchFlat;
+static lv_style_t ui_amsStyleSwatchBig;
+static lv_style_t ui_amsStyleSwatchRound;
+static lv_style_t ui_amsStyleSwatchPicked;
+static lv_style_t ui_amsStyleRow;
+static lv_style_t ui_amsStyleRowTight;
+static lv_style_t ui_amsStyleRowStart;
+static lv_style_t ui_amsStyleColumn;
+static lv_style_t ui_amsStyleColumnMiddle;
+static bool ui_amsStylesReady = false;
+
+// Makes the styles of the editor.
+//
+// They are made when the editor opens and given back when it closes, so the
+// memory of the screen under the editor is whole while the editor is away.
+// Every screen that is built after them is cheaper.
+static void ui_amsEditor_initStyles(void)
+{
+    if (ui_amsStylesReady)
+    {
+        return;
+    }
+    ui_amsStylesReady = true;
+
+    // The panel of the editor, over the screen of the device.
+    lv_style_init(&ui_amsStyleOverlay);
+    lv_style_set_bg_color(&ui_amsStyleOverlay, lv_color_hex(UI_AMS_BG));
+    lv_style_set_bg_opa(&ui_amsStyleOverlay, LV_OPA_COVER);
+    lv_style_set_border_width(&ui_amsStyleOverlay, 0);
+    lv_style_set_radius(&ui_amsStyleOverlay, 0);
+    lv_style_set_pad_all(&ui_amsStyleOverlay, 4);
+    lv_style_set_text_color(&ui_amsStyleOverlay, lv_color_hex(UI_AMS_TEXT));
+
+    // A box with no background of its own.
+    lv_style_init(&ui_amsStylePlain);
+    lv_style_set_bg_opa(&ui_amsStylePlain, LV_OPA_TRANSP);
+    lv_style_set_border_width(&ui_amsStylePlain, 0);
+    lv_style_set_pad_all(&ui_amsStylePlain, 0);
+    lv_style_set_text_color(&ui_amsStylePlain, lv_color_hex(UI_AMS_TEXT));
+
+    // The card around a group of texts.
+    lv_style_init(&ui_amsStyleCard);
+    lv_style_set_bg_color(&ui_amsStyleCard, lv_color_hex(UI_AMS_CARD_BG));
+    lv_style_set_bg_opa(&ui_amsStyleCard, LV_OPA_COVER);
+    lv_style_set_border_width(&ui_amsStyleCard, 0);
+    lv_style_set_radius(&ui_amsStyleCard, 6);
+    lv_style_set_pad_all(&ui_amsStyleCard, 4);
+    lv_style_set_text_color(&ui_amsStyleCard, lv_color_hex(UI_AMS_TEXT));
+
+    // A tile of a list.
+    lv_style_init(&ui_amsStyleTile);
+    lv_style_set_bg_color(&ui_amsStyleTile, lv_color_hex(UI_AMS_TILE_BG));
+    lv_style_set_bg_opa(&ui_amsStyleTile, LV_OPA_COVER);
+    lv_style_set_border_width(&ui_amsStyleTile, 0);
+    lv_style_set_radius(&ui_amsStyleTile, 4);
+    lv_style_set_pad_all(&ui_amsStyleTile, 3);
+    lv_style_set_text_color(&ui_amsStyleTile, lv_color_hex(UI_AMS_TEXT));
+
+    // A button, and the button that is pressed.
+    lv_style_init(&ui_amsStyleButton);
+    lv_style_set_bg_color(&ui_amsStyleButton, lv_color_hex(UI_AMS_BUTTON_BG));
+    lv_style_set_bg_opa(&ui_amsStyleButton, LV_OPA_COVER);
+    lv_style_set_border_width(&ui_amsStyleButton, 0);
+    lv_style_set_radius(&ui_amsStyleButton, 4);
+    lv_style_set_pad_all(&ui_amsStyleButton, 2);
+    lv_style_set_text_color(&ui_amsStyleButton, lv_color_hex(UI_AMS_TEXT));
+
+    lv_style_init(&ui_amsStyleButtonDown);
+    lv_style_set_bg_color(&ui_amsStyleButtonDown, lv_color_hex(UI_AMS_ACCENT));
+
+    // A small filter, and the filter that is pressed.
+    lv_style_init(&ui_amsStyleChip);
+    lv_style_set_bg_color(&ui_amsStyleChip, lv_color_hex(UI_AMS_BUTTON_BG));
+    lv_style_set_bg_opa(&ui_amsStyleChip, LV_OPA_COVER);
+    lv_style_set_border_width(&ui_amsStyleChip, 0);
+    lv_style_set_radius(&ui_amsStyleChip, 4);
+    lv_style_set_pad_left(&ui_amsStyleChip, 6);
+    lv_style_set_pad_right(&ui_amsStyleChip, 6);
+    lv_style_set_pad_top(&ui_amsStyleChip, 3);
+    lv_style_set_pad_bottom(&ui_amsStyleChip, 3);
+    lv_style_set_text_color(&ui_amsStyleChip, lv_color_hex(UI_AMS_TEXT));
+
+    lv_style_init(&ui_amsStyleChipDown);
+    lv_style_set_bg_color(&ui_amsStyleChipDown, lv_color_hex(UI_AMS_ACCENT));
+
+    // The one that is chosen.
+    lv_style_init(&ui_amsStyleAccent);
+    lv_style_set_bg_color(&ui_amsStyleAccent, lv_color_hex(UI_AMS_ACCENT));
+    lv_style_set_bg_opa(&ui_amsStyleAccent, LV_OPA_COVER);
+
+    // The text of the editor and the text of a note.
+    lv_style_init(&ui_amsStyleText);
+    lv_style_set_text_color(&ui_amsStyleText, lv_color_hex(UI_AMS_TEXT));
+
+    lv_style_init(&ui_amsStyleMuted);
+    lv_style_set_text_color(&ui_amsStyleMuted, lv_color_hex(UI_AMS_MUTED));
+
+    // The colour of a material.
+    lv_style_init(&ui_amsStyleSwatch);
+    lv_style_set_bg_opa(&ui_amsStyleSwatch, LV_OPA_COVER);
+    lv_style_set_border_width(&ui_amsStyleSwatch, 0);
+    lv_style_set_radius(&ui_amsStyleSwatch, 3);
+    lv_style_set_pad_all(&ui_amsStyleSwatch, 0);
+
+    lv_style_init(&ui_amsStyleSwatchFlat);
+    lv_style_set_bg_opa(&ui_amsStyleSwatchFlat, LV_OPA_COVER);
+    lv_style_set_border_width(&ui_amsStyleSwatchFlat, 0);
+    lv_style_set_pad_all(&ui_amsStyleSwatchFlat, 0);
+
+    lv_style_init(&ui_amsStyleSwatchBig);
+    lv_style_set_bg_opa(&ui_amsStyleSwatchBig, LV_OPA_COVER);
+    lv_style_set_border_width(&ui_amsStyleSwatchBig, 0);
+    lv_style_set_radius(&ui_amsStyleSwatchBig, 4);
+    lv_style_set_pad_all(&ui_amsStyleSwatchBig, 0);
+
+    lv_style_init(&ui_amsStyleSwatchRound);
+    lv_style_set_bg_opa(&ui_amsStyleSwatchRound, LV_OPA_COVER);
+    lv_style_set_border_width(&ui_amsStyleSwatchRound, 1);
+    lv_style_set_border_color(&ui_amsStyleSwatchRound, lv_color_hex(UI_AMS_BG));
+    lv_style_set_radius(&ui_amsStyleSwatchRound, 10);
+    lv_style_set_pad_all(&ui_amsStyleSwatchRound, 0);
+
+    lv_style_init(&ui_amsStyleSwatchPicked);
+    lv_style_set_border_width(&ui_amsStyleSwatchPicked, 2);
+    lv_style_set_border_color(&ui_amsStyleSwatchPicked, lv_color_hex(UI_AMS_TEXT));
+
+    // The ways the things stand next to each other.
+    lv_style_init(&ui_amsStyleRow);
+    lv_style_set_layout(&ui_amsStyleRow, LV_LAYOUT_FLEX);
+    lv_style_set_flex_flow(&ui_amsStyleRow, LV_FLEX_FLOW_ROW);
+    lv_style_set_flex_main_place(&ui_amsStyleRow, LV_FLEX_ALIGN_START);
+    lv_style_set_flex_cross_place(&ui_amsStyleRow, LV_FLEX_ALIGN_CENTER);
+    lv_style_set_flex_track_place(&ui_amsStyleRow, LV_FLEX_ALIGN_START);
+    lv_style_set_pad_column(&ui_amsStyleRow, 4);
+
+    lv_style_init(&ui_amsStyleRowTight);
+    lv_style_set_layout(&ui_amsStyleRowTight, LV_LAYOUT_FLEX);
+    lv_style_set_flex_flow(&ui_amsStyleRowTight, LV_FLEX_FLOW_ROW);
+    lv_style_set_flex_main_place(&ui_amsStyleRowTight, LV_FLEX_ALIGN_START);
+    lv_style_set_flex_cross_place(&ui_amsStyleRowTight, LV_FLEX_ALIGN_CENTER);
+    lv_style_set_flex_track_place(&ui_amsStyleRowTight, LV_FLEX_ALIGN_START);
+    lv_style_set_pad_column(&ui_amsStyleRowTight, 0);
+
+    lv_style_init(&ui_amsStyleRowStart);
+    lv_style_set_layout(&ui_amsStyleRowStart, LV_LAYOUT_FLEX);
+    lv_style_set_flex_flow(&ui_amsStyleRowStart, LV_FLEX_FLOW_ROW);
+    lv_style_set_flex_main_place(&ui_amsStyleRowStart, LV_FLEX_ALIGN_START);
+    lv_style_set_flex_cross_place(&ui_amsStyleRowStart, LV_FLEX_ALIGN_START);
+    lv_style_set_flex_track_place(&ui_amsStyleRowStart, LV_FLEX_ALIGN_START);
+    lv_style_set_pad_column(&ui_amsStyleRowStart, 4);
+
+    lv_style_init(&ui_amsStyleColumn);
+    lv_style_set_layout(&ui_amsStyleColumn, LV_LAYOUT_FLEX);
+    lv_style_set_flex_flow(&ui_amsStyleColumn, LV_FLEX_FLOW_COLUMN);
+    lv_style_set_flex_main_place(&ui_amsStyleColumn, LV_FLEX_ALIGN_START);
+    lv_style_set_flex_cross_place(&ui_amsStyleColumn, LV_FLEX_ALIGN_START);
+    lv_style_set_flex_track_place(&ui_amsStyleColumn, LV_FLEX_ALIGN_START);
+    lv_style_set_pad_row(&ui_amsStyleColumn, 0);
+
+    lv_style_init(&ui_amsStyleColumnMiddle);
+    lv_style_set_layout(&ui_amsStyleColumnMiddle, LV_LAYOUT_FLEX);
+    lv_style_set_flex_flow(&ui_amsStyleColumnMiddle, LV_FLEX_FLOW_COLUMN);
+    lv_style_set_flex_main_place(&ui_amsStyleColumnMiddle, LV_FLEX_ALIGN_START);
+    lv_style_set_flex_cross_place(&ui_amsStyleColumnMiddle, LV_FLEX_ALIGN_CENTER);
+    lv_style_set_flex_track_place(&ui_amsStyleColumnMiddle, LV_FLEX_ALIGN_START);
+}
+
+// Gives the memory of the styles back.
+//
+// The editor is a panel over the screen of the device, so the memory of its
+// styles is only needed while it is open. The device has little memory, and
+// the screen under the editor needs all of it.
+static void ui_amsEditor_freeStyles(void)
+{
+    if (!ui_amsStylesReady)
+    {
+        return;
+    }
+    ui_amsStylesReady = false;
+
+    lv_style_reset(&ui_amsStyleOverlay);
+    lv_style_reset(&ui_amsStylePlain);
+    lv_style_reset(&ui_amsStyleCard);
+    lv_style_reset(&ui_amsStyleTile);
+    lv_style_reset(&ui_amsStyleButton);
+    lv_style_reset(&ui_amsStyleButtonDown);
+    lv_style_reset(&ui_amsStyleChip);
+    lv_style_reset(&ui_amsStyleChipDown);
+    lv_style_reset(&ui_amsStyleAccent);
+    lv_style_reset(&ui_amsStyleText);
+    lv_style_reset(&ui_amsStyleMuted);
+    lv_style_reset(&ui_amsStyleSwatch);
+    lv_style_reset(&ui_amsStyleSwatchFlat);
+    lv_style_reset(&ui_amsStyleSwatchBig);
+    lv_style_reset(&ui_amsStyleSwatchRound);
+    lv_style_reset(&ui_amsStyleSwatchPicked);
+    lv_style_reset(&ui_amsStyleRow);
+    lv_style_reset(&ui_amsStyleRowTight);
+    lv_style_reset(&ui_amsStyleRowStart);
+    lv_style_reset(&ui_amsStyleColumn);
+    lv_style_reset(&ui_amsStyleColumnMiddle);
 }
 
 static void ui_amsEditor_copy(char *destination, size_t size, const char *source)
@@ -162,35 +384,140 @@ static XTouchAmsTray *ui_amsEditor_current_tray(void)
     return &unit->trays[ui_amsTray];
 }
 
+// A box with no background of its own.
+static lv_obj_t *ui_amsEditor_createBox(lv_obj_t *parent, lv_coord_t width, lv_coord_t height)
+{
+    lv_obj_t *box = lv_obj_create(parent);
+    lv_obj_set_size(box, width, height);
+    lv_obj_add_style(box, &ui_amsStylePlain, 0);
+    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    return box;
+}
+
+// A row of things. The way the things stand next to each other is in the
+// style of the row.
+static lv_obj_t *ui_amsEditor_createRow(lv_obj_t *parent, lv_coord_t width, lv_coord_t height, lv_style_t *layout)
+{
+    lv_obj_t *row = ui_amsEditor_createBox(parent, width, height);
+    lv_obj_add_style(row, layout, 0);
+    return row;
+}
+
 static lv_obj_t *ui_amsEditor_createCard(lv_obj_t *parent, lv_coord_t width, lv_coord_t height)
 {
     lv_obj_t *card = lv_obj_create(parent);
     lv_obj_set_size(card, width, height);
-    lv_obj_set_style_bg_color(card, lv_color_hex(UI_AMS_CARD_BG), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(card, 0, LV_PART_MAIN);
-    lv_obj_set_style_radius(card, 6, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(card, 4, LV_PART_MAIN);
+    lv_obj_add_style(card, &ui_amsStyleCard, 0);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
     return card;
+}
+
+// The colour of a material. The colour of every material is its own, so it
+// is the one thing that cannot be shared.
+static lv_obj_t *ui_amsEditor_createSwatch(lv_obj_t *parent, lv_coord_t width, lv_coord_t height, const char *color, lv_style_t *style)
+{
+    lv_obj_t *swatch = lv_obj_create(parent);
+    lv_obj_set_size(swatch, width, height);
+    lv_obj_add_style(swatch, style, 0);
+    lv_obj_set_style_bg_color(swatch, ui_ams_color_from_hex(color), LV_PART_MAIN);
+    lv_obj_clear_flag(swatch, LV_OBJ_FLAG_SCROLLABLE);
+    return swatch;
+}
+
+// The width of a text in the font of the user interface.
+//
+// The font is not fixed in its width, so the width of the letters is asked
+// for one by one.
+static lv_coord_t ui_amsEditor_textWidth(const char *text, const lv_font_t *font)
+{
+    if (text == NULL || font == NULL)
+    {
+        return 0;
+    }
+
+    lv_coord_t width = 0;
+
+    for (const char *character = text; *character != '\0'; character++)
+    {
+        width += lv_font_get_glyph_width(font, (uint32_t)(unsigned char)*character, 0);
+    }
+
+    return width;
+}
+
+// Cuts a text so it fits in the room it has.
+//
+// The names of the spools and the kinds of the materials can be longer than
+// the row they stand in. The text is cut with dots then, so it never hangs
+// over the row next to it.
+static void ui_amsEditor_fitText(const char *text, char *out, size_t outLen, lv_coord_t maxWidth, const lv_font_t *font)
+{
+    if (out == NULL || outLen == 0)
+    {
+        return;
+    }
+
+    if (text == NULL)
+    {
+        out[0] = '\0';
+        return;
+    }
+
+    // Two pixels are kept free, so the text never touches the edge of its
+    // box.
+    lv_coord_t room = maxWidth - 2;
+
+    if (room < 8)
+    {
+        room = 8;
+    }
+
+    size_t length = strlen(text);
+
+    if (length + 1 > outLen)
+    {
+        length = outLen - 1;
+    }
+
+    memcpy(out, text, length);
+    out[length] = '\0';
+
+    if (ui_amsEditor_textWidth(out, font) <= room)
+    {
+        return;
+    }
+
+    // The three dots take the room of three letters.
+    const char *dots = "...";
+    lv_coord_t dotsWidth = ui_amsEditor_textWidth(dots, font);
+
+    while (length > 0)
+    {
+        length--;
+        out[length] = '\0';
+
+        if (ui_amsEditor_textWidth(out, font) + dotsWidth <= room)
+        {
+            strncat(out, dots, outLen - strlen(out) - 1);
+            return;
+        }
+    }
+
+    strncpy(out, dots, outLen - 1);
+    out[outLen - 1] = '\0';
 }
 
 static lv_obj_t *ui_amsEditor_createButton(lv_obj_t *parent, const char *text, lv_coord_t width, lv_coord_t height, lv_event_cb_t callback, void *userData)
 {
     lv_obj_t *button = lv_obj_create(parent);
     lv_obj_set_size(button, width, height);
-    lv_obj_set_style_bg_color(button, lv_color_hex(UI_AMS_BUTTON_BG), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(button, lv_color_hex(UI_AMS_ACCENT), LV_PART_MAIN | LV_STATE_PRESSED);
-    lv_obj_set_style_border_width(button, 0, LV_PART_MAIN);
-    lv_obj_set_style_radius(button, 4, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(button, 2, LV_PART_MAIN);
+    lv_obj_add_style(button, &ui_amsStyleButton, 0);
+    lv_obj_add_style(button, &ui_amsStyleButtonDown, LV_STATE_PRESSED);
     lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
 
     lv_obj_t *label = lv_label_create(button);
     lv_label_set_text(label, text);
-    lv_obj_set_style_text_color(label, lv_color_hex(UI_AMS_TEXT), LV_PART_MAIN);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_add_style(label, &ui_amsStyleText, 0);
     lv_obj_center(label);
 
     if (callback != NULL)
@@ -201,12 +528,32 @@ static lv_obj_t *ui_amsEditor_createButton(lv_obj_t *parent, const char *text, l
     return button;
 }
 
+// One filter of the list of the materials.
+//
+// The filter is a label with a background of its own and not a button:
+// there can be more than a dozen of them, and every button would cost the
+// device memory it does not have.
+static lv_obj_t *ui_amsEditor_createChip(lv_obj_t *parent, const char *text, lv_event_cb_t callback, void *userData)
+{
+    lv_obj_t *chip = lv_label_create(parent);
+    lv_label_set_text(chip, text);
+    lv_obj_add_style(chip, &ui_amsStyleChip, 0);
+    lv_obj_add_style(chip, &ui_amsStyleChipDown, LV_STATE_PRESSED);
+    lv_obj_add_flag(chip, LV_OBJ_FLAG_CLICKABLE);
+
+    if (callback != NULL)
+    {
+        lv_obj_add_event_cb(chip, callback, LV_EVENT_CLICKED, userData);
+    }
+
+    return chip;
+}
+
 static lv_obj_t *ui_amsEditor_createLabel(lv_obj_t *parent, const char *text, uint32_t color)
 {
     lv_obj_t *label = lv_label_create(parent);
     lv_label_set_text(label, text);
-    lv_obj_set_style_text_color(label, lv_color_hex(color), LV_PART_MAIN);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_add_style(label, color == UI_AMS_MUTED ? &ui_amsStyleMuted : &ui_amsStyleText, 0);
     return label;
 }
 
@@ -588,30 +935,21 @@ static lv_obj_t *ui_amsEditor_createTrayTile(lv_obj_t *parent, const XTouchAmsTr
 {
     lv_obj_t *tile = lv_obj_create(parent);
     lv_obj_set_size(tile, 68, 78);
-    lv_obj_set_style_bg_color(tile, lv_color_hex(UI_AMS_TILE_BG), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(tile, 0, LV_PART_MAIN);
-    lv_obj_set_style_radius(tile, 4, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(tile, 3, LV_PART_MAIN);
-    lv_obj_set_flex_flow(tile, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+    lv_obj_add_style(tile, &ui_amsStyleTile, 0);
+    lv_obj_add_style(tile, &ui_amsStyleColumnMiddle, 0);
     lv_obj_add_flag(tile, LV_OBJ_FLAG_CLICKABLE);
 
-    lv_obj_t *swatch = lv_obj_create(tile);
-    lv_obj_set_size(swatch, 62, 6);
-    lv_obj_set_style_bg_color(swatch, ui_ams_color_from_hex(tray->tray_color), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(swatch, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(swatch, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(swatch, 0, LV_PART_MAIN);
+    lv_obj_t *swatch = ui_amsEditor_createSwatch(tile, 62, 6, tray->tray_color, &ui_amsStyleSwatchFlat);
 
-    // Slot number and material share one line to keep the object count (and
-    // the LVGL heap) small.
-    char title[24];
-    snprintf(title, sizeof(title), "%s  %s", slotLabel, tray->tray_type[0] != '\0' ? tray->tray_type : "--");
-    lv_obj_t *titleLabel = lv_label_create(tile);
-    lv_label_set_text(titleLabel, title);
-    lv_obj_set_style_text_color(titleLabel, lv_color_hex(UI_AMS_TEXT), LV_PART_MAIN);
-    lv_obj_set_style_text_font(titleLabel, &lv_font_montserrat_14, LV_PART_MAIN);
+    // The kind of the material and the number of the slot stand on lines of
+    // their own, so a long kind of material is not cut to nothing.
+    lv_obj_t *numberLabel = ui_amsEditor_createLabel(tile, slotLabel, UI_AMS_MUTED);
+
+    char kind[32];
+    ui_amsEditor_fitText(tray->tray_type[0] != '\0' ? tray->tray_type : "--", kind, sizeof(kind),
+                         62, &lv_font_montserrat_14);
+
+    lv_obj_t *titleLabel = ui_amsEditor_createLabel(tile, kind, UI_AMS_TEXT);
 
     char remainText[12];
     if (tray->exist && tray->remain > 0)
@@ -622,10 +960,7 @@ static lv_obj_t *ui_amsEditor_createTrayTile(lv_obj_t *parent, const XTouchAmsTr
     {
         snprintf(remainText, sizeof(remainText), "EMPTY");
     }
-    lv_obj_t *remain = lv_label_create(tile);
-    lv_label_set_text(remain, remainText);
-    lv_obj_set_style_text_color(remain, lv_color_hex(UI_AMS_MUTED), LV_PART_MAIN);
-    lv_obj_set_style_text_font(remain, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_t *remain = ui_amsEditor_createLabel(tile, remainText, UI_AMS_MUTED);
 
     lv_obj_add_event_cb(tile, ui_amsEditor_onSlotClicked, LV_EVENT_CLICKED, (void *)userData);
 
@@ -659,7 +994,7 @@ static void ui_amsEditor_buildManager(lv_obj_t *parent)
     bool isExternalPage = (ui_amsManagerPage >= unitCount);
 
     lv_obj_t *card = ui_amsEditor_createCard(parent, 300, 92);
-    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_add_style(card, &ui_amsStyleColumn, 0);
 
     char header[48];
     if (isExternalPage)
@@ -673,14 +1008,7 @@ static void ui_amsEditor_buildManager(lv_obj_t *parent)
     }
     lv_obj_t *headerLabel = ui_amsEditor_createLabel(card, header, UI_AMS_MUTED);
 
-    lv_obj_t *row = lv_obj_create(card);
-    lv_obj_set_size(row, 292, 62);
-    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(row, 0, LV_PART_MAIN);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *row = ui_amsEditor_createRow(card, 292, 62, &ui_amsStyleRowStart);
 
     if (isExternalPage)
     {
@@ -703,12 +1031,7 @@ static void ui_amsEditor_buildManager(lv_obj_t *parent)
     }
 
     // Pager
-    lv_obj_t *footer = lv_obj_create(parent);
-    lv_obj_set_size(footer, 300, 30);
-    lv_obj_set_style_bg_opa(footer, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(footer, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(footer, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(footer, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *footer = ui_amsEditor_createBox(parent, 300, 30);
 
     lv_obj_t *previous = ui_amsEditor_createButton(footer, "<", 28, 26, ui_amsEditor_onManagerPageUpClicked, NULL);
     lv_obj_set_pos(previous, 0, 0);
@@ -741,25 +1064,12 @@ static void ui_amsEditor_buildSlot(lv_obj_t *parent)
 
     // Current material
     lv_obj_t *card = ui_amsEditor_createCard(parent, 300, 74);
-    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+    lv_obj_add_style(card, &ui_amsStyleRow, 0);
 
-    lv_obj_t *swatch = lv_obj_create(card);
-    lv_obj_set_size(swatch, 44, 44);
-    lv_obj_set_style_bg_color(swatch, ui_ams_color_from_hex(tray != NULL ? tray->tray_color : ""), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(swatch, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(swatch, 0, LV_PART_MAIN);
-    lv_obj_set_style_radius(swatch, 4, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(swatch, 0, LV_PART_MAIN);
+    lv_obj_t *swatch = ui_amsEditor_createSwatch(card, 44, 44, tray != NULL ? tray->tray_color : "", &ui_amsStyleSwatchBig);
 
-    lv_obj_t *details = lv_obj_create(card);
-    lv_obj_set_size(details, 240, 62);
-    lv_obj_set_style_bg_opa(details, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(details, 0, LV_PART_MAIN);
+    lv_obj_t *details = ui_amsEditor_createRow(card, 240, 62, &ui_amsStyleColumn);
     lv_obj_set_style_pad_all(details, 2, LV_PART_MAIN);
-    lv_obj_set_flex_flow(details, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(details, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_clear_flag(details, LV_OBJ_FLAG_SCROLLABLE);
 
     const char *type = (tray != NULL && tray->tray_type[0] != '\0') ? tray->tray_type : "EMPTY";
     const char *id = (tray != NULL && tray->tray_info_idx[0] != '\0') ? tray->tray_info_idx : "-";
@@ -788,12 +1098,7 @@ static void ui_amsEditor_buildSlot(lv_obj_t *parent)
     lv_obj_t *remainLabel = ui_amsEditor_createLabel(details, remainText, UI_AMS_MUTED);
 
     // Actions
-    lv_obj_t *actions = lv_obj_create(parent);
-    lv_obj_set_size(actions, 300, 34);
-    lv_obj_set_style_bg_opa(actions, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(actions, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(actions, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(actions, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *actions = ui_amsEditor_createBox(parent, 300, 34);
 
     lv_obj_t *load = ui_amsEditor_createButton(actions, "LOAD", 70, 30, ui_amsEditor_onLoadClicked, NULL);
     lv_obj_set_pos(load, 0, 0);
@@ -802,34 +1107,35 @@ static void ui_amsEditor_buildSlot(lv_obj_t *parent)
     lv_obj_set_pos(clear, 74, 0);
 
     lv_obj_t *choose = ui_amsEditor_createButton(actions, "CHOOSE MATERIAL", 150, 30, ui_amsEditor_onChooseClicked, NULL);
-    lv_obj_set_style_bg_color(choose, lv_color_hex(UI_AMS_ACCENT), LV_PART_MAIN);
+    lv_obj_add_style(choose, &ui_amsStyleAccent, 0);
     lv_obj_set_pos(choose, 150, 0);
 }
 
 static void ui_amsEditor_buildPicker(lv_obj_t *parent)
 {
     // Material type filters
-    lv_obj_t *filters = lv_obj_create(parent);
-    lv_obj_set_size(filters, 300, 26);
-    lv_obj_set_style_bg_opa(filters, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(filters, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(filters, 0, LV_PART_MAIN);
-    lv_obj_set_flex_flow(filters, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(filters, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-    lv_obj_clear_flag(filters, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *filters = ui_amsEditor_createRow(parent, 300, 26, &ui_amsStyleRow);
 
-    lv_obj_t *all = ui_amsEditor_createButton(filters, "ALL", 38, 24, ui_amsEditor_onFilterClicked, (void *)(intptr_t)-1);
+    // There are more kinds of material than fit on the screen, so the row of
+    // the filters is scrolled sideways.
+    lv_obj_set_scroll_dir(filters, LV_DIR_HOR);
+    lv_obj_clear_flag(filters, LV_OBJ_FLAG_SCROLL_ELASTIC);
+    lv_obj_set_scrollbar_mode(filters, LV_SCROLLBAR_MODE_OFF);
+
+    // Every filter is as wide as its text, so a long kind of material is
+    // never cut.
+    lv_obj_t *all = ui_amsEditor_createChip(filters, "ALL", ui_amsEditor_onFilterClicked, (void *)(intptr_t)-1);
     if (ui_amsFilter < 0)
     {
-        lv_obj_set_style_bg_color(all, lv_color_hex(UI_AMS_ACCENT), LV_PART_MAIN);
+        lv_obj_add_style(all, &ui_amsStyleAccent, 0);
     }
 
     for (int i = 0; i < ui_amsFilterTypeCount; i++)
     {
-        lv_obj_t *chip = ui_amsEditor_createButton(filters, ui_amsFilterTypes[i], 52, 24, ui_amsEditor_onFilterClicked, (void *)(intptr_t)i);
+        lv_obj_t *chip = ui_amsEditor_createChip(filters, ui_amsFilterTypes[i], ui_amsEditor_onFilterClicked, (void *)(intptr_t)i);
         if (ui_amsFilter == i)
         {
-            lv_obj_set_style_bg_color(chip, lv_color_hex(UI_AMS_ACCENT), LV_PART_MAIN);
+            lv_obj_add_style(chip, &ui_amsStyleAccent, 0);
         }
     }
 
@@ -887,49 +1193,37 @@ static void ui_amsEditor_buildPicker(lv_obj_t *parent)
 
         lv_obj_t *row = lv_obj_create(parent);
         lv_obj_set_size(row, 300, 24);
-        lv_obj_set_style_bg_color(row, lv_color_hex(UI_AMS_TILE_BG), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
-        lv_obj_set_style_radius(row, 4, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(row, 3, LV_PART_MAIN);
-        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+        lv_obj_add_style(row, &ui_amsStyleTile, 0);
+        lv_obj_add_style(row, &ui_amsStyleRowTight, 0);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
 
-        lv_obj_t *swatch = lv_obj_create(row);
-        lv_obj_set_size(swatch, 14, 14);
-        lv_obj_set_style_bg_color(swatch, ui_ams_color_from_hex(material->color), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(swatch, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(swatch, 0, LV_PART_MAIN);
-        lv_obj_set_style_radius(swatch, 3, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(swatch, 0, LV_PART_MAIN);
+        lv_obj_t *swatch = ui_amsEditor_createSwatch(row, 14, 14, material->color, &ui_amsStyleSwatch);
 
-        lv_obj_t *name = ui_amsEditor_createLabel(row, material->name, UI_AMS_TEXT);
-        lv_obj_set_width(name, 130);
-        lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
+        // The name of the spool, the id of the filament and the temperatures
+        // stand on one line. A row of the list costs the device as little
+        // memory as it can: the memory of the screen of the device is small.
+        char facts[40];
+        snprintf(facts, sizeof(facts), "%s  %d-%d", material->id, material->temp_min, material->temp_max);
 
-        lv_obj_t *id = ui_amsEditor_createLabel(row, material->id, UI_AMS_MUTED);
-        lv_obj_set_width(id, 58);
-        lv_obj_set_style_text_align(id, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
-
-        char temps[16];
-        snprintf(temps, sizeof(temps), "%d-%d", material->temp_min, material->temp_max);
-        lv_obj_t *temp = ui_amsEditor_createLabel(row, temps, UI_AMS_MUTED);
-        lv_obj_set_width(temp, 52);
-        lv_obj_set_style_text_align(temp, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
-
-        char stock[12];
         if (material->stock > 0)
         {
-            snprintf(stock, sizeof(stock), "x%d", material->stock);
+            // The number of the spools the user has of this material.
+            char stock[8];
+            snprintf(stock, sizeof(stock), "  x%d", material->stock);
+            strncat(facts, stock, sizeof(facts) - strlen(facts) - 1);
         }
-        else
-        {
-            snprintf(stock, sizeof(stock), "");
-        }
-        lv_obj_t *stockLabel = ui_amsEditor_createLabel(row, stock, UI_AMS_ACCENT);
-        lv_obj_set_width(stockLabel, 24);
-        lv_obj_set_style_text_align(stockLabel, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+
+        // The name is cut so that the id and the temperatures still fit.
+        char nameText[XTOUCH_MATERIAL_NAME_MAX + 4];
+        lv_coord_t room = 276 - ui_amsEditor_textWidth(facts, &lv_font_montserrat_14) - 8;
+        ui_amsEditor_fitText(material->name, nameText, sizeof(nameText), room, &lv_font_montserrat_14);
+
+        char line[XTOUCH_MATERIAL_NAME_MAX + 48];
+        snprintf(line, sizeof(line), "%s  %s", nameText, facts);
+
+        lv_obj_t *text = ui_amsEditor_createLabel(row, line, UI_AMS_TEXT);
+        lv_obj_set_width(text, 276);
+        lv_obj_set_style_text_align(text, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
 
         lv_obj_add_event_cb(row, ui_amsEditor_onMaterialClicked, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
         shown++;
@@ -942,12 +1236,7 @@ static void ui_amsEditor_buildPicker(lv_obj_t *parent)
     }
 
     // Pager and the manual entry
-    lv_obj_t *footer = lv_obj_create(parent);
-    lv_obj_set_size(footer, 300, 30);
-    lv_obj_set_style_bg_opa(footer, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(footer, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(footer, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(footer, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *footer = ui_amsEditor_createBox(parent, 300, 30);
 
     lv_obj_t *previous = ui_amsEditor_createButton(footer, "<", 28, 26, ui_amsEditor_onPageUpClicked, NULL);
     lv_obj_set_pos(previous, 0, 0);
@@ -971,44 +1260,29 @@ static void ui_amsEditor_buildCustom(lv_obj_t *parent)
     lv_obj_t *titleLabel = ui_amsEditor_createLabel(parent, "CUSTOM MATERIAL", UI_AMS_TEXT);
 
     // Material type
-    for (int row = 0; row < 2; row++)
+    //
+    // There are more kinds of material than fit on the screen, so the row of
+    // the kinds is scrolled sideways, the same way the row of the filters
+    // of the list of the materials is.
+    lv_obj_t *typeRow = ui_amsEditor_createRow(parent, 300, 26, &ui_amsStyleRow);
+    lv_obj_set_scroll_dir(typeRow, LV_DIR_HOR);
+    lv_obj_clear_flag(typeRow, LV_OBJ_FLAG_SCROLL_ELASTIC);
+    lv_obj_set_scrollbar_mode(typeRow, LV_SCROLLBAR_MODE_OFF);
+
+    for (int index = 0; index < (int)UI_AMS_MATERIAL_TYPE_COUNT; index++)
     {
-        lv_obj_t *typeRow = lv_obj_create(parent);
-        lv_obj_set_size(typeRow, 300, 24);
-        lv_obj_set_style_bg_opa(typeRow, LV_OPA_TRANSP, LV_PART_MAIN);
-        lv_obj_set_style_border_width(typeRow, 0, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(typeRow, 0, LV_PART_MAIN);
-        lv_obj_set_flex_flow(typeRow, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(typeRow, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-        lv_obj_clear_flag(typeRow, LV_OBJ_FLAG_SCROLLABLE);
-
-        for (int column = 0; column < 8; column++)
+        lv_obj_t *chip = ui_amsEditor_createChip(typeRow, ui_ams_material_types[index], ui_amsEditor_onCustomTypeClicked, (void *)(uintptr_t)index);
+        if (strcmp(ui_amsFormType, ui_ams_material_types[index]) == 0)
         {
-            int index = row * 8 + column;
-            if (index >= (int)UI_AMS_MATERIAL_TYPE_COUNT)
-            {
-                break;
-            }
-
-            lv_obj_t *chip = ui_amsEditor_createButton(typeRow, ui_ams_material_types[index], 36, 22, ui_amsEditor_onCustomTypeClicked, (void *)(uintptr_t)index);
-            if (strcmp(ui_amsFormType, ui_ams_material_types[index]) == 0)
-            {
-                lv_obj_set_style_bg_color(chip, lv_color_hex(UI_AMS_ACCENT), LV_PART_MAIN);
-            }
+            lv_obj_add_style(chip, &ui_amsStyleAccent, 0);
+            lv_obj_scroll_to_view_recursive(chip, LV_ANIM_OFF);
         }
     }
 
     // Colour
     for (int row = 0; row < 2; row++)
     {
-        lv_obj_t *colorRow = lv_obj_create(parent);
-        lv_obj_set_size(colorRow, 300, 22);
-        lv_obj_set_style_bg_opa(colorRow, LV_OPA_TRANSP, LV_PART_MAIN);
-        lv_obj_set_style_border_width(colorRow, 0, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(colorRow, 0, LV_PART_MAIN);
-        lv_obj_set_flex_flow(colorRow, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(colorRow, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-        lv_obj_clear_flag(colorRow, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_t *colorRow = ui_amsEditor_createRow(parent, 300, 22, &ui_amsStyleRow);
 
         for (int column = 0; column < 6; column++)
         {
@@ -1018,20 +1292,12 @@ static void ui_amsEditor_buildCustom(lv_obj_t *parent)
                 break;
             }
 
-            lv_obj_t *swatch = lv_obj_create(colorRow);
-            lv_obj_set_size(swatch, 20, 20);
-            lv_obj_set_style_bg_color(swatch, ui_ams_color_from_hex(ui_ams_colors[index]), LV_PART_MAIN);
-            lv_obj_set_style_bg_opa(swatch, LV_OPA_COVER, LV_PART_MAIN);
-            lv_obj_set_style_border_width(swatch, 1, LV_PART_MAIN);
-            lv_obj_set_style_border_color(swatch, lv_color_hex(UI_AMS_BG), LV_PART_MAIN);
-            lv_obj_set_style_radius(swatch, 10, LV_PART_MAIN);
-            lv_obj_set_style_pad_all(swatch, 0, LV_PART_MAIN);
+            lv_obj_t *swatch = ui_amsEditor_createSwatch(colorRow, 20, 20, ui_ams_colors[index], &ui_amsStyleSwatchRound);
             lv_obj_add_flag(swatch, LV_OBJ_FLAG_CLICKABLE);
 
             if (strcmp(ui_amsFormColor, ui_ams_colors[index]) == 0)
             {
-                lv_obj_set_style_border_color(swatch, lv_color_hex(UI_AMS_TEXT), LV_PART_MAIN);
-                lv_obj_set_style_border_width(swatch, 2, LV_PART_MAIN);
+                lv_obj_add_style(swatch, &ui_amsStyleSwatchPicked, 0);
             }
 
             lv_obj_add_event_cb(swatch, ui_amsEditor_onCustomColorClicked, LV_EVENT_CLICKED, (void *)(uintptr_t)index);
@@ -1039,19 +1305,12 @@ static void ui_amsEditor_buildCustom(lv_obj_t *parent)
     }
 
     // Nozzle temperature range
-    lv_obj_t *tempRow = lv_obj_create(parent);
-    lv_obj_set_size(tempRow, 300, 26);
-    lv_obj_set_style_bg_opa(tempRow, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(tempRow, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(tempRow, 0, LV_PART_MAIN);
-    lv_obj_set_flex_flow(tempRow, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(tempRow, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-    lv_obj_clear_flag(tempRow, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *tempRow = ui_amsEditor_createRow(parent, 300, 26, &ui_amsStyleRow);
 
     char minText[16];
     snprintf(minText, sizeof(minText), "MIN %d", ui_amsFormTempMin);
     lv_obj_t *minLabel = ui_amsEditor_createLabel(tempRow, minText, UI_AMS_TEXT);
-    lv_obj_set_width(minLabel, 78);
+    lv_obj_set_width(minLabel, 64);
 
     ui_amsEditor_createButton(tempRow, "-", 28, 24, ui_amsEditor_onCustomTempMinDown, NULL);
     ui_amsEditor_createButton(tempRow, "+", 28, 24, ui_amsEditor_onCustomTempMinUp, NULL);
@@ -1059,20 +1318,13 @@ static void ui_amsEditor_buildCustom(lv_obj_t *parent)
     char maxText[16];
     snprintf(maxText, sizeof(maxText), "MAX %d", ui_amsFormTempMax);
     lv_obj_t *maxLabel = ui_amsEditor_createLabel(tempRow, maxText, UI_AMS_TEXT);
-    lv_obj_set_width(maxLabel, 78);
+    lv_obj_set_width(maxLabel, 64);
 
     ui_amsEditor_createButton(tempRow, "-", 28, 24, ui_amsEditor_onCustomTempMaxDown, NULL);
     ui_amsEditor_createButton(tempRow, "+", 28, 24, ui_amsEditor_onCustomTempMaxUp, NULL);
 
     // Filament id
-    lv_obj_t *idRow = lv_obj_create(parent);
-    lv_obj_set_size(idRow, 300, 28);
-    lv_obj_set_style_bg_opa(idRow, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(idRow, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(idRow, 0, LV_PART_MAIN);
-    lv_obj_set_flex_flow(idRow, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(idRow, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-    lv_obj_clear_flag(idRow, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *idRow = ui_amsEditor_createRow(parent, 300, 28, &ui_amsStyleRow);
 
     lv_obj_t *idLabel = ui_amsEditor_createLabel(idRow, "ID", UI_AMS_MUTED);
     lv_obj_set_width(idLabel, 26);
@@ -1082,23 +1334,17 @@ static void ui_amsEditor_buildCustom(lv_obj_t *parent)
     lv_textarea_set_one_line(idInput, true);
     lv_textarea_set_max_length(idInput, XTOUCH_MATERIAL_ID_MAX - 1);
     lv_textarea_set_text(idInput, ui_amsFormId);
-    lv_obj_set_style_text_color(idInput, lv_color_hex(UI_AMS_TEXT), LV_PART_MAIN);
-    lv_obj_set_style_text_font(idInput, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_add_style(idInput, &ui_amsStyleText, 0);
     lv_obj_add_event_cb(idInput, ui_amsEditor_onCustomIdChanged, LV_EVENT_VALUE_CHANGED, NULL);
 
     // Actions
-    lv_obj_t *actions = lv_obj_create(parent);
-    lv_obj_set_size(actions, 300, 30);
-    lv_obj_set_style_bg_opa(actions, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(actions, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(actions, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(actions, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *actions = ui_amsEditor_createBox(parent, 300, 30);
 
     lv_obj_t *cancel = ui_amsEditor_createButton(actions, "CANCEL", 90, 28, ui_amsEditor_onCloseClicked, NULL);
     lv_obj_set_pos(cancel, 0, 0);
 
     lv_obj_t *save = ui_amsEditor_createButton(actions, "SAVE", 90, 28, ui_amsEditor_onCustomSaveClicked, NULL);
-    lv_obj_set_style_bg_color(save, lv_color_hex(UI_AMS_ACCENT), LV_PART_MAIN);
+    lv_obj_add_style(save, &ui_amsStyleAccent, 0);
     lv_obj_set_pos(save, 206, 0);
 }
 
@@ -1194,14 +1440,7 @@ static void ui_amsEditor_onStatusDoneClicked(lv_event_t *e)
 // One labelled input row.
 static lv_obj_t *ui_amsEditor_createFieldRow(lv_obj_t *parent, const char *label, const char *value, lv_coord_t labelWidth, lv_coord_t inputWidth, uintptr_t field)
 {
-    lv_obj_t *row = lv_obj_create(parent);
-    lv_obj_set_size(row, 300, 24);
-    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(row, 0, LV_PART_MAIN);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *row = ui_amsEditor_createRow(parent, 300, 24, &ui_amsStyleRow);
 
     lv_obj_t *labelObject = ui_amsEditor_createLabel(row, label, UI_AMS_MUTED);
     lv_obj_set_width(labelObject, labelWidth);
@@ -1211,8 +1450,7 @@ static lv_obj_t *ui_amsEditor_createFieldRow(lv_obj_t *parent, const char *label
     lv_textarea_set_one_line(input, true);
     lv_textarea_set_max_length(input, 95);
     lv_textarea_set_text(input, value != NULL ? value : "");
-    lv_obj_set_style_text_color(input, lv_color_hex(UI_AMS_TEXT), LV_PART_MAIN);
-    lv_obj_set_style_text_font(input, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_add_style(input, &ui_amsStyleText, 0);
     lv_obj_add_event_cb(input, ui_amsEditor_onSourceInputClicked, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(input, ui_amsEditor_onStatusFieldChanged, LV_EVENT_VALUE_CHANGED, (void *)field);
 
@@ -1221,6 +1459,9 @@ static lv_obj_t *ui_amsEditor_createFieldRow(lv_obj_t *parent, const char *label
 
 static void ui_amsEditor_buildStatus(lv_obj_t *parent)
 {
+    // The user types the address of the source here.
+    ui_amsEditor_createKeyboard();
+
     lv_obj_t *titleLabel = ui_amsEditor_createLabel(parent, "STATUS SOURCE", UI_AMS_TEXT);
 
     // The choice of the source. Five sources do not fit on one line of a
@@ -1228,25 +1469,8 @@ static void ui_amsEditor_buildStatus(lv_obj_t *parent)
     const char *modeNames[] = {"PRINTER", "BAM MQTT", "BAM REST", "HA MQTT", "CLOUD"};
     const int modeWidths[] = {86, 104, 104, 104, 90};
 
-    lv_obj_t *modesFirst = lv_obj_create(parent);
-    lv_obj_set_size(modesFirst, 300, 24);
-    lv_obj_set_style_bg_opa(modesFirst, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(modesFirst, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(modesFirst, 0, LV_PART_MAIN);
-    lv_obj_set_flex_flow(modesFirst, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(modesFirst, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_column(modesFirst, 2, LV_PART_MAIN);
-    lv_obj_clear_flag(modesFirst, LV_OBJ_FLAG_SCROLLABLE);
-
-    lv_obj_t *modesSecond = lv_obj_create(parent);
-    lv_obj_set_size(modesSecond, 300, 24);
-    lv_obj_set_style_bg_opa(modesSecond, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(modesSecond, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(modesSecond, 0, LV_PART_MAIN);
-    lv_obj_set_flex_flow(modesSecond, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(modesSecond, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_column(modesSecond, 2, LV_PART_MAIN);
-    lv_obj_clear_flag(modesSecond, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *modesFirst = ui_amsEditor_createRow(parent, 300, 24, &ui_amsStyleRow);
+    lv_obj_t *modesSecond = ui_amsEditor_createRow(parent, 300, 24, &ui_amsStyleRow);
 
     for (int i = 0; i < 5; i++)
     {
@@ -1255,7 +1479,7 @@ static void ui_amsEditor_buildStatus(lv_obj_t *parent)
 
         if (xTouchConfig.xTouchDataSource == i)
         {
-            lv_obj_set_style_bg_color(chip, lv_color_hex(UI_AMS_ACCENT), LV_PART_MAIN);
+            lv_obj_add_style(chip, &ui_amsStyleAccent, 0);
         }
     }
 
@@ -1321,15 +1545,29 @@ static void ui_amsEditor_buildStatus(lv_obj_t *parent)
     }
     }
 
-    lv_obj_t *actions = lv_obj_create(parent);
-    lv_obj_set_size(actions, 300, 28);
-    lv_obj_set_style_bg_opa(actions, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(actions, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(actions, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(actions, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *actions = ui_amsEditor_createBox(parent, 300, 28);
 
     lv_obj_t *done = ui_amsEditor_createButton(actions, "DONE", 90, 26, ui_amsEditor_onStatusDoneClicked, NULL);
     lv_obj_set_pos(done, 0, 0);
+}
+
+// The keyboard of the editor.
+//
+// The keyboard is only made when the user has to type something: it takes a
+// lot of room in the memory of the device, and the list of the materials
+// needs every byte it can get.
+static void ui_amsEditor_createKeyboard(void)
+{
+    if (ui_amsKeyboard != NULL)
+    {
+        return;
+    }
+
+    ui_amsKeyboard = lv_keyboard_create(ui_amsOverlay);
+    lv_obj_set_size(ui_amsKeyboard, 320, 112);
+    lv_obj_set_pos(ui_amsKeyboard, 0, 128);
+    lv_obj_set_style_bg_color(ui_amsKeyboard, lv_color_hex(0x3a3a3c), LV_PART_MAIN);
+    lv_obj_add_flag(ui_amsKeyboard, LV_OBJ_FLAG_HIDDEN);
 }
 
 // ---------------------------------------------------------------------------
@@ -1337,6 +1575,9 @@ static void ui_amsEditor_buildStatus(lv_obj_t *parent)
 
 static void ui_amsEditor_buildSource(lv_obj_t *parent)
 {
+    // The user types the address of the catalogue here.
+    ui_amsEditor_createKeyboard();
+
     lv_obj_t *titleLabel = ui_amsEditor_createLabel(parent, "MATERIAL SOURCE", UI_AMS_TEXT);
 
     // Address of the catalogue source. Only the host and the port are typed,
@@ -1349,8 +1590,7 @@ static void ui_amsEditor_buildSource(lv_obj_t *parent)
     lv_textarea_set_one_line(ui_amsUrlInput, true);
     lv_textarea_set_max_length(ui_amsUrlInput, sizeof(xTouchConfig.xTouchBambuddyUrl) - 1);
     lv_textarea_set_text(ui_amsUrlInput, xTouchConfig.xTouchBambuddyUrl);
-    lv_obj_set_style_text_color(ui_amsUrlInput, lv_color_hex(UI_AMS_TEXT), LV_PART_MAIN);
-    lv_obj_set_style_text_font(ui_amsUrlInput, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_add_style(ui_amsUrlInput, &ui_amsStyleText, 0);
     lv_obj_add_event_cb(ui_amsUrlInput, ui_amsEditor_onSourceInputClicked, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *keyLabel = ui_amsEditor_createLabel(parent, "API KEY (OPTIONAL)", UI_AMS_MUTED);
@@ -1362,16 +1602,10 @@ static void ui_amsEditor_buildSource(lv_obj_t *parent)
     lv_textarea_set_one_line(ui_amsKeyInput, true);
     lv_textarea_set_max_length(ui_amsKeyInput, sizeof(xTouchConfig.xTouchBambuddyApiKey) - 1);
     lv_textarea_set_text(ui_amsKeyInput, xTouchConfig.xTouchBambuddyApiKey);
-    lv_obj_set_style_text_color(ui_amsKeyInput, lv_color_hex(UI_AMS_TEXT), LV_PART_MAIN);
-    lv_obj_set_style_text_font(ui_amsKeyInput, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_add_style(ui_amsKeyInput, &ui_amsStyleText, 0);
     lv_obj_add_event_cb(ui_amsKeyInput, ui_amsEditor_onSourceInputClicked, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *actions = lv_obj_create(parent);
-    lv_obj_set_size(actions, 300, 30);
-    lv_obj_set_style_bg_opa(actions, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(actions, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(actions, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(actions, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *actions = ui_amsEditor_createBox(parent, 300, 30);
 
     lv_obj_t *save = ui_amsEditor_createButton(actions, "SAVE", 90, 28, ui_amsEditor_onSourceSaveClicked, NULL);
     lv_obj_set_pos(save, 0, 0);
@@ -1392,10 +1626,15 @@ static void ui_amsEditor_rebuild(void)
 
     lv_obj_clean(ui_amsContent);
 
-    // The keyboard belongs to the source view only.
+    // The keyboard is only there when the user has to type something. When
+    // the view changes, the keyboard goes away, so the memory it takes is
+    // free for the screen that is being built.
     if (ui_amsKeyboard != NULL && ui_amsView != UI_AMS_VIEW_SOURCE && ui_amsView != UI_AMS_VIEW_STATUS)
     {
-        lv_obj_add_flag(ui_amsKeyboard, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_del(ui_amsKeyboard);
+        ui_amsKeyboard = NULL;
+        ui_amsUrlInput = NULL;
+        ui_amsKeyInput = NULL;
     }
 
     // While a keyboard is up, the fields keep to the upper half of the screen.
@@ -1436,21 +1675,16 @@ void ui_amsEditor_open(void)
 {
     ui_amsEditor_close();
 
+    ui_amsEditor_initStyles();
+
     ui_amsOverlay = lv_obj_create(lv_layer_top());
     lv_obj_set_size(ui_amsOverlay, 320, 240);
     lv_obj_center(ui_amsOverlay);
-    lv_obj_set_style_bg_color(ui_amsOverlay, lv_color_hex(UI_AMS_BG), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(ui_amsOverlay, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(ui_amsOverlay, 0, LV_PART_MAIN);
-    lv_obj_set_style_radius(ui_amsOverlay, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(ui_amsOverlay, 4, LV_PART_MAIN);
+    lv_obj_add_style(ui_amsOverlay, &ui_amsStyleOverlay, 0);
     lv_obj_clear_flag(ui_amsOverlay, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(ui_amsOverlay, LV_OBJ_FLAG_CLICKABLE);
 
-    lv_obj_t *title = lv_label_create(ui_amsOverlay);
-    lv_label_set_text(title, "AMS FILAMENT");
-    lv_obj_set_style_text_color(title, lv_color_hex(UI_AMS_TEXT), LV_PART_MAIN);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_t *title = ui_amsEditor_createLabel(ui_amsOverlay, "AMS FILAMENT", UI_AMS_TEXT);
     lv_obj_set_pos(title, 6, 2);
 
     lv_obj_t *source = ui_amsEditor_createButton(ui_amsOverlay, "SRC", 34, 22, ui_amsEditor_onSourceClicked, NULL);
@@ -1464,21 +1698,14 @@ void ui_amsEditor_open(void)
     ui_amsContent = lv_obj_create(ui_amsOverlay);
     lv_obj_set_size(ui_amsContent, 308, 202);
     lv_obj_set_pos(ui_amsContent, 4, 28);
-    lv_obj_set_style_bg_opa(ui_amsContent, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(ui_amsContent, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(ui_amsContent, 0, LV_PART_MAIN);
-    lv_obj_set_flex_flow(ui_amsContent, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(ui_amsContent, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_add_style(ui_amsContent, &ui_amsStylePlain, 0);
+    lv_obj_add_style(ui_amsContent, &ui_amsStyleColumn, 0);
     lv_obj_set_scroll_dir(ui_amsContent, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(ui_amsContent, LV_SCROLLBAR_MODE_OFF);
 
     // Keyboard for the source address. It stays hidden until a field is
     // touched, and sits over the lower half of the screen while it is up.
-    ui_amsKeyboard = lv_keyboard_create(ui_amsOverlay);
-    lv_obj_set_size(ui_amsKeyboard, 320, 112);
-    lv_obj_set_pos(ui_amsKeyboard, 0, 128);
-    lv_obj_set_style_bg_color(ui_amsKeyboard, lv_color_hex(0x3a3a3c), LV_PART_MAIN);
-    lv_obj_add_flag(ui_amsKeyboard, LV_OBJ_FLAG_HIDDEN);
+    ui_amsKeyboard = NULL;
 
     ui_amsView = UI_AMS_VIEW_MANAGER;
     ui_amsUnit = 0;
@@ -1498,4 +1725,7 @@ void ui_amsEditor_close(void)
         ui_amsUrlInput = NULL;
         ui_amsKeyInput = NULL;
     }
+
+    // The styles of the editor are only of use while it is open.
+    ui_amsEditor_freeStyles();
 }
