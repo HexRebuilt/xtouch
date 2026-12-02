@@ -49,7 +49,13 @@ static void harness_on_fault(int number, siginfo_t *info, void *context)
 
 void harness_watch_for_faults(void)
 {
-    static char stack[SIGSTKSZ * 4];
+    // The stack of the signal handler.
+    //
+    // The size of the stack of a signal is not the same on every system,
+    // and on the newer systems it is not even a number the compiler knows.
+    // A stack of a fixed size is used instead, so the harness builds
+    // everywhere.
+    static char stack[64 * 1024];
     stack_t alternate;
 
     alternate.ss_sp = stack;
