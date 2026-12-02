@@ -103,10 +103,17 @@ The choice between USB and the JST 1.25 4-pin connector depends on your preferen
 - **Temperature Monitoring**: Real-time display of nozzle, bed, and chamber temperatures.
 - **Printing Control**: Full control over your print job, including the ability to change print speed during printing.
 - **Precise Control**: Control your printer's XYZ position with adjustable head movement steps (1mm and 10mm).
-- **Filament Handling**: Load, unload, extrude, and retract filament (Note: Filament handling available only for printers without AMS initially).
+- **Filament Handling**: Load, unload, extrude, and retract filament.
+- **The material of the AMS**: The screen of the filament shows every unit of the AMS and every slot of it. The material of a slot is chosen out of the presets of the firmware, out of the spools of the user (the inventory of the Bambu Cloud account or of a Bambuddy instance) or out of a material of the user's own.
+- **Where the status comes from**: The screen always sends its commands to the printer itself. The state it shows can come from the printer, from a Home Assistant feed of the user (MQTT), from a Bambuddy instance (MQTT or HTTPS) or from the Bambu Cloud.
+- **The Bambu Cloud**: The account of the user gives the screen its printers and the spools of the user, so the screen can be paired with a printer without typing the code of the printer by hand. The account is filled in on the phone, in the page of the setup.
+- **No SD card**: Everything the screen needs lives in its own memory. The passwords of the screen live in the NVS of the chip, not in the files of the screen.
 - **Switch Between Printers**: With a single xtouch screen, you can seamlessly switch between different printers. The access code for linked printers is saved for future use, making it convenient to switch printer connections.
 - **Customizable Settings**: Access a wide range of LCD and printer-related settings.
 - **OTA Updates**: Enable over-the-air updates for firmware enhancements.
+
+The list of what to do with a screen in your hand, in the order of the first
+boot, is in [docs/BRING-UP.md](docs/BRING-UP.md).
 
 ## Installation
 
@@ -158,11 +165,16 @@ On the page:
 
 - type the **name** and the **password** of your own network,
 - type the **address**, the **access code** and the **serial number** of your printer (the address of the printer is optional: the screen can find it by itself),
+- fill in the **account of the Bambu Cloud** if you have one: the region, the email, the password and the printer of the account. The screen then pairs with that printer by itself and knows the spools of the account,
 - press **Save and restart**.
+
+The passwords of the screen are never shown again: an empty field keeps the
+password the screen knows. They live in the NVS of the chip, not in the files
+of the screen.
 
 The screen restarts, joins your network and is ready.
 
-Nothing is sent to any cloud account, and no browser extension is needed.
+Nothing is sent to any cloud account unless you fill in an account, and no browser extension is needed.
 
 ---
 
@@ -192,7 +204,10 @@ This screen provides essential controls for managing your printer:
 
 ### Filament Screen
 
-- **Filament Handling**: Load, unload, extrude, and retract filament (Note: Filament handling available only for printers without AMS initially).
+- **Filament Handling**: Load, unload, extrude, and retract filament.
+- **The AMS**: Every unit of the AMS and every slot of it is shown with the kind of the material in it. Tapping a slot opens the editor of the slot, where the material is chosen.
+- **The material**: The editor offers the presets of the firmware, the spools of the user (the inventory of the Bambu Cloud account or of a Bambuddy instance) and a material of the user's own. The spools of the user come first.
+- **The source of the material**: The row `SRC` of the editor sets where the spools of the user come from; the row `STS` sets where the state of the printer comes from.
 
 ### Settings Screen
 
@@ -208,6 +223,7 @@ This screen provides essential controls for managing your printer:
 - **AUX FAN**: Enable the auxiliary fan for printers that initially lack it.
 - **CHAMBER Temp**: Enable chamber temperature monitoring for printers without it.
 - **OTA Update**: Enable OTA upgrades for firmware updates.
+- **CLOUD**: The printer of the Bambu Cloud account the screen watches. Touching it makes the screen open its own network again and show the address of the setup page: join that network with the phone and open the page, where the account and the printer are chosen — and where the printer of the account can be forgotten.
 
 ## OTA Update Procedure
 

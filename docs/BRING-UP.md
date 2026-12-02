@@ -138,7 +138,9 @@ The account is filled in in the portal, not on the small screen.
   device pairs with the printer that is chosen.
 
 **What to look at.** The settings of the device show the printer of the
-account. The name of the printer wraps when it is long.
+account. The name of the printer wraps when it is long. Touching that row
+makes the device open its own network again and show the address of the
+portal, so the account and the printer can be changed from the phone.
 
 **What to look for in the log:**
 
