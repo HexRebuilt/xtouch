@@ -660,6 +660,10 @@ lv_obj_t *ui_settingsComponent_create(lv_obj_t *comp_parent)
     {
         lv_label_set_text(cui_cloudButton, LV_SYMBOL_UPLOAD " No printer in the account");
     }
+
+    // The name of the printer can be longer than the row. The name goes on
+    // the next line then.
+    lv_label_set_long_mode(cui_cloudButton, LV_LABEL_LONG_WRAP);
     lv_obj_add_flag(cui_cloudButton, LV_OBJ_FLAG_CLICKABLE);    /// Flags
     lv_obj_clear_flag(cui_cloudButton, LV_OBJ_FLAG_SCROLLABLE); /// Flags
     lv_obj_set_scrollbar_mode(cui_cloudButton, LV_SCROLLBAR_MODE_OFF);

@@ -74,6 +74,12 @@ extern "C" {
     extern const char *harnessProvisionSsid;
     extern const char *harnessProvisionPassword;
 
+    // The printer of the account of the user, which the tests set. The
+    // harness has no cloud, so the test tells the device whether it is
+    // paired with a printer or not.
+    extern bool harnessCloudPaired;
+    extern char harnessCloudName[64];
+
     // The screen of the provisioning portal. The header of the screen is not
     // used here, because it carries the whole user interface with it.
     void ui_provision_open(bool closable);

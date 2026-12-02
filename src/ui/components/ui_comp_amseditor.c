@@ -1296,6 +1296,10 @@ static void ui_amsEditor_buildStatus(lv_obj_t *parent)
         lv_obj_set_width(account, 300);
         lv_obj_set_style_text_align(account, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
 
+        // The name of the printer can be longer than the screen. The text
+        // goes on the next line then.
+        lv_label_set_long_mode(account, LV_LABEL_LONG_WRAP);
+
         if (xtouch_cloud_paired())
         {
             lv_label_set_text_fmt(account, "PRINTER: %s", xtouch_cloud_paired_name());

@@ -16,6 +16,8 @@
 #include <string.h>
 
 #include "harness.h"
+#include "xtouch/types.h"
+#include "xtouch/datasource.h"
 
 
 // The code of the network is made by the same library the device uses, so
@@ -179,6 +181,26 @@ static lv_obj_t *findByText(lv_obj_t *parent, const char *text)
     }
 
     return NULL;
+}
+
+// Presses the button that carries the given text, the way the user presses it.
+//
+// The text of a button of this user interface sits in a label inside the
+// button, so the press belongs to the parent of the label. A press on the
+// label itself would go nowhere.
+static void pressButton(lv_obj_t *parent, const char *text)
+{
+    lv_obj_t *label = findByText(parent, text);
+
+    if (label == NULL)
+    {
+        return;
+    }
+
+    lv_obj_t *button = lv_obj_get_parent(label);
+
+    lv_event_send(button != NULL ? button : label, LV_EVENT_CLICKED, NULL);
+    lv_timer_handler();
 }
 
 // Whether the object can really be seen.
@@ -1497,6 +1519,192 @@ static void test_without_a_network(void)
     ui_provision_close();
 }
 
+// The account of the user, and the printer the device watches.
+//
+// The account is set in the portal, so the screen of the settings only shows
+// which printer the device watches. Without an account there is nothing to
+// show, and the row is not there at all.
+static void test_the_cloud_of_the_device(void)
+{
+    printf("the cloud of the device\n");
+
+    // Without an account the row of the cloud is not on the screen.
+    ui_homeScreen = lv_obj_create(NULL);
+    lv_obj_del(ui_homeScreen);
+
+    ui_settingsScreen_screen_init();
+    lv_disp_load_scr(ui_settingsScreen);
+    lv_timer_handler();
+
+    lv_obj_t *hidden = findByText(ui_settingsScreen, "No printer in the account");
+    check(hidden == NULL || !isReallyVisible(hidden),
+          "the row of the cloud is not shown without an account");
+
+    // With an account the row shows the printer the device watches.
+    strcpy(xTouchConfig.xTouchCloudEmail, "user@example.org");
+    harnessCloudPaired = true;
+    strcpy(harnessCloudName, "Printer of the user");
+
+    forgetScreen(&ui_settingsScreen);
+
+    ui_settingsScreen_screen_init();
+    lv_disp_load_scr(ui_settingsScreen);
+    lv_timer_handler();
+
+    lv_obj_t *paired = findByText(ui_settingsScreen, "Printer of the user");
+    check(paired != NULL && isReallyVisible(paired),
+          "the settings screen shows the printer of the account");
+
+    // The text of the row has to fit in the row: a name that is too long
+    // goes on the next line, not over the edge of the screen. The row is at
+    // the bottom of the list of the settings, so the user scrolls to it.
+    strcpy(harnessCloudName, "A printer with a very long name indeed");
+
+    forgetScreen(&ui_settingsScreen);
+
+    ui_settingsScreen_screen_init();
+    lv_disp_load_scr(ui_settingsScreen);
+    lv_timer_handler();
+
+    lv_obj_t *longName = findByText(ui_settingsScreen, "A printer with a very long name indeed");
+    check(longName != NULL, "the long name of the printer is on the screen");
+
+    if (longName != NULL)
+    {
+        // The row is the last one of the list, so it is under the edge of
+        // the screen until the user scrolls down. The scroll of the list is
+        // moved so that the row comes into view.
+        lv_obj_scroll_to_view_recursive(longName, LV_ANIM_OFF);
+        lv_timer_handler();
+
+        lv_area_t area;
+        areaOf(longName, &area);
+
+        check(area.x1 >= 0 && area.x2 < 320,
+              "the name of the printer is on the screen from left to right");
+        check(area.y1 >= 0 && area.y2 < 240,
+              "the name of the printer is on the screen from top to bottom");
+    }
+
+    lv_refr_now(lv_disp_get_default());
+    harness_save("test/host/ui/out/settings-cloud-row.ppm");
+
+    // The device is put back the way it was, so the other tests are not
+    // troubled by the account.
+    xTouchConfig.xTouchCloudEmail[0] = '\0';
+    harnessCloudPaired = false;
+    harnessCloudName[0] = '\0';
+
+    forgetScreen(&ui_settingsScreen);
+}
+
+// The choice of the source of the status.
+//
+// Five sources have to fit on the screen of 2.8 inches: the printer itself,
+// Bambuddy over MQTT, Bambuddy over REST, a Home Assistant feed and the
+// Bambu Cloud. The choice is in the editor of the AMS, under STS.
+static void test_the_choice_of_the_source(void)
+{
+    printf("the choice of the source of the status\n");
+
+    ui_homeScreen = lv_obj_create(NULL);
+    lv_obj_del(ui_homeScreen);
+
+    ui_filamentScreen_screen_init();
+    lv_disp_load_scr(ui_filamentScreen);
+    lv_timer_handler();
+
+    ui_amsEditor_open();
+    lv_timer_handler();
+
+    // The editor of the AMS is on the top layer of the screen, so that is
+    // where the button of the source is.
+    lv_obj_t *status = findByText(lv_layer_top(), "STS");
+    check(status != NULL, "the editor of the AMS has the button of the source");
+
+    // The button is pressed, the way the user presses it.
+    pressButton(lv_layer_top(), "STS");
+
+    // All five sources are offered.
+    const char *names[] = {"PRINTER", "BAM MQTT", "BAM REST", "HA MQTT", "CLOUD"};
+
+    for (int i = 0; i < 5; i++)
+    {
+        lv_obj_t *chip = findByText(lv_layer_top(), names[i]);
+        check(chip != NULL && isReallyVisible(chip), "the source is offered");
+
+        if (chip != NULL)
+        {
+            lv_area_t area;
+            areaOf(chip, &area);
+
+            check(area.x1 >= 0 && area.x2 < 320,
+                  "the source is on the screen from left to right");
+            check(area.y1 >= 0 && area.y2 < 240,
+                  "the source is on the screen from top to bottom");
+        }
+    }
+
+    // The cloud is chosen: the account and the printer are not typed on the
+    // small screen, so the screen says where that happens.
+    xTouchConfig.xTouchDataSource = XTOUCH_DATASOURCE_BAMBU_CLOUD;
+
+    pressButton(lv_layer_top(), "STS");
+
+    lv_obj_t *hint = findByText(lv_layer_top(), "NO PRINTER IN THE ACCOUNT");
+    check(hint != NULL && isReallyVisible(hint),
+          "the screen says that the printer of the account is not set");
+
+    // With a printer of the account the screen names it.
+    harnessCloudPaired = true;
+    strcpy(harnessCloudName, "Printer of the user");
+
+    pressButton(lv_layer_top(), "STS");
+
+    lv_obj_t *named = findByText(lv_layer_top(), "PRINTER: Printer of the user");
+    check(named != NULL && isReallyVisible(named),
+          "the screen names the printer of the account");
+
+    // The name of the printer can be longer than the screen: the text goes
+    // on the next line then.
+    strcpy(harnessCloudName, "A printer with a very long name indeed");
+
+    pressButton(lv_layer_top(), "STS");
+
+    lv_obj_t *longName = findByText(lv_layer_top(), "A printer with a very long name indeed");
+    check(longName != NULL && isReallyVisible(longName),
+          "the long name of the printer is on the screen");
+
+    if (longName != NULL)
+    {
+        // The name takes two lines then, so the list of the editor is
+        // scrolled down a little to show it whole.
+        lv_obj_scroll_to_view_recursive(longName, LV_ANIM_OFF);
+        lv_timer_handler();
+
+        lv_area_t area;
+        areaOf(longName, &area);
+
+        check(area.x1 >= 0 && area.x2 < 320,
+              "the long name is on the screen from left to right");
+        check(area.y1 >= 0 && area.y2 < 240,
+              "the long name is on the screen from top to bottom");
+    }
+
+    lv_refr_now(lv_disp_get_default());
+    harness_save("test/host/ui/out/ams-status-cloud.ppm");
+
+    // The device is put back the way it was.
+    xTouchConfig.xTouchDataSource = XTOUCH_DATASOURCE_PRINTER;
+    harnessCloudPaired = false;
+    harnessCloudName[0] = '\0';
+
+    ui_amsEditor_close();
+    lv_timer_handler();
+
+    forgetScreen(&ui_filamentScreen);
+}
+
 int main(int argc, char **argv)
 {
     // The output has to appear at once, so a crash does not swallow it.
@@ -1528,6 +1736,8 @@ int main(int argc, char **argv)
     test_the_screen();
     test_the_states();
     test_over_the_settings_screen();
+    test_the_cloud_of_the_device();
+    test_the_choice_of_the_source();
     test_the_portal_at_the_start_of_the_device();
     test_when_the_memory_is_full();
     test_a_long_name();

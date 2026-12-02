@@ -188,10 +188,12 @@ void xtouch_datasource_save_config(void) {}
 
 // The printer of the account of the user.
 //
-// The harness has no cloud, so the device is never paired with a printer.
-// The row of the settings screen shows that there is no printer, which is
-// the state a device without an account is in.
-bool xtouch_cloud_paired(void) { return false; }
-const char *xtouch_cloud_paired_name(void) { return ""; }
+// The harness has no cloud, so the test tells the device whether it is
+// paired with a printer. Without an account the device is never paired.
+bool harnessCloudPaired = false;
+char harnessCloudName[64] = "";
+
+bool xtouch_cloud_paired(void) { return harnessCloudPaired; }
+const char *xtouch_cloud_paired_name(void) { return harnessCloudName; }
 
 } // extern "C"
