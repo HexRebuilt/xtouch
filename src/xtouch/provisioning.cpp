@@ -28,6 +28,7 @@
 #include "xtouch/datasource.h"
 #include "xtouch/filesystem.h"
 #include "xtouch/paths.h"
+#include "xtouch/secrets.h"
 #include "xtouch/debug.h"
 
 // The non-volatile storage of the provisioning material lives in its own
@@ -341,6 +342,10 @@ static void provision_current_fields(XTouchFormFields &fields)
 
     xtouch_form_read_config(document, fields);
 
+    // The secrets are not in the file: they are in the store of the
+    // secrets, so the page of the portal knows them.
+    xtouch_secret_give_to_fields(fields);
+
     // The passwords stay out of the page.
     fields.password[0] = '\0';
     fields.cloudPassword[0] = '\0';
@@ -372,6 +377,12 @@ static bool provision_save_config(XTouchFormFields &fields)
     }
 
     xtouch_form_build_config(fields, document);
+
+    // The secrets go into the store of the secrets and leave the file: a
+    // file of the filesystem can be read by a program that gets hold of
+    // the flash of the device. A secret that cannot be stored stays in the
+    // document, so a device with a broken store still reaches its printer.
+    xtouch_secret_take_from_config(document);
 
     file = LittleFS.open(xtouch_paths_config, FILE_WRITE);
 

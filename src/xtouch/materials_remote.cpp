@@ -9,6 +9,7 @@
 #include "types.h"
 #include "filesystem.h"
 #include "paths.h"
+#include "secrets.h"
 
 extern "C" int xtouch_materials_refresh_remote(void)
 {
@@ -47,6 +48,11 @@ extern "C" void xtouch_materials_set_source(const char *url, const char *key)
     // updated and written back.
     DynamicJsonDocument settings = xtouch_filesystem_readJson(LittleFS, xtouch_paths_settings, false, 2048);
     settings["bambuddyUrl"] = xTouchConfig.xTouchBambuddyUrl;
-    settings["bambuddyKey"] = xTouchConfig.xTouchBambuddyApiKey;
+
+    // The key of Bambuddy is a secret: it goes into the store of the
+    // secrets and not into the file. A key that cannot be stored stays in
+    // the file, so a device with a broken store still reaches its source.
+    xtouch_secret_put_in_settings(settings, XTOUCH_SECRET_BAMBU_KEY, xTouchConfig.xTouchBambuddyApiKey);
+
     xtouch_filesystem_writeJson(LittleFS, xtouch_paths_settings, settings);
 }

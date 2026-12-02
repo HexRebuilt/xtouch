@@ -555,6 +555,38 @@ address where the device looks for its updates are the same.
    NVS.
 4. Klipper: **in scope, Phase 6** (Moonraker), `full` build only.
 
+### The secrets of the device — **done**
+
+The passwords of the device are not in the files of the device any more: they
+live in the NVS of the chip.
+
+| Secret | Where it was | Where it is now |
+|---|---|---|
+| The password of the network | `/xtouch.json` | NVS, group `device` |
+| The code of the printer | `/xtouch.json`, `/xtouch/printers.json`, `/xtouch/pair.json` | NVS, group `device` and group `printers` |
+| The password of the account | `/xtouch.json` | NVS, group `device` |
+| The key of Bambuddy | `/xtouch/settings.json` | NVS, group `device` |
+| The password of the broker | `/xtouch/settings.json` | NVS, group `device` |
+
+- `secrets.h` — the names of the secrets and what happens to them. Free of
+  Arduino, so the native test checks it.
+- `secrets.cpp` — the store of the device: the NVS of the chip.
+- A device that was set up with an older firmware keeps its passwords in its
+  files until the first boot with this firmware; the first boot moves them
+  to the NVS and writes the files again without them.
+- **A secret that cannot be stored stays in the file it came from.** A device
+  with a broken NVS still reaches its printer: the device never loses its
+  printer because of this.
+- The NVS is not encrypted without the encryption of the flash, so this is a
+  step and not a wall.
+
+### The first hands-on test
+
+The list of what to do with a device in a hand, in the order of the first
+boot, is in [BRING-UP.md](BRING-UP.md): the access point of the device, the
+portal, the account of the cloud, the source of the status, the material of
+the AMS, the secrets and the corners of the small screen.
+
 ### Immediate execution order
 
 Phase 1 (storage foundation + SD removal) starts now. Phase 1 must keep a green

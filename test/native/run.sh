@@ -67,6 +67,18 @@ g++ -std=c++14 -O1 -Wall \
 
 "$OUT/provision_test"
 
+# The secrets of the device live in the store of the secrets and not in the
+# files of the device. The test has a store of its own.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$ARDUINO_JSON" \
+    -DARDUINOJSON_ENABLE_STD_STRING=0 \
+    -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 \
+    "$ROOT/test/native/secrets_test.cpp" \
+    -o "$OUT/secrets_test"
+
+"$OUT/secrets_test"
+
 g++ -std=c++14 -O1 -Wall \
     -I"$ROOT/src" \
     -I"$ARDUINO_JSON" \

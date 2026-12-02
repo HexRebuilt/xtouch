@@ -19,6 +19,7 @@
 #include "filesystem.h"
 #include "materials.h"
 #include "paths.h"
+#include "secrets.h"
 #include "types.h"
 #include "bbl-certs.h"
 
@@ -256,8 +257,20 @@ static void cloud_save_devices(const XTouchCloudDevice *devices, int count)
         entry["id"] = printer.id;
         entry["name"] = printer.name;
         entry["model"] = printer.model;
-        entry["accessCode"] = printer.accessCode;
         entry["online"] = printer.online;
+
+        // The code of the printer is a secret: it goes into the store of
+        // the secrets and not into the file. A code that cannot be stored
+        // stays in the file, so a device with a broken store still reaches
+        // its printer.
+        if (printer.accessCode[0] == '\0')
+        {
+            xtouch_printer_secret_forget(printer.id);
+        }
+        else if (!xtouch_printer_secret_store(printer.id, printer.accessCode))
+        {
+            entry["accessCode"] = printer.accessCode;
+        }
     }
 
     xtouch_filesystem_writeJson(LittleFS, xtouch_paths_printers, doc);
@@ -306,8 +319,15 @@ int xtouch_cloud_cached_devices(XTouchCloudDevice *out, int max)
         xtouch_cloud_copy(printer->id, sizeof(printer->id), id);
         xtouch_cloud_copy(printer->name, sizeof(printer->name), entry["name"].as<const char *>());
         xtouch_cloud_copy(printer->model, sizeof(printer->model), entry["model"].as<const char *>());
-        xtouch_cloud_copy(printer->accessCode, sizeof(printer->accessCode), entry["accessCode"].as<const char *>());
         printer->online = entry["online"] | false;
+
+        // The code of the printer comes from the store of the secrets. A
+        // device that could not write to its store still has the code in
+        // the file.
+        if (!xtouch_printer_secret_load(printer->id, printer->accessCode, sizeof(printer->accessCode)))
+        {
+            xtouch_cloud_copy(printer->accessCode, sizeof(printer->accessCode), entry["accessCode"].as<const char *>());
+        }
 
         count++;
     }
@@ -426,7 +446,18 @@ bool xtouch_cloud_pair(const XTouchCloudDevice *device)
     doc["id"] = printer.id;
     doc["name"] = printer.name;
     doc["model"] = printer.model;
-    doc["accessCode"] = printer.accessCode;
+
+    // The code of the printer is a secret: it goes into the store of the
+    // secrets and not into the file. A code that cannot be stored stays in
+    // the file, so a device with a broken store still reaches its printer.
+    if (printer.accessCode[0] == '\0')
+    {
+        xtouch_printer_secret_forget(printer.id);
+    }
+    else if (!xtouch_printer_secret_store(printer.id, printer.accessCode))
+    {
+        doc["accessCode"] = printer.accessCode;
+    }
 
     xtouch_filesystem_writeJson(LittleFS, xtouch_paths_pair, doc);
 

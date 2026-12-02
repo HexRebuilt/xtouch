@@ -1,0 +1,357 @@
+# Bringing the device up — the checklist for the first hands-on test
+
+Everything in this list was checked on the host before the device was in a
+hand: the tests of the framework, the tests of the parsers, the harness of the
+screen and the builds of the firmware. What is left is the part that only a
+real device can show: the glass, the touch, the radio and the printer.
+
+The list is in the order of the first boot. Every step says what to do, what
+to look at and what to do when it does not work.
+
+---
+
+## 0. What to put on the device
+
+Two builds are made. They hold the same program; they differ in the way the
+device updates itself.
+
+| Build | Program | Update | Use it when |
+|---|---|---|---|
+| `xtouch28-ota` | 1.875 MB in each of two places | The device updates itself over the air | The normal case |
+| `xtouch28-full` | 3 MB in one place | The device is flashed over USB | A feature does not fit in the small build |
+
+The files are in `dist/<build>/`:
+
+- `webusb/` — the page that flashes the device over USB from a browser
+  (ESP Web Tools). The build publishes it on the address of the page of the
+  project.
+- `ota/` — the program of the device and the list of the updates.
+- `fw/` — the plain `.bin` for `esptool`.
+
+The device that is already on the printer can be flashed over USB:
+
+```sh
+pio run -e xtouch28-ota -t upload
+```
+
+The first flash of a device with a blank chip needs the offsets of the
+partition table and the bootloader: the `webusb` folder has them
+(`partitions.bin`, `bootloader.bin`).
+
+**Before the first boot:** the device must have no configuration media in it.
+The device looks for its configuration on the flash; a device that was set up
+before keeps what it knows. To start over, erase the flash:
+
+```sh
+esptool.py --chip esp32 erase_flash
+```
+
+---
+
+## 1. The first boot: the access point of the device
+
+The device has no network, so it opens one of its own.
+
+**What to look at.** The screen of the introduction turns into the screen of
+the setup of the device:
+
+- `NETWORK` — the name of the network of the device (`XTouch-` and the
+  first eight characters of the address of the chip, e.g. `XTouch-A1B2C3D4`),
+- `PASSWORD` — the password of that network,
+- `THEN OPEN` — the address of the device on its own network (`192.168.4.1`),
+- the address of the portal (`https://192.168.4.1/`), written out so it can
+  be copied,
+- a **QR code with the network of the device and its password**. The code is
+  the usual `WIFI:` code of a phone, so scanning it joins the phone to the
+  network of the device. It does **not** open the portal: the address of the
+  portal is on the screen.
+
+**What to do.** Scan the code with the camera of the phone (or type the
+network and the password by hand), join the network of the device and open
+the address of the portal. The browser warns that the certificate of the
+device is not trusted — the device made the certificate for itself, so it
+cannot be anything else. Go on.
+
+**What to look for.** The page of the portal opens with:
+
+- the field of the network of the user, empty or filled in with the network
+  the device knows,
+- the field of the password of the network — **always empty**, the device
+  never shows it again,
+- the field of the host of the printer, the field of the code of the printer,
+  the field of the serial and the field of the model,
+- the account of the cloud: the region, the email, the password (always
+  empty) and the list of the printers of the account,
+- a button to forget the printer of the account.
+
+**When it does not work.** The QR code is the network of the device and its
+password, so scanning it joins the phone to the network of the device. The
+address of the portal is on the screen under `THEN OPEN`; open that address
+in the browser of the phone. If the phone cannot join the network, check the
+password on the screen: it is written with the name of the device and it
+does not change from one boot to the next.
+
+---
+
+## 2. The network and the printer
+
+Fill in the network and the printer and press save.
+
+- The **network** is the name of the network of the user and its password.
+  A network without a password is fine: leave the field empty.
+- The **printer** is the printer of the user on the local network: the host
+  (the address of the printer or the name of it), the code of the printer
+  (eight characters, on the back of the printer or in the Bambu Studio) and
+  the serial and the model (both are filled in for the printers of the
+  cloud).
+
+**What to look for.** The device restarts itself after the save and comes
+up on the network. The screen of the home shows the printer.
+
+**What to look for in the log** (115200 baud):
+
+```
+[XTOUCH][CONNECTION] Connected to the WiFi network with IP: 192.168.x.x
+```
+
+**When it does not work.**
+
+- "No such network": the name of the network is not the name of the network.
+  A network on a band of 5 GHz is not seen by the device: the network has to
+  be on 2.4 GHz.
+- The device connects but the printer stays empty: the host of the printer is
+  not the address of the printer, or the printer is on another network.
+- The screen of the home shows the printer but nothing changes: the code of
+  the printer is wrong. The device asks the printer over MQTT with the code.
+
+---
+
+## 3. The account of the cloud (the Bambu Cloud)
+
+The account is filled in in the portal, not on the small screen.
+
+- **The region**: `world` for the accounts outside China, `china` for the
+  accounts of China. The accounts of China live on another address of the
+  cloud.
+- **The email** and the **password** of the account.
+- **The printer of the account**: a list of the printers of the account. The
+  device pairs with the printer that is chosen.
+
+**What to look at.** The settings of the device show the printer of the
+account. The name of the printer wraps when it is long.
+
+**What to look for in the log:**
+
+```
+[XTouch][Cloud] Signed in as <the name of the user>
+[XTouch][Provision] Paired with <the name of the printer>
+```
+
+**When it does not work.**
+
+- "The password is wrong": the password of the account is not the password of
+  the account. The cloud asks for a code by mail for some accounts; the
+  device cannot answer that, so the password has to be used.
+- "The account asks for a second factor": the cloud wants a second factor
+  that the device cannot give. The device has to work with the printer on
+  the local network instead.
+- The list of the printers is empty: the account has no printer, or the
+  device has not asked the cloud yet. Open the portal again after a minute.
+
+---
+
+## 4. The status of the printer: where it comes from
+
+The device always sends its commands to the printer itself, over the MQTT of
+the printer. The **source of the status** is a different thing: it decides
+where the device reads the state of the printer from.
+
+| Chip | Source | What it is |
+|---|---|---|
+| `PRINTER` | The printer | The printer tells the device itself over its own MQTT |
+| `BAM MQTT` | Bambuddy over MQTT | A Bambuddy instance of the user that publishes the status |
+| `BAM REST` | Bambuddy over HTTPS | A Bambuddy instance of the user that is asked |
+| `HA MQTT` | Home Assistant | An MQTT feed of the user, with a topic of the user's own |
+| `CLOUD` | Bambu Cloud | The status the cloud publishes for the printer of the account |
+
+**What to look at.** The source of the status is chosen in the editor of the
+AMS: the row `STS` at the top of the editor opens the row of the sources
+(`PRINTER`, `BAM MQTT`, `BAM REST`, `HA MQTT`, `CLOUD`). The fields of the
+source are in the same editor:
+
+| Source | The fields |
+|---|---|
+| `BAM MQTT` | `BROKER`, `PORT`, `PREFIX`, `SERIAL` |
+| `BAM REST` | `URL`, `KEY`, `SERIAL` |
+| `HA MQTT` | `BROKER`, `PORT`, `USER`, `PASS`, `TOPIC` |
+| `CLOUD` | none: the account and the printer are set in the portal |
+
+`TOPIC` is the exact topic of the status. It overrides the one the device
+would build itself, which is what a Home Assistant feed needs: the layout of
+that feed is the user's own.
+
+**When it does not work.** The status stays empty but the printer is
+reachable: the topic of the status is not the topic of the user. The topic
+of a Home Assistant feed is the one the user has given to the integration;
+the exact topic field overrides the one the device would build itself.
+
+---
+
+## 5. The material of the AMS
+
+The screen of the filament shows the units of the AMS and the slots of every
+unit. Open the editor of a slot to choose the material of the slot.
+
+**What to look at.**
+
+- The tiles show the number of the slot and the kind of the material on two
+  lines. A kind that does not fit is cut with `...` — that is on purpose, the
+  user sees that it is cut and not that it is wrong.
+- The list of the materials holds the **presets of the firmware** (the
+  generic materials of Bambu) and the **material of the user** (the inventory
+  of the Bambuddy or of the account of the cloud, depending on the source of
+  the material). The material of the user comes **before** the presets: the
+  user is looking for the spool that is on the shelf.
+- A **material of the user's own** (a name and a kind that the user types) is
+  made with the button `CUSTOM` at the foot of the list.
+- The row of the kinds of the material of the user's own is scrolled sideways.
+  The row of the filters of the list (`ALL`, `PLA`, `PETG`, ...) is scrolled
+  sideways as well.
+- A row of the list shows the name of the spool, the id of the filament, the
+  range of the temperatures and the number of spools the user has of that
+  material (`x2`). A name that does not fit is cut with `...`.
+
+**What to look for.** The kind of the material is the one the printer
+understands: `PLA` is `GFL99`, `PETG` is `GFG99`, `ABS` is `GFB99` and so on.
+A material of the user's own without an id of Bambu falls back to the
+generic id of its kind, so the printer always gets a material it knows.
+
+**The read-back.** The printer ignores the setting of a spool with an RFID
+tag, and the printer only tells what it has in the next status it pushes.
+To see whether the printer took the material:
+
+1. Open the editor of the slot, choose the material and save it. The device
+   publishes an `ams_filament_setting` command with the id of the material
+   (`tray_info_idx`), its kind (`tray_type`), its colour and the range of
+   the temperatures of the nozzle.
+2. Wait for the next status of the printer (the printer pushes its own state
+   every second or so; the device reconnects when nothing comes for 30 s).
+3. Look at the slot in the screen of the filament: the kind of the material
+   is the one the printer has, not the one that was chosen.
+
+The command itself is built in `src/xtouch/ams_command.hpp` and checked by
+`test/native/ams_parse_test.cpp`: a wrong `ams_id` or `slot_id` writes the
+filament of one slot into another, which is the kind of mistake that only
+shows up on the printer.
+
+**When it does not work.**
+
+- The printer does not take the material: the spool has an RFID tag. The
+  printer reads the tag itself and ignores what the device says.
+- The list of the materials is empty: the source of the material is not set,
+  or the account of the cloud is not signed in. The presets of the firmware
+  are always there.
+- The list of the materials runs out of memory: it does not any more. The
+  editor shares its styles with the rest of the editor and gives them back
+  when it closes. The memory of the worst case is measured by the harness of
+  the screen (`test/host/ui`).
+
+---
+
+## 6. The secrets of the device
+
+The passwords of the device are not in the files of the device: they live in
+the NVS of the chip.
+
+| Secret | Where it was | Where it is now |
+|---|---|---|
+| The password of the network | `/xtouch.json` | NVS, group `device` |
+| The code of the printer | `/xtouch.json`, `/xtouch/printers.json`, `/xtouch/pair.json` | NVS, group `device` and group `printers` |
+| The password of the account | `/xtouch.json` | NVS, group `device` |
+| The key of Bambuddy | `/xtouch/settings.json` | NVS, group `device` |
+| The password of the broker | `/xtouch/settings.json` | NVS, group `device` |
+
+**What to look at.** The proof that the secrets moved is the device itself:
+after the first boot with this firmware the device restarts, finds its
+network and its printer without asking anything, and the files of the device
+have no password in them any more.
+
+To look at the files, read the partition of the filesystem out of the flash
+and look for the passwords in it (LittleFS does not squeeze the text, so the
+names of the secrets are in there when they are there):
+
+```sh
+# The build with the update over the air: the filesystem is at 0x3D0000.
+esptool.py --chip esp32 read_flash 0x3D0000 0x20000 fs-ota.bin
+strings fs-ota.bin | grep -iE "pwd|accessCode|password|bambuddyKey"
+
+# The build without it: the filesystem is at 0x310000.
+esptool.py --chip esp32 read_flash 0x310000 0xE0000 fs-full.bin
+strings fs-full.bin | grep -iE "pwd|accessCode|password|bambuddyKey"
+```
+
+Nothing has to come out. The NVS of the chip is at `0x9000` in both builds;
+the secrets are there, in the group `device` and in the group `printers`.
+
+**A device that was set up with an older firmware** keeps its passwords in
+its files until the first boot with this firmware. The first boot moves them
+to the NVS and writes the files again without them.
+
+**When it does not work.** A device whose NVS cannot be written keeps its
+passwords in its files: it still reaches its printer, the passwords are just
+not out of reach of a program that gets hold of the flash. The NVS itself is
+not encrypted without the encryption of the flash, so this is a step and not
+a wall.
+
+---
+
+## 7. The corner cases of the screen
+
+The screen of the device is small: 240 by 320. These are the corners that
+were checked on the host and that the glass shows best.
+
+- **A long name of a network**: the field of the network of the portal has
+  room for the name and the code of the printer beside it. The name of the
+  printer of the account wraps on two lines instead of being cut.
+- **A long name of a material**: the name is cut with `...` in the tile of
+  the slot and in the editor.
+- **A lot of materials**: the list is scrolled. The pager of the list and the
+  button of a material of the user's own are on the screen, not below it.
+- **A lot of kinds of material**: the row of the kinds is scrolled sideways.
+- **Two units of the AMS**: the screen of the filament shows the units one
+  after the other.
+- **A printer that does not answer**: the screen of the home keeps the last
+  state it got. The device asks the printer again and reconnects when
+  nothing comes for 30 s.
+- **The editor that is opened and closed again**: the memory of the editor
+  goes back with it. The harness of the screen checks this: the screen of
+  the filament takes the same memory after fifty times opening the editor.
+
+---
+
+## 8. What to do when something goes wrong
+
+| What happened | What to do |
+|---|---|
+| The screen is blank | The device is not flashed. Flash it again over USB. |
+| The screen stays on the introduction | The device did not reach the network. It opens its own access point after the time of the configuration; join it and set the network up again. |
+| The portal does not open | The address of the portal is on the screen under `THEN OPEN`. The certificate of the device is its own: the browser warns about it. |
+| The device forgets the network | Erase the flash and set it up again. |
+| The device is on the wrong printer | Choose the printer in the portal, or fill the code of the printer in by hand. |
+| The status does not come | Check the source of the status and its fields in the editor of the AMS (the row `STS`). |
+| The firmware has to go back | Flash the build that was on the device before over USB. The settings and the secrets of the device stay in the flash. |
+
+---
+
+## 9. The tests that run before every build
+
+```sh
+./test/native/run.sh      # the parsers, the cloud, the form, the secrets
+./test/host/ui/run.sh     # the screens of the device, on the host
+./test/host/site/run.sh   # the page that flashes the device
+pio run -e xtouch28-ota   # the build with the update over the air
+pio run -e xtouch28-full  # the build without it
+```
+
+The harness of the screen writes the screens as pictures in
+`test/host/ui/out/`, so a screen can be looked at before it is on the glass.

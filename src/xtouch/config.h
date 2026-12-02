@@ -6,6 +6,7 @@
 #include "filesystem.h"
 #include "paths.h"
 #include "provision_form.hpp"
+#include "secrets.h"
 
 /*
 {
@@ -71,6 +72,22 @@ DynamicJsonDocument xtouch_load_config()
     xTouchConfig.xTouchCloudPassword[0] = '\0';
 
     xtouch_form_read_config(config, fields);
+
+    // The secrets of the device are not in the file: they are in the store
+    // of the secrets. A device that was set up with an older firmware has
+    // them in the file: they move to the store here, and the file is
+    // written again without them.
+    if (xtouch_secret_migrate_config(config) > 0)
+    {
+        xtouch_filesystem_writeJson(LittleFS, xtouch_paths_config, config);
+    }
+
+    // The secrets come from the store, so the device has them even when
+    // the file does not carry them any more. The document keeps them in
+    // memory, so the parts of the firmware that read the document find
+    // them.
+    xtouch_secret_give_to_fields(fields);
+    xtouch_secret_give_to_document(config);
 
     // The name of the printer is not part of the form of the portal: it is
     // only in the file of the configuration.

@@ -1,6 +1,8 @@
 #ifndef _XLCD_SETTINGS
 #define _XLCD_SETTINGS
 
+#include "xtouch/secrets.h"
+
 void xtouch_settings_save(bool onlyRoot = false)
 {
     // The document has to hold every setting, including the source
@@ -16,15 +18,20 @@ void xtouch_settings_save(bool onlyRoot = false)
     doc["auxFan"] = xTouchConfig.xTouchAuxFanEnabled;
     doc["chamberFan"] = xTouchConfig.xTouchChamberFanEnabled;
     doc["bambuddyUrl"] = xTouchConfig.xTouchBambuddyUrl;
-    doc["bambuddyKey"] = xTouchConfig.xTouchBambuddyApiKey;
     doc["dataSource"] = xTouchConfig.xTouchDataSource;
     doc["brokerHost"] = xTouchConfig.xTouchBrokerHost;
     doc["brokerPort"] = xTouchConfig.xTouchBrokerPort;
     doc["brokerUser"] = xTouchConfig.xTouchBrokerUser;
-    doc["brokerPassword"] = xTouchConfig.xTouchBrokerPassword;
     doc["topicPrefix"] = xTouchConfig.xTouchTopicPrefix;
     doc["remoteSerial"] = xTouchConfig.xTouchRemoteSerial;
     doc["statusTopic"] = xTouchConfig.xTouchStatusTopic;
+
+    // The key of Bambuddy and the password of the broker are secrets: they
+    // go into the store of the secrets and not into the file. A secret that
+    // cannot be stored stays in the file, so a device with a broken store
+    // still reaches its source.
+    xtouch_secret_put_in_settings(doc, XTOUCH_SECRET_BAMBU_KEY, xTouchConfig.xTouchBambuddyApiKey);
+    xtouch_secret_put_in_settings(doc, XTOUCH_SECRET_BROKER_PASSWORD, xTouchConfig.xTouchBrokerPassword);
 
     xtouch_filesystem_writeJson(LittleFS, xtouch_paths_settings, doc);
 }
@@ -79,10 +86,8 @@ void xtouch_settings_loadSettings()
         size_t size;
     } stringSettings[] = {
         {"bambuddyUrl", xTouchConfig.xTouchBambuddyUrl, sizeof(xTouchConfig.xTouchBambuddyUrl)},
-        {"bambuddyKey", xTouchConfig.xTouchBambuddyApiKey, sizeof(xTouchConfig.xTouchBambuddyApiKey)},
         {"brokerHost", xTouchConfig.xTouchBrokerHost, sizeof(xTouchConfig.xTouchBrokerHost)},
         {"brokerUser", xTouchConfig.xTouchBrokerUser, sizeof(xTouchConfig.xTouchBrokerUser)},
-        {"brokerPassword", xTouchConfig.xTouchBrokerPassword, sizeof(xTouchConfig.xTouchBrokerPassword)},
         {"topicPrefix", xTouchConfig.xTouchTopicPrefix, sizeof(xTouchConfig.xTouchTopicPrefix)},
         {"remoteSerial", xTouchConfig.xTouchRemoteSerial, sizeof(xTouchConfig.xTouchRemoteSerial)},
         {"statusTopic", xTouchConfig.xTouchStatusTopic, sizeof(xTouchConfig.xTouchStatusTopic)},
@@ -99,6 +104,18 @@ void xtouch_settings_loadSettings()
         strncpy(stringSettings[i].target, value.c_str(), stringSettings[i].size - 1);
         stringSettings[i].target[stringSettings[i].size - 1] = '\0';
     }
+
+    // The secrets of the settings are not in the file: they are in the
+    // store of the secrets. A device that was set up with an older
+    // firmware has them in the file: they move to the store here, and the
+    // file is written again without them.
+    if (xtouch_secret_migrate_settings(settings) > 0)
+    {
+        xtouch_filesystem_writeJson(LittleFS, xtouch_paths_settings, settings);
+    }
+
+    xtouch_secret_give_to_settings(xTouchConfig.xTouchBambuddyApiKey, sizeof(xTouchConfig.xTouchBambuddyApiKey),
+                                   xTouchConfig.xTouchBrokerPassword, sizeof(xTouchConfig.xTouchBrokerPassword));
 
     if (settings.containsKey("brokerPort"))
     {
