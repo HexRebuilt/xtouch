@@ -2,6 +2,7 @@
 #define _XLCD_SETTINGS
 
 #include "xtouch/secrets.h"
+#include "xtouch/types.h"
 
 void xtouch_settings_save(bool onlyRoot = false)
 {
@@ -25,6 +26,7 @@ void xtouch_settings_save(bool onlyRoot = false)
     doc["topicPrefix"] = xTouchConfig.xTouchTopicPrefix;
     doc["remoteSerial"] = xTouchConfig.xTouchRemoteSerial;
     doc["statusTopic"] = xTouchConfig.xTouchStatusTopic;
+    doc["amsUnits"] = xTouchConfig.xTouchAmsUnits;
 
     // The key of Bambuddy and the password of the broker are secrets: they
     // go into the store of the secrets and not into the file. A secret that
@@ -73,6 +75,7 @@ void xtouch_settings_loadSettings()
     xTouchConfig.xTouchTopicPrefix[0] = '\0';
     xTouchConfig.xTouchRemoteSerial[0] = '\0';
     xTouchConfig.xTouchStatusTopic[0] = '\0';
+    xTouchConfig.xTouchAmsUnits = 0;
 
     if (settings.containsKey("dataSource"))
     {
@@ -120,6 +123,22 @@ void xtouch_settings_loadSettings()
     if (settings.containsKey("brokerPort"))
     {
         xTouchConfig.xTouchBrokerPort = settings["brokerPort"].as<int>();
+    }
+
+    if (settings.containsKey("amsUnits"))
+    {
+        xTouchConfig.xTouchAmsUnits = settings["amsUnits"].as<int>();
+    }
+
+    // The printer has at most four AMS units. A file that says more is a
+    // file that was written by something else.
+    if (xTouchConfig.xTouchAmsUnits < 0)
+    {
+        xTouchConfig.xTouchAmsUnits = 0;
+    }
+    if (xTouchConfig.xTouchAmsUnits > XTOUCH_AMS_MAX_UNITS)
+    {
+        xTouchConfig.xTouchAmsUnits = XTOUCH_AMS_MAX_UNITS;
     }
 
     bool isTFTFlipped = xtouch_screen_getTFTFlip();

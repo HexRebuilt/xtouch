@@ -1,0 +1,2546 @@
+[
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Orange",
+  "hex": "FF6A13FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Pumpkin Orange",
+  "hex": "FF9016FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Blue Gray",
+  "hex": "5B6579FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Cobalt Blue",
+  "hex": "0056B8FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Turquoise",
+  "hex": "00B1B7FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Cyan",
+  "hex": "0086D6FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Blue",
+  "hex": "0A2989FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Gray",
+  "hex": "8E9089FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Silver",
+  "hex": "A6A9AAFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Light Gray",
+  "hex": "D1D3D5FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Dark Gray",
+  "hex": "545454FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Mistletoe Green",
+  "hex": "3F8E43FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Bright Green",
+  "hex": "BECF00FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Bambu Green",
+  "hex": "00AE42FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Arctic Whisper",
+  "hex": "9CDBD9FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Solar Breeze",
+  "hex": "E94B3CFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Ocean to Meadow",
+  "hex": "307FE2FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Pink Citrus",
+  "hex": "F78F77FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Mint Lime",
+  "hex": "B6FF43FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Blueberry Bubblegum",
+  "hex": "6FCAEFFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Dusk Glare",
+  "hex": "CE4406FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Cotton Candy Cloud",
+  "hex": "E7C1D5FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Brown",
+  "hex": "9D432CFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Cocoa Brown",
+  "hex": "6F5034FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Beige",
+  "hex": "F7E6DEFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Pink",
+  "hex": "F55A74FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Indigo Purple",
+  "hex": "482960FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Purple",
+  "hex": "5E43B7FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Magenta",
+  "hex": "EC008CFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Red",
+  "hex": "C12E1FFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Maroon Red",
+  "hex": "9D2235FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Hot Pink",
+  "hex": "F5547CFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Jade White",
+  "hex": "FFFFFFFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Yellow",
+  "hex": "F4EE2AFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Sunflower Yellow",
+  "hex": "FEC600FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Bronze",
+  "hex": "847D48FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA00",
+  "kind": "PLA Basic",
+  "colour": "Gold",
+  "hex": "E4BD68FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Mandarin Orange",
+  "hex": "F99963FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Sky Blue",
+  "hex": "56B7E6FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Marine Blue",
+  "hex": "0078BFFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Ice Blue",
+  "hex": "A3D8E1FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Dark Blue",
+  "hex": "042F56FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Nardo Gray",
+  "hex": "757575FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Ash Gray",
+  "hex": "9B9EA0FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Apple Green",
+  "hex": "C2E189FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Grass Green",
+  "hex": "61C680FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Dark Green",
+  "hex": "68724DFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Charcoal",
+  "hex": "000000FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Dark Chocolate",
+  "hex": "4D3324FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Latte Brown",
+  "hex": "D3B7A7FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Dark Brown",
+  "hex": "7D6556FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Caramel",
+  "hex": "AE835BFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Sakura Pink",
+  "hex": "E8AFCFFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Lilac Purple",
+  "hex": "AE96D4FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Scarlet Red",
+  "hex": "DE4343FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Terracotta",
+  "hex": "B15533FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Plum",
+  "hex": "950051FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Dark Red",
+  "hex": "BB3D43FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Ivory White",
+  "hex": "FFFFFFFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Bone White",
+  "hex": "CBC6B8FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Lemon Yellow",
+  "hex": "F7D959FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA01",
+  "kind": "PLA Matte",
+  "colour": "Desert Tan",
+  "hex": "E8DBB7FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "Blue",
+  "hex": "147BD1FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "Silver",
+  "hex": "EAECEBFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "Green",
+  "hex": "4CE4A0FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "Copper",
+  "hex": "5E4B3CFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "Pink",
+  "hex": "EEB1C1FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "Purple",
+  "hex": "854CE4FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "Gilded Rose",
+  "hex": "FF9425FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "Midnight Blaze",
+  "hex": "0047BBFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "Neon City",
+  "hex": "0047BBFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "Blue Hawaii",
+  "hex": "418FDEFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "Velvet Eclipse (Black-Red)",
+  "hex": "000000FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "Gold",
+  "hex": "E5B03DFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA06",
+  "kind": "PLA Silk+",
+  "colour": "Baby Blue",
+  "hex": "A8C6EEFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA06",
+  "kind": "PLA Silk+",
+  "colour": "Blue",
+  "hex": "008BDAFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA06",
+  "kind": "PLA Silk+",
+  "colour": "Titan Gray",
+  "hex": "5F6367FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA06",
+  "kind": "PLA Silk+",
+  "colour": "Silver",
+  "hex": "C8C8C8FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA06",
+  "kind": "PLA Silk+",
+  "colour": "Candy Green",
+  "hex": "018814FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA06",
+  "kind": "PLA Silk+",
+  "colour": "Mint",
+  "hex": "96DCB9FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA06",
+  "kind": "PLA Silk+",
+  "colour": "Purple",
+  "hex": "8671CBFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA06",
+  "kind": "PLA Silk+",
+  "colour": "Candy Red",
+  "hex": "D02727FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA06",
+  "kind": "PLA Silk+",
+  "colour": "Rose Gold",
+  "hex": "BA9594FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA06",
+  "kind": "PLA Silk+",
+  "colour": "Pink",
+  "hex": "F7ADA6FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA06",
+  "kind": "PLA Silk+",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA06",
+  "kind": "PLA Silk+",
+  "colour": "Champagne",
+  "hex": "F3CFB2FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA06",
+  "kind": "PLA Silk+",
+  "colour": "Gold",
+  "hex": "F4A925FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA07",
+  "kind": "PLA Marble",
+  "colour": "White Marble",
+  "hex": "F7F3F0FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA07",
+  "kind": "PLA Marble",
+  "colour": "Red Granite",
+  "hex": "AD4E38FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA08",
+  "kind": "PLA Sparkle",
+  "colour": "Royal Purple Sparkle",
+  "hex": "483D8BFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA08",
+  "kind": "PLA Sparkle",
+  "colour": "Slate Gray Sparkle",
+  "hex": "8E9089FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA08",
+  "kind": "PLA Sparkle",
+  "colour": "Alpine Green Sparkle",
+  "hex": "3F5443FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA08",
+  "kind": "PLA Sparkle",
+  "colour": "Onyx Black Sparkle",
+  "hex": "2D2B28FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA08",
+  "kind": "PLA Sparkle",
+  "colour": "Crimson Red Sparkle",
+  "hex": "792B36FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA08",
+  "kind": "PLA Sparkle",
+  "colour": "Classic Gold Sparkle",
+  "hex": "CEA629FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA09",
+  "kind": "PLA Tough",
+  "colour": "Orange",
+  "hex": "FF7F41FF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA09",
+  "kind": "PLA Tough",
+  "colour": "Light Blue",
+  "hex": "0085ADFF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA09",
+  "kind": "PLA Tough",
+  "colour": "Lavender Blue",
+  "hex": "6667ABFF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA09",
+  "kind": "PLA Tough",
+  "colour": "Gray",
+  "hex": "515A6CFF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA09",
+  "kind": "PLA Tough",
+  "colour": "Silver",
+  "hex": "898D8DFF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA09",
+  "kind": "PLA Tough",
+  "colour": "Pine Green",
+  "hex": "00482BFF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA09",
+  "kind": "PLA Tough",
+  "colour": "Black",
+  "hex": "25282AFF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA09",
+  "kind": "PLA Tough",
+  "colour": "Vermilion Red",
+  "hex": "DD3C22FF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA09",
+  "kind": "PLA Tough",
+  "colour": "White",
+  "hex": "F9F7F4FF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA09",
+  "kind": "PLA Tough",
+  "colour": "Yellow",
+  "hex": "FEDB00FF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA11",
+  "kind": "PLA Aero",
+  "colour": "Gray",
+  "hex": "CDCECAFF",
+  "low": 210,
+  "high": 260
+ },
+ {
+  "id": "GFA11",
+  "kind": "PLA Aero",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 210,
+  "high": 260
+ },
+ {
+  "id": "GFA11",
+  "kind": "PLA Aero",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 210,
+  "high": 260
+ },
+ {
+  "id": "GFA12",
+  "kind": "PLA Glow",
+  "colour": "Glow Orange",
+  "hex": "FF9D5BFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA12",
+  "kind": "PLA Glow",
+  "colour": "Glow Blue",
+  "hex": "7AC0E9FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA12",
+  "kind": "PLA Glow",
+  "colour": "Glow Green",
+  "hex": "A1FFACFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA12",
+  "kind": "PLA Glow",
+  "colour": "Glow Pink",
+  "hex": "F17B8FFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA12",
+  "kind": "PLA Glow",
+  "colour": "Glow Yellow",
+  "hex": "F8FF80FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA13",
+  "kind": "PLA Dynamic",
+  "colour": "UV Color Changing - White to Coral",
+  "hex": "FFFFFFFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA15",
+  "kind": "PLA Galaxy",
+  "colour": "Purple",
+  "hex": "594177FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA15",
+  "kind": "PLA Galaxy",
+  "colour": "Green",
+  "hex": "3B665EFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA15",
+  "kind": "PLA Galaxy",
+  "colour": "Nebulae",
+  "hex": "424379FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA15",
+  "kind": "PLA Galaxy",
+  "colour": "Brown",
+  "hex": "684A43FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA16",
+  "kind": "PLA Wood",
+  "colour": "Classic Birch",
+  "hex": "918669FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA16",
+  "kind": "PLA Wood",
+  "colour": "Black Walnut",
+  "hex": "4F3F24FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA16",
+  "kind": "PLA Wood",
+  "colour": "Clay Brown",
+  "hex": "995F11FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA16",
+  "kind": "PLA Wood",
+  "colour": "Rosewood",
+  "hex": "4C241CFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA16",
+  "kind": "PLA Wood",
+  "colour": "White Oak",
+  "hex": "D6CCA3FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA16",
+  "kind": "PLA Wood",
+  "colour": "Ochre Yellow",
+  "hex": "C98935FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA50",
+  "kind": "PLA-CF",
+  "colour": "Royal Blue",
+  "hex": "2842ADFF",
+  "low": 210,
+  "high": 250
+ },
+ {
+  "id": "GFA50",
+  "kind": "PLA-CF",
+  "colour": "Jeans Blue",
+  "hex": "6E88BCFF",
+  "low": 210,
+  "high": 250
+ },
+ {
+  "id": "GFA50",
+  "kind": "PLA-CF",
+  "colour": "Lava Gray",
+  "hex": "4D5054FF",
+  "low": 210,
+  "high": 250
+ },
+ {
+  "id": "GFA50",
+  "kind": "PLA-CF",
+  "colour": "Matcha Green",
+  "hex": "5C9748FF",
+  "low": 210,
+  "high": 250
+ },
+ {
+  "id": "GFA50",
+  "kind": "PLA-CF",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 210,
+  "high": 250
+ },
+ {
+  "id": "GFA50",
+  "kind": "PLA-CF",
+  "colour": "Iris Purple",
+  "hex": "69398EFF",
+  "low": 210,
+  "high": 250
+ },
+ {
+  "id": "GFA50",
+  "kind": "PLA-CF",
+  "colour": "Burgundy Red",
+  "hex": "951E23FF",
+  "low": 210,
+  "high": 250
+ },
+ {
+  "id": "GFB00",
+  "kind": "ABS",
+  "colour": "Orange",
+  "hex": "FF6A13FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB00",
+  "kind": "ABS",
+  "colour": "Blue",
+  "hex": "0A2CA5FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB00",
+  "kind": "ABS",
+  "colour": "Azure",
+  "hex": "489FDFFF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB00",
+  "kind": "ABS",
+  "colour": "Navy Blue",
+  "hex": "0C2340FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB00",
+  "kind": "ABS",
+  "colour": "Mint",
+  "hex": "7AE1BFFF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB00",
+  "kind": "ABS",
+  "colour": "Silver",
+  "hex": "87909AFF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB00",
+  "kind": "ABS",
+  "colour": "Bambu Green",
+  "hex": "00AE42FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB00",
+  "kind": "ABS",
+  "colour": "Olive",
+  "hex": "789D4AFF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB00",
+  "kind": "ABS",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB00",
+  "kind": "ABS",
+  "colour": "Lavender",
+  "hex": "7248BDFF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB00",
+  "kind": "ABS",
+  "colour": "Purple",
+  "hex": "AF1685FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB00",
+  "kind": "ABS",
+  "colour": "Red",
+  "hex": "D32941FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB00",
+  "kind": "ABS",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB00",
+  "kind": "ABS",
+  "colour": "Yellow",
+  "hex": "FCE900FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB00",
+  "kind": "ABS",
+  "colour": "Tangerine Yellow",
+  "hex": "FFC72CFF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB00",
+  "kind": "ABS",
+  "colour": "Beige",
+  "hex": "DFD1A7FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB01",
+  "kind": "ASA",
+  "colour": "Blue",
+  "hex": "2140B4FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB01",
+  "kind": "ASA",
+  "colour": "Gray",
+  "hex": "8A949EFF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB01",
+  "kind": "ASA",
+  "colour": "Green",
+  "hex": "00A6A0FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB01",
+  "kind": "ASA",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB01",
+  "kind": "ASA",
+  "colour": "Red",
+  "hex": "E02928FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB01",
+  "kind": "ASA",
+  "colour": "White",
+  "hex": "FFFAF2FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB02",
+  "kind": "ASA Aero",
+  "colour": "White",
+  "hex": "F5F1DDFF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB50",
+  "kind": "ABS-GF",
+  "colour": "Orange",
+  "hex": "F48438FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB50",
+  "kind": "ABS-GF",
+  "colour": "Blue",
+  "hex": "0C3B95FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB50",
+  "kind": "ABS-GF",
+  "colour": "Gray",
+  "hex": "C6C6C6FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB50",
+  "kind": "ABS-GF",
+  "colour": "Green",
+  "hex": "61BF36FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB50",
+  "kind": "ABS-GF",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB50",
+  "kind": "ABS-GF",
+  "colour": "Red",
+  "hex": "E83100FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB50",
+  "kind": "ABS-GF",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB50",
+  "kind": "ABS-GF",
+  "colour": "Yellow",
+  "hex": "FFE133FF",
+  "low": 240,
+  "high": 280
+ },
+ {
+  "id": "GFB51",
+  "kind": "ASA-CF",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 250,
+  "high": 280
+ },
+ {
+  "id": "GFC00",
+  "kind": "PC",
+  "colour": "Clear Black",
+  "hex": "68686580",
+  "low": 260,
+  "high": 290
+ },
+ {
+  "id": "GFC00",
+  "kind": "PC",
+  "colour": "Transparent",
+  "hex": "00000000",
+  "low": 260,
+  "high": 290
+ },
+ {
+  "id": "GFC00",
+  "kind": "PC",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 260,
+  "high": 290
+ },
+ {
+  "id": "GFC00",
+  "kind": "PC",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 260,
+  "high": 290
+ },
+ {
+  "id": "GFC01",
+  "kind": "PC FR",
+  "colour": "Gray",
+  "hex": "A8A8AAFF",
+  "low": 260,
+  "high": 290
+ },
+ {
+  "id": "GFC01",
+  "kind": "PC FR",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 260,
+  "high": 290
+ },
+ {
+  "id": "GFC01",
+  "kind": "PC FR",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 260,
+  "high": 290
+ },
+ {
+  "id": "GFG01",
+  "kind": "PETG Translucent",
+  "colour": "Translucent Orange",
+  "hex": "FF911A80",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG01",
+  "kind": "PETG Translucent",
+  "colour": "Translucent Light Blue",
+  "hex": "61B0FF80",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG01",
+  "kind": "PETG Translucent",
+  "colour": "Clear",
+  "hex": "00000000",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG01",
+  "kind": "PETG Translucent",
+  "colour": "Translucent Gray",
+  "hex": "8E8E8E80",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG01",
+  "kind": "PETG Translucent",
+  "colour": "Translucent Olive",
+  "hex": "748C4580",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG01",
+  "kind": "PETG Translucent",
+  "colour": "Translucent Teal",
+  "hex": "77EDD780",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG01",
+  "kind": "PETG Translucent",
+  "colour": "Translucent Brown",
+  "hex": "C9A38180",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG01",
+  "kind": "PETG Translucent",
+  "colour": "Translucent Purple",
+  "hex": "D6ABFF80",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG01",
+  "kind": "PETG Translucent",
+  "colour": "Translucent Pink",
+  "hex": "F9C1BD80",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG02",
+  "kind": "PETG HF",
+  "colour": "Orange",
+  "hex": "F75403FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG02",
+  "kind": "PETG HF",
+  "colour": "Blue",
+  "hex": "002E96FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG02",
+  "kind": "PETG HF",
+  "colour": "Lake Blue",
+  "hex": "1F79E5FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG02",
+  "kind": "PETG HF",
+  "colour": "Gray",
+  "hex": "ADB1B2FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG02",
+  "kind": "PETG HF",
+  "colour": "Dark Gray",
+  "hex": "515151FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG02",
+  "kind": "PETG HF",
+  "colour": "Green",
+  "hex": "00AE42FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG02",
+  "kind": "PETG HF",
+  "colour": "Lime Green",
+  "hex": "6EE53CFF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG02",
+  "kind": "PETG HF",
+  "colour": "Forest Green",
+  "hex": "39541AFF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG02",
+  "kind": "PETG HF",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG02",
+  "kind": "PETG HF",
+  "colour": "Peanut Brown",
+  "hex": "875718FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG02",
+  "kind": "PETG HF",
+  "colour": "Red",
+  "hex": "BC0900FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG02",
+  "kind": "PETG HF",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG02",
+  "kind": "PETG HF",
+  "colour": "Yellow",
+  "hex": "FFD00BFF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG02",
+  "kind": "PETG HF",
+  "colour": "Cream",
+  "hex": "F9DFB9FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG50",
+  "kind": "PETG-CF",
+  "colour": "Indigo Blue",
+  "hex": "324585FF",
+  "low": 240,
+  "high": 270
+ },
+ {
+  "id": "GFG50",
+  "kind": "PETG-CF",
+  "colour": "Titan Gray",
+  "hex": "565656FF",
+  "low": 240,
+  "high": 270
+ },
+ {
+  "id": "GFG50",
+  "kind": "PETG-CF",
+  "colour": "Malachite Green",
+  "hex": "16B08EFF",
+  "low": 240,
+  "high": 270
+ },
+ {
+  "id": "GFG50",
+  "kind": "PETG-CF",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 240,
+  "high": 270
+ },
+ {
+  "id": "GFG50",
+  "kind": "PETG-CF",
+  "colour": "Violet Purple",
+  "hex": "583061FF",
+  "low": 240,
+  "high": 270
+ },
+ {
+  "id": "GFG50",
+  "kind": "PETG-CF",
+  "colour": "Brick Red",
+  "hex": "9F332AFF",
+  "low": 240,
+  "high": 270
+ },
+ {
+  "id": "GFN04",
+  "kind": "PAHT-CF",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 260,
+  "high": 300
+ },
+ {
+  "id": "GFN05",
+  "kind": "PA6-CF",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 260,
+  "high": 300
+ },
+ {
+  "id": "GFN06",
+  "kind": "PPA-CF",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 280,
+  "high": 320
+ },
+ {
+  "id": "GFN08",
+  "kind": "PA6-GF",
+  "colour": "Blue",
+  "hex": "75AED8FF",
+  "low": 260,
+  "high": 300
+ },
+ {
+  "id": "GFN08",
+  "kind": "PA6-GF",
+  "colour": "White",
+  "hex": "EAEAE4FF",
+  "low": 260,
+  "high": 300
+ },
+ {
+  "id": "GFN08",
+  "kind": "PA6-GF",
+  "colour": "Gray",
+  "hex": "353533FF",
+  "low": 260,
+  "high": 300
+ },
+ {
+  "id": "GFN08",
+  "kind": "PA6-GF",
+  "colour": "Lime",
+  "hex": "C5ED48FF",
+  "low": 260,
+  "high": 300
+ },
+ {
+  "id": "GFN08",
+  "kind": "PA6-GF",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 260,
+  "high": 300
+ },
+ {
+  "id": "GFN08",
+  "kind": "PA6-GF",
+  "colour": "Brown",
+  "hex": "5B492FFF",
+  "low": 260,
+  "high": 300
+ },
+ {
+  "id": "GFN08",
+  "kind": "PA6-GF",
+  "colour": "Orange",
+  "hex": "FF4800FF",
+  "low": 260,
+  "high": 300
+ },
+ {
+  "id": "GFN08",
+  "kind": "PA6-GF",
+  "colour": "Yellow",
+  "hex": "FFCE00FF",
+  "low": 260,
+  "high": 300
+ },
+ {
+  "id": "GFS03",
+  "kind": "Support for PA/PET",
+  "colour": "Green",
+  "hex": "C0DF16FF",
+  "low": 260,
+  "high": 300
+ },
+ {
+  "id": "GFS04",
+  "kind": "PVA",
+  "colour": "Clear",
+  "hex": "F0F1A880",
+  "low": 210,
+  "high": 250
+ },
+ {
+  "id": "GFS05",
+  "kind": "Support for PLA/PETG",
+  "colour": "Nature",
+  "hex": "00000000",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFS05",
+  "kind": "Support for PLA/PETG",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFS06",
+  "kind": "Support for ABS",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 240,
+  "high": 270
+ },
+ {
+  "id": "GFT01",
+  "kind": "PET-CF",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 260,
+  "high": 290
+ },
+ {
+  "id": "GFT02",
+  "kind": "PPS-CF",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 310,
+  "high": 340
+ },
+ {
+  "id": "GFU00",
+  "kind": "TPU 95A HF",
+  "colour": "Blue",
+  "hex": "0072CEFF",
+  "low": 200,
+  "high": 250
+ },
+ {
+  "id": "GFU00",
+  "kind": "TPU 95A HF",
+  "colour": "Gray",
+  "hex": "898D8DFF",
+  "low": 200,
+  "high": 250
+ },
+ {
+  "id": "GFU00",
+  "kind": "TPU 95A HF",
+  "colour": "Black",
+  "hex": "101820FF",
+  "low": 200,
+  "high": 250
+ },
+ {
+  "id": "GFU00",
+  "kind": "TPU 95A HF",
+  "colour": "Red",
+  "hex": "C8102EFF",
+  "low": 200,
+  "high": 250
+ },
+ {
+  "id": "GFU00",
+  "kind": "TPU 95A HF",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 200,
+  "high": 250
+ },
+ {
+  "id": "GFU00",
+  "kind": "TPU 95A HF",
+  "colour": "Yellow",
+  "hex": "F3E600FF",
+  "low": 200,
+  "high": 250
+ },
+ {
+  "id": "GFU01",
+  "kind": "TPU 95A",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 200,
+  "high": 250
+ },
+ {
+  "id": "GFU01",
+  "kind": "TPU 95A",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 200,
+  "high": 250
+ },
+ {
+  "id": "GFU02",
+  "kind": "TPU for AMS",
+  "colour": "Blue",
+  "hex": "5898DDFF",
+  "low": 220,
+  "high": 240
+ },
+ {
+  "id": "GFU02",
+  "kind": "TPU for AMS",
+  "colour": "Gray",
+  "hex": "939393FF",
+  "low": 220,
+  "high": 240
+ },
+ {
+  "id": "GFU02",
+  "kind": "TPU for AMS",
+  "colour": "Neon Green",
+  "hex": "90FF1AFF",
+  "low": 220,
+  "high": 240
+ },
+ {
+  "id": "GFU02",
+  "kind": "TPU for AMS",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 220,
+  "high": 240
+ },
+ {
+  "id": "GFU02",
+  "kind": "TPU for AMS",
+  "colour": "Red",
+  "hex": "ED0000FF",
+  "low": 220,
+  "high": 240
+ },
+ {
+  "id": "GFU02",
+  "kind": "TPU for AMS",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 220,
+  "high": 240
+ },
+ {
+  "id": "GFU02",
+  "kind": "TPU for AMS",
+  "colour": "Yellow",
+  "hex": "F9EF41FF",
+  "low": 220,
+  "high": 240
+ },
+ {
+  "id": "GFA18",
+  "kind": "PLA Lite",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA18",
+  "kind": "PLA Lite",
+  "colour": "Yellow",
+  "hex": "EFE255FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA18",
+  "kind": "PLA Lite",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA18",
+  "kind": "PLA Lite",
+  "colour": "Cyan",
+  "hex": "4DAFDAFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA18",
+  "kind": "PLA Lite",
+  "colour": "Red",
+  "hex": "C6001AFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA18",
+  "kind": "PLA Lite",
+  "colour": "Gray",
+  "hex": "999D9DFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA17",
+  "kind": "PLA Translucent",
+  "colour": "Red",
+  "hex": "B5001180",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA17",
+  "kind": "PLA Translucent",
+  "colour": "Cherry Pink",
+  "hex": "F5B6CD80",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA17",
+  "kind": "PLA Translucent",
+  "colour": "Orange",
+  "hex": "F74E0280",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA17",
+  "kind": "PLA Translucent",
+  "colour": "Mellow Yellow",
+  "hex": "F5DBAB80",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA17",
+  "kind": "PLA Translucent",
+  "colour": "Light Jade",
+  "hex": "96D8AF80",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA17",
+  "kind": "PLA Translucent",
+  "colour": "Ice Blue",
+  "hex": "B8CDE980",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA17",
+  "kind": "PLA Translucent",
+  "colour": "Blue",
+  "hex": "0047BB80",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA17",
+  "kind": "PLA Translucent",
+  "colour": "Teal",
+  "hex": "009FA180",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA17",
+  "kind": "PLA Translucent",
+  "colour": "Purple",
+  "hex": "8344B080",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA17",
+  "kind": "PLA Translucent",
+  "colour": "Lavender",
+  "hex": "B8ACD680",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "South Beach",
+  "hex": "F772A4FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "Aurora Purple",
+  "hex": "7F3696FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "Dawn Radiance",
+  "hex": "EC984CFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFU03",
+  "kind": "TPU 90A",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 200,
+  "high": 240
+ },
+ {
+  "id": "GFU03",
+  "kind": "TPU 90A",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 200,
+  "high": 240
+ },
+ {
+  "id": "GFU04",
+  "kind": "TPU 85A",
+  "colour": "Neon Orange",
+  "hex": "F68B1BFF",
+  "low": 200,
+  "high": 240
+ },
+ {
+  "id": "GFU04",
+  "kind": "TPU 85A",
+  "colour": "Light Cyan",
+  "hex": "C3E2D6FF",
+  "low": 200,
+  "high": 240
+ },
+ {
+  "id": "GFU03",
+  "kind": "TPU 90A",
+  "colour": "Frozen",
+  "hex": "40B6E4FF",
+  "low": 200,
+  "high": 240
+ },
+ {
+  "id": "GFU03",
+  "kind": "TPU 90A",
+  "colour": "Blaze",
+  "hex": "D21B3CFF",
+  "low": 200,
+  "high": 240
+ },
+ {
+  "id": "GFS02",
+  "kind": "Support for PLA",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA10",
+  "kind": "PLA Tough+",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA10",
+  "kind": "PLA Tough+",
+  "colour": "Gray",
+  "hex": "AFB1AEFF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA10",
+  "kind": "PLA Tough+",
+  "colour": "Silver",
+  "hex": "959698FF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA10",
+  "kind": "PLA Tough+",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA10",
+  "kind": "PLA Tough+",
+  "colour": "Orange",
+  "hex": "DC3A27FF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA10",
+  "kind": "PLA Tough+",
+  "colour": "Yellow",
+  "hex": "F4D53FFF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA10",
+  "kind": "PLA Tough+",
+  "colour": "Cyan",
+  "hex": "009BD8FF",
+  "low": 220,
+  "high": 250
+ },
+ {
+  "id": "GFA02",
+  "kind": "PLA Metal",
+  "colour": "Iron Gray Metallic",
+  "hex": "43403DFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA02",
+  "kind": "PLA Metal",
+  "colour": "Iridium Gold Metallic",
+  "hex": "B39B84FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA02",
+  "kind": "PLA Metal",
+  "colour": "Oxide Green Metallic",
+  "hex": "1D7C6AFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA02",
+  "kind": "PLA Metal",
+  "colour": "Cobalt Blue Metallic",
+  "hex": "39699EFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA02",
+  "kind": "PLA Metal",
+  "colour": "Copper Brown Metallic",
+  "hex": "AA6443FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA18",
+  "kind": "PLA Lite",
+  "colour": "Blue",
+  "hex": "004EA8FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA18",
+  "kind": "PLA Lite",
+  "colour": "Sunflower Yellow",
+  "hex": "FFB549FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA18",
+  "kind": "PLA Lite",
+  "colour": "Green",
+  "hex": "00BB31FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA18",
+  "kind": "PLA Lite",
+  "colour": "Orange",
+  "hex": "FF671FFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA18",
+  "kind": "PLA Lite",
+  "colour": "Matte Beige",
+  "hex": "ECC3B2FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA18",
+  "kind": "PLA Lite",
+  "colour": "Cocoa Brown",
+  "hex": "745335FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA18",
+  "kind": "PLA Lite",
+  "colour": "Dark Gray",
+  "hex": "8C8B8CFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "Mystic Magenta",
+  "hex": "720062FF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFA05",
+  "kind": "PLA Silk",
+  "colour": "Phantom Blue",
+  "hex": "00629BFF",
+  "low": 190,
+  "high": 240
+ },
+ {
+  "id": "GFU03",
+  "kind": "TPU 90A",
+  "colour": "Crystal Blue",
+  "hex": "7EB4E180",
+  "low": 200,
+  "high": 240
+ },
+ {
+  "id": "GFU03",
+  "kind": "TPU 90A",
+  "colour": "Quicksilver",
+  "hex": "9EA2A2FF",
+  "low": 200,
+  "high": 240
+ },
+ {
+  "id": "GFU04",
+  "kind": "TPU 85A",
+  "colour": "Rose Beige/Flesh",
+  "hex": "F3CFB2FF",
+  "low": 200,
+  "high": 240
+ },
+ {
+  "id": "GFU03",
+  "kind": "TPU 90A",
+  "colour": "Grape Jelly",
+  "hex": "D6ABFF80",
+  "low": 200,
+  "high": 240
+ },
+ {
+  "id": "GFU04",
+  "kind": "TPU 85A",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 200,
+  "high": 240
+ },
+ {
+  "id": "GFU04",
+  "kind": "TPU 85A",
+  "colour": "Lime Green",
+  "hex": "CDEA80FF",
+  "low": 200,
+  "high": 240
+ },
+ {
+  "id": "GFU03",
+  "kind": "TPU 90A",
+  "colour": "Cocoa Brown",
+  "hex": "5C4738FF",
+  "low": 200,
+  "high": 240
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "Gray",
+  "hex": "7F7E83FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "Yellow",
+  "hex": "FCE300FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "Red",
+  "hex": "D6001CFF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "Reflex Blue",
+  "hex": "001489FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "Dark Brown",
+  "hex": "4F2C1DFF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "Green",
+  "hex": "009639FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "Orange",
+  "hex": "FF671FFF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "Pine Green",
+  "hex": "034638FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "Navy Blue",
+  "hex": "0086D6FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "Misty Blue",
+  "hex": "688197FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "Dark Beige",
+  "hex": "DBC8B6FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFA19",
+  "kind": "PLA Pure",
+  "colour": "Pure White",
+  "hex": "FFFFFFFF",
+  "low": 190,
+  "high": 220
+ },
+ {
+  "id": "GFA19",
+  "kind": "PLA Pure",
+  "colour": "Absolute Black",
+  "hex": "000000FF",
+  "low": 190,
+  "high": 220
+ },
+ {
+  "id": "GFA19",
+  "kind": "PLA Pure",
+  "colour": "Milky Pink",
+  "hex": "F7CED7FF",
+  "low": 190,
+  "high": 220
+ },
+ {
+  "id": "GFA19",
+  "kind": "PLA Pure",
+  "colour": "Baby Blue",
+  "hex": "A4DBE8FF",
+  "low": 190,
+  "high": 220
+ },
+ {
+  "id": "GFA19",
+  "kind": "PLA Pure",
+  "colour": "Apricot",
+  "hex": "FFB673FF",
+  "low": 190,
+  "high": 220
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "Purple",
+  "hex": "8A75D1FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "Sunflower Yellow",
+  "hex": "FFB81CFF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "Bright Green",
+  "hex": "97D700FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG00",
+  "kind": "PETG Basic",
+  "colour": "Hot Pink",
+  "hex": "F277C6FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG03",
+  "kind": "PETG Matte",
+  "colour": "White",
+  "hex": "FFFFFFFF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG03",
+  "kind": "PETG Matte",
+  "colour": "Black",
+  "hex": "000000FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG03",
+  "kind": "PETG Matte",
+  "colour": "Lime",
+  "hex": "C0DF16FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG03",
+  "kind": "PETG Matte",
+  "colour": "Gray",
+  "hex": "7F7E83FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG03",
+  "kind": "PETG Matte",
+  "colour": "Pink",
+  "hex": "FABBCBFF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG03",
+  "kind": "PETG Matte",
+  "colour": "Baby Blue",
+  "hex": "B9D9EBFF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG03",
+  "kind": "PETG Matte",
+  "colour": "Violet",
+  "hex": "A7A4E0FF",
+  "low": 230,
+  "high": 270
+ },
+ {
+  "id": "GFG03",
+  "kind": "PETG Matte",
+  "colour": "Avocado Green",
+  "hex": "BCE194FF",
+  "low": 230,
+  "high": 270
+ }
+]

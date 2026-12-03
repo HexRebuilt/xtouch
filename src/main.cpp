@@ -160,6 +160,20 @@ void loop()
   xtouch_datasource_loop();
   ui_provision_update();
 
+  // The colours of the slots in the top bar follow the status of the
+  // printer. They are painted here, so the colours are right whichever
+  // source the status comes from.
+  ui_home_update_ams();
+
+  // The number of the AMS units is remembered, so the editor of the AMS is
+  // not empty when the printer stops talking. The file is written only when
+  // the number changes, and never from the callback of the printer.
+  if (bambuStatus.ams_unit_count > 0 && bambuStatus.ams_unit_count != xTouchConfig.xTouchAmsUnits)
+  {
+    xTouchConfig.xTouchAmsUnits = bambuStatus.ams_unit_count;
+    xtouch_settings_save();
+  }
+
   static const char *lastState = NULL;
 
   const char *state = xtouch_provision_task_state();

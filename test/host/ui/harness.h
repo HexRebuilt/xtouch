@@ -114,6 +114,11 @@ extern "C" {
     void ui_homeScreen_screen_init(void);
     extern lv_obj_t *ui_homeComponent;
 
+    // The strip of the slots in the top bar of the home screen and the
+    // colours of the filaments that are in them.
+    lv_obj_t *ui_home_ams_strip(void);
+    void ui_home_update_ams(void);
+
     // The screen of the introduction. The device shows it while it starts,
     // so the portal opens over it when the device has no network.
     void ui_introScreen_screen_init(void);

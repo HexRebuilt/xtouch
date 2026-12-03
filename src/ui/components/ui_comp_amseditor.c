@@ -1,6 +1,7 @@
 #include "../ui.h"
 #include "ui_comp_amseditor.h"
 #include "xtouch/materials.h"
+#include "xtouch/materials_catalogue.h"
 #include "xtouch/datasource.h"
 #include "xtouch/cloud.h"
 #include <stdio.h>
@@ -29,8 +30,11 @@
 #define UI_AMS_MUTED 0x8e8e93
 #define UI_AMS_WARNING 0xff453a
 
-#define UI_AMS_PICKER_ROWS 6
-#define UI_AMS_PICKER_PAGE_SIZE UI_AMS_PICKER_ROWS
+#define UI_AMS_PICKER_COLUMNS 3
+#define UI_AMS_PICKER_ROWS 3
+#define UI_AMS_PICKER_PAGE_SIZE (UI_AMS_PICKER_COLUMNS * UI_AMS_PICKER_ROWS)
+#define UI_AMS_PICKER_PROFILE_ROWS 5
+#define UI_AMS_PICKER_PROFILE_PAGE_SIZE UI_AMS_PICKER_PROFILE_ROWS
 
 typedef enum
 {
@@ -60,10 +64,29 @@ static int ui_amsFilter = -1;
 static int ui_amsPage = 0;
 static int ui_amsManagerPage = 0;
 
-// Material library filter types, rebuilt whenever the picker opens. They are
-// copies, because the library store may change underneath them.
-static char ui_amsFilterTypes[12][XTOUCH_MATERIAL_TYPE_MAX];
-static int ui_amsFilterTypeCount = 0;
+// The picker of the materials has three levels, the way the user chooses a
+// filament: the kind of material, the profile of it and the colour of it.
+//
+// The kinds of material stand in a row at the top that is scrolled sideways:
+// there are more of them than fit on the screen. Below the row are the
+// profiles of the kind that is chosen and below them the colours of the
+// profile. The spools of the user are the first kind of all: they are the
+// spools that are on the shelf.
+typedef enum
+{
+    UI_AMS_PICKER_PROFILE = 0,
+    UI_AMS_PICKER_COLOUR,
+} ui_ams_picker_level_t;
+
+static ui_ams_picker_level_t ui_amsPickerLevel = UI_AMS_PICKER_PROFILE;
+static int ui_amsPickerType = 0;    // the kind of material
+static int ui_amsPickerProfile = 0; // the profile of the kind
+static int ui_amsPickerPage = 0;    // the page of the list that is shown
+static bool ui_amsPickerMine = false; // the spools of the user are shown
+
+// The row of the kinds of material. It stands outside the list, so it is
+// always on the screen while the user looks for a filament.
+static lv_obj_t *ui_amsTypeChips = NULL;
 
 // Form state of the custom material.
 static char ui_amsFormType[XTOUCH_MATERIAL_TYPE_MAX];
@@ -72,12 +95,6 @@ static char ui_amsFormColor[XTOUCH_MATERIAL_COLOR_MAX];
 static char ui_amsFormId[XTOUCH_MATERIAL_ID_MAX];
 static int ui_amsFormTempMin = 190;
 static int ui_amsFormTempMax = 240;
-
-static const char *ui_ams_material_types[] = {
-    "PLA", "PETG", "ABS", "ASA", "TPU", "PA", "PC", "PLA-CF",
-    "PETG-CF", "PA-CF", "PCTG", "PVA", "HIPS", "PE", "PP", "NYLON",
-};
-#define UI_AMS_MATERIAL_TYPE_COUNT (sizeof(ui_ams_material_types) / sizeof(ui_ams_material_types[0]))
 
 static const char *ui_ams_colors[] = {
     "FFFFFFFF", "000000FF", "8E8E93FF", "FF453AFF", "FF9F0AFF", "FFD60AFF",
@@ -91,6 +108,7 @@ static void ui_amsEditor_buildPicker(lv_obj_t *parent);
 static void ui_amsEditor_buildCustom(lv_obj_t *parent);
 static void ui_amsEditor_buildSource(lv_obj_t *parent);
 static void ui_amsEditor_buildStatus(lv_obj_t *parent);
+static lv_obj_t *ui_amsEditor_buildTypeChips(lv_obj_t *parent);
 static void ui_amsEditor_createKeyboard(void);
 static void ui_amsEditor_rebuild(void);
 
@@ -339,6 +357,28 @@ static void ui_amsEditor_copy(char *destination, size_t size, const char *source
     destination[size - 1] = '\0';
 }
 
+// How many AMS units the editor shows.
+//
+// The printer says how many it has. When it does not say anything - the
+// printer is asleep, or the status comes from somewhere else than the
+// printer itself - the count that was seen last is used, and when there is
+// no such count either, one unit is assumed: a printer that has no AMS at
+// all still has a place for an external spool.
+static int ui_amsEditor_unit_count(void)
+{
+    if (bambuStatus.ams_unit_count > 0)
+    {
+        return bambuStatus.ams_unit_count;
+    }
+
+    if (xTouchConfig.xTouchAmsUnits > 0)
+    {
+        return xTouchConfig.xTouchAmsUnits;
+    }
+
+    return 1;
+}
+
 // The printer unit id of the slot under edit. The external spool uses the
 // reserved id 255.
 static int ui_amsEditor_target_ams_id(void)
@@ -577,7 +617,13 @@ static void ui_amsEditor_onSlotClicked(lv_event_t *e)
     ui_amsEditor_rebuild();
 }
 
-static void ui_amsEditor_apply_material(const XTouchMaterial *material)
+// Puts a material in the slot that is being changed and tells the printer
+// about it.
+//
+// The name of the filament is given apart from the material: a filament of
+// the catalogue is named after its profile and its colour, while a spool of
+// the user carries its own name.
+static void ui_amsEditor_apply_material(const XTouchMaterial *material, const char *name)
 {
     if (material == NULL)
     {
@@ -594,7 +640,8 @@ static void ui_amsEditor_apply_material(const XTouchMaterial *material)
     ui_amsEditor_copy(setting->tray_info_idx, sizeof(setting->tray_info_idx), material->id);
     ui_amsEditor_copy(setting->tray_type, sizeof(setting->tray_type), material->type);
     ui_amsEditor_copy(setting->tray_color, sizeof(setting->tray_color), material->color);
-    ui_amsEditor_copy(setting->tray_id_name, sizeof(setting->tray_id_name), material->name);
+    ui_amsEditor_copy(setting->tray_id_name, sizeof(setting->tray_id_name),
+                      name != NULL && name[0] != '\0' ? name : material->name);
     setting->setting_id[0] = '\0';
 
     lv_msg_send(XTOUCH_COMMAND_AMS_SET_FILAMENT, NULL);
@@ -603,38 +650,109 @@ static void ui_amsEditor_apply_material(const XTouchMaterial *material)
     ui_amsEditor_rebuild();
 }
 
+// A spool of the user is chosen.
 static void ui_amsEditor_onMaterialClicked(lv_event_t *e)
 {
     uintptr_t index = (uintptr_t)lv_event_get_user_data(e);
     const XTouchMaterial *material = xtouch_materials_get((int)index);
-    ui_amsEditor_apply_material(material);
+    ui_amsEditor_apply_material(material, material != NULL ? material->name : NULL);
+}
+
+// A colour of the catalogue is chosen.
+static void ui_amsEditor_onColourClicked(lv_event_t *e)
+{
+    int index = (int)(uintptr_t)lv_event_get_user_data(e);
+
+    XTouchMaterial material;
+    if (!xtouch_catalogue_get(index, &material))
+    {
+        return;
+    }
+
+    // The printer names a spool after its profile and its colour.
+    char name[XTOUCH_MATERIAL_NAME_MAX];
+    if (!xtouch_catalogue_name(index, name, sizeof(name)))
+    {
+        return;
+    }
+
+    ui_amsEditor_apply_material(&material, name);
+}
+
+// A kind of material is chosen.
+static void ui_amsEditor_onTypeClicked(lv_event_t *e)
+{
+    int index = (int)(intptr_t)lv_event_get_user_data(e);
+
+    if (index < 0)
+    {
+        // The spools of the user.
+        ui_amsPickerMine = true;
+    }
+    else
+    {
+        if (index >= xtouch_catalogue_type_count())
+        {
+            return;
+        }
+
+        ui_amsPickerMine = false;
+        ui_amsPickerType = index;
+        ui_amsPickerProfile = xtouch_catalogue_type_profile(index, 0);
+    }
+
+    ui_amsPickerLevel = UI_AMS_PICKER_PROFILE;
+    ui_amsPickerPage = 0;
+    ui_amsEditor_rebuild();
+}
+
+// A profile of the kind of material is chosen: the colours of it are shown.
+static void ui_amsEditor_onProfileClicked(lv_event_t *e)
+{
+    int profile = (int)(uintptr_t)lv_event_get_user_data(e);
+    if (profile < 0 || profile >= xtouch_catalogue_profile_count())
+    {
+        return;
+    }
+
+    ui_amsPickerProfile = profile;
+    ui_amsPickerLevel = UI_AMS_PICKER_COLOUR;
+    ui_amsPickerPage = 0;
+    ui_amsEditor_rebuild();
+}
+
+// The way back from the colours to the profiles.
+static void ui_amsEditor_onBackClicked(lv_event_t *e)
+{
+    ui_amsPickerLevel = UI_AMS_PICKER_PROFILE;
+    ui_amsPickerPage = 0;
+    ui_amsEditor_rebuild();
 }
 
 static void ui_amsEditor_onChooseClicked(lv_event_t *e)
 {
     ui_amsView = UI_AMS_VIEW_PICKER;
-    ui_amsPage = 0;
-    ui_amsFilter = -1;
-    ui_amsFilterTypeCount = 0;
+    ui_amsPickerLevel = UI_AMS_PICKER_PROFILE;
+    ui_amsPickerPage = 0;
+    ui_amsPickerMine = false;
+    ui_amsPickerType = 0;
 
-    for (int i = 0; i < xtouch_materials_count() && ui_amsFilterTypeCount < 12; i++)
+    // The kind of material of the slot is the one that is shown first, so the
+    // user sees the filaments of the kind that is in the slot.
+    XTouchAmsTray *tray = ui_amsEditor_current_tray();
+    if (tray != NULL && tray->tray_type[0] != '\0')
     {
-        const XTouchMaterial *material = xtouch_materials_get(i);
-        bool known = false;
-        for (int f = 0; f < ui_amsFilterTypeCount; f++)
+        for (int i = 0; i < xtouch_catalogue_type_count(); i++)
         {
-            if (strcmp(ui_amsFilterTypes[f], material->type) == 0)
+            if (strcmp(xtouch_catalogue_type_name(i), tray->tray_type) == 0)
             {
-                known = true;
+                ui_amsPickerType = i;
                 break;
             }
         }
-        if (!known)
-        {
-            ui_amsEditor_copy(ui_amsFilterTypes[ui_amsFilterTypeCount], XTOUCH_MATERIAL_TYPE_MAX, material->type);
-            ui_amsFilterTypeCount++;
-        }
     }
+
+    ui_amsPickerProfile = xtouch_catalogue_type_profile(ui_amsPickerType, 0);
 
     ui_amsEditor_rebuild();
 }
@@ -668,18 +786,12 @@ static void ui_amsEditor_onClearClicked(lv_event_t *e)
     ui_amsEditor_rebuild();
 }
 
-static void ui_amsEditor_onFilterClicked(lv_event_t *e)
-{
-    ui_amsFilter = (int)(intptr_t)lv_event_get_user_data(e);
-    ui_amsPage = 0;
-    ui_amsEditor_rebuild();
-}
-
+// The page before the one that is shown.
 static void ui_amsEditor_onPageUpClicked(lv_event_t *e)
 {
-    if (ui_amsPage > 0)
+    if (ui_amsPickerPage > 0)
     {
-        ui_amsPage--;
+        ui_amsPickerPage--;
     }
     ui_amsEditor_rebuild();
 }
@@ -699,9 +811,10 @@ static void ui_amsEditor_onManagerPageDownClicked(lv_event_t *e)
     ui_amsEditor_rebuild();
 }
 
+// The page after the one that is shown.
 static void ui_amsEditor_onPageDownClicked(lv_event_t *e)
 {
-    ui_amsPage++;
+    ui_amsPickerPage++;
     ui_amsEditor_rebuild();
 }
 
@@ -736,13 +849,13 @@ static void ui_amsEditor_onCustomClicked(lv_event_t *e)
 static void ui_amsEditor_onCustomTypeClicked(lv_event_t *e)
 {
     uintptr_t index = (uintptr_t)lv_event_get_user_data(e);
-    if (index >= UI_AMS_MATERIAL_TYPE_COUNT)
+    if (index >= (uintptr_t)xtouch_catalogue_type_count())
     {
         return;
     }
 
-    ui_amsEditor_copy(ui_amsFormType, sizeof(ui_amsFormType), ui_ams_material_types[index]);
-    ui_amsEditor_copy(ui_amsFormName, sizeof(ui_amsFormName), ui_ams_material_types[index]);
+    ui_amsEditor_copy(ui_amsFormType, sizeof(ui_amsFormType), xtouch_catalogue_type_name((int)index));
+    ui_amsEditor_copy(ui_amsFormName, sizeof(ui_amsFormName), xtouch_catalogue_type_name((int)index));
 
     // The generic preset of the material gives the printer side id and the
     // temperature range, so a custom entry is always assignable.
@@ -840,7 +953,7 @@ static void ui_amsEditor_onCustomSaveClicked(lv_event_t *e)
     xtouch_materials_add(material.id, material.type, material.name, material.color,
                          material.temp_min, material.temp_max, material.stock, material.source);
 
-    ui_amsEditor_apply_material(&material);
+    ui_amsEditor_apply_material(&material, material.name);
 }
 
 // --- remote source -------------------------------------------------------
@@ -971,16 +1084,12 @@ static lv_obj_t *ui_amsEditor_createTrayTile(lv_obj_t *parent, const XTouchAmsTr
 // enough that every unit at once would not fit.
 static void ui_amsEditor_buildManager(lv_obj_t *parent)
 {
-    int unitCount = bambuStatus.ams_unit_count;
-    int externalPages = bambuStatus.vt_tray_count > 0 ? 1 : 0;
-    int pageCount = unitCount + externalPages;
+    int unitCount = ui_amsEditor_unit_count();
 
-    if (pageCount <= 0)
-    {
-        lv_obj_t *empty = ui_amsEditor_createLabel(parent, "NO AMS DETECTED", UI_AMS_MUTED);
-        lv_obj_center(empty);
-        return;
-    }
+    // The external spool is always there: a printer without an AMS still
+    // has a place for a spool that stands next to it.
+    int externalPages = 1;
+    int pageCount = unitCount + externalPages;
 
     if (ui_amsManagerPage >= pageCount)
     {
@@ -1004,7 +1113,14 @@ static void ui_amsEditor_buildManager(lv_obj_t *parent)
     else
     {
         XTouchAmsUnit *unit = &bambuStatus.ams_units[ui_amsManagerPage];
-        snprintf(header, sizeof(header), "AMS %d   %d%% RH   %.0f C", unit->id + 1, unit->humidity, (double)unit->temp);
+        if (unit->exist)
+        {
+            snprintf(header, sizeof(header), "AMS %d   %d%% RH   %.0f C", unit->id + 1, unit->humidity, (double)unit->temp);
+        }
+        else
+        {
+            snprintf(header, sizeof(header), "AMS %d   NOT REPORTED", ui_amsManagerPage + 1);
+        }
     }
     lv_obj_t *headerLabel = ui_amsEditor_createLabel(card, header, UI_AMS_MUTED);
 
@@ -1111,148 +1227,333 @@ static void ui_amsEditor_buildSlot(lv_obj_t *parent)
     lv_obj_set_pos(choose, 150, 0);
 }
 
-static void ui_amsEditor_buildPicker(lv_obj_t *parent)
+// The row of the kinds of material at the top of the picker.
+//
+// There are more kinds than fit on the screen, so the row is scrolled
+// sideways. The kind that is chosen is scrolled into the view, so the user
+// always sees where he is.
+//
+// The row stands outside the list of the picker: it is the way into the
+// filaments, so it is on the screen the whole time.
+static lv_obj_t *ui_amsEditor_buildTypeChips(lv_obj_t *parent)
 {
-    // Material type filters
-    lv_obj_t *filters = ui_amsEditor_createRow(parent, 300, 26, &ui_amsStyleRow);
+    lv_obj_t *chips = ui_amsEditor_createRow(parent, 300, 26, &ui_amsStyleRow);
+    lv_obj_set_scroll_dir(chips, LV_DIR_HOR);
+    lv_obj_clear_flag(chips, LV_OBJ_FLAG_SCROLL_ELASTIC);
+    lv_obj_set_scrollbar_mode(chips, LV_SCROLLBAR_MODE_OFF);
 
-    // There are more kinds of material than fit on the screen, so the row of
-    // the filters is scrolled sideways.
-    lv_obj_set_scroll_dir(filters, LV_DIR_HOR);
-    lv_obj_clear_flag(filters, LV_OBJ_FLAG_SCROLL_ELASTIC);
-    lv_obj_set_scrollbar_mode(filters, LV_SCROLLBAR_MODE_OFF);
+    // The gesture that scrolls the row sideways must not scroll the list
+    // below it.
+    lv_obj_add_flag(chips, LV_OBJ_FLAG_SCROLL_CHAIN);
 
-    // Every filter is as wide as its text, so a long kind of material is
-    // never cut.
-    lv_obj_t *all = ui_amsEditor_createChip(filters, "ALL", ui_amsEditor_onFilterClicked, (void *)(intptr_t)-1);
-    if (ui_amsFilter < 0)
+    // The spools of the user come first: they are the spools that are on
+    // the shelf.
+    if (xtouch_materials_count() > 0)
     {
-        lv_obj_add_style(all, &ui_amsStyleAccent, 0);
+        lv_obj_t *mine = ui_amsEditor_createChip(chips, "MY SPOOLS", ui_amsEditor_onTypeClicked,
+                                                  (void *)(intptr_t)-1);
+        if (ui_amsPickerMine)
+        {
+            lv_obj_add_style(mine, &ui_amsStyleAccent, 0);
+            lv_obj_scroll_to_view_recursive(mine, LV_ANIM_OFF);
+        }
     }
 
-    for (int i = 0; i < ui_amsFilterTypeCount; i++)
+    for (int i = 0; i < xtouch_catalogue_type_count(); i++)
     {
-        lv_obj_t *chip = ui_amsEditor_createChip(filters, ui_amsFilterTypes[i], ui_amsEditor_onFilterClicked, (void *)(intptr_t)i);
-        if (ui_amsFilter == i)
+        lv_obj_t *chip = ui_amsEditor_createChip(chips, xtouch_catalogue_type_name(i),
+                                                  ui_amsEditor_onTypeClicked, (void *)(intptr_t)i);
+        if (!ui_amsPickerMine && ui_amsPickerType == i)
         {
             lv_obj_add_style(chip, &ui_amsStyleAccent, 0);
+            lv_obj_scroll_to_view_recursive(chip, LV_ANIM_OFF);
         }
     }
 
-    // The rows of the current page
-    int total = 0;
-    for (int i = 0; i < xtouch_materials_count(); i++)
+    return chips;
+}
+
+// The bar at the bottom of the picker: the pages of the list and the way
+// into a material of the user's own.
+static void ui_amsEditor_buildPickerFooter(lv_obj_t *parent, int pageCount)
+{
+    lv_obj_t *footer = ui_amsEditor_createBox(parent, 300, 30);
+
+    if (pageCount > 1)
     {
-        const XTouchMaterial *material = xtouch_materials_get(i);
-        if (ui_amsFilter >= 0)
+        lv_obj_t *previous = ui_amsEditor_createButton(footer, "<", 28, 26, ui_amsEditor_onPageUpClicked, NULL);
+        lv_obj_set_pos(previous, 0, 0);
+
+        char pageText[24];
+        snprintf(pageText, sizeof(pageText), "%d/%d", ui_amsPickerPage + 1, pageCount);
+        lv_obj_t *pageLabel = ui_amsEditor_createLabel(footer, pageText, UI_AMS_MUTED);
+        lv_obj_set_width(pageLabel, 46);
+        lv_obj_set_style_text_align(pageLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+        lv_obj_set_pos(pageLabel, 32, 2);
+
+        lv_obj_t *next = ui_amsEditor_createButton(footer, ">", 28, 26, ui_amsEditor_onPageDownClicked, NULL);
+        lv_obj_set_pos(next, 82, 0);
+    }
+
+    lv_obj_t *custom = ui_amsEditor_createButton(footer, "CUSTOM", 90, 26, ui_amsEditor_onCustomClicked, NULL);
+    lv_obj_set_pos(custom, 206, 0);
+}
+
+// The profiles of the kind of material that is chosen.
+//
+// A profile is a kind of filament with all the colours it comes in: "PLA
+// Basic" is a profile, "Galaxy Black" is a colour of it.
+//
+// Only the profiles of the page are built, so a kind of material with many
+// profiles does not take the memory of the device.
+static void ui_amsEditor_buildProfiles(lv_obj_t *parent, int first, int last)
+{
+    for (int i = first; i < last; i++)
+    {
+        int profile = xtouch_catalogue_type_profile(ui_amsPickerType, i);
+        if (profile < 0)
         {
-            if (ui_amsFilter >= ui_amsFilterTypeCount || strcmp(material->type, ui_amsFilterTypes[ui_amsFilter]) != 0)
-            {
-                continue;
-            }
-        }
-        total++;
-    }
-
-    int pageCount = (total + UI_AMS_PICKER_PAGE_SIZE - 1) / UI_AMS_PICKER_PAGE_SIZE;
-    if (pageCount < 1)
-    {
-        pageCount = 1;
-    }
-    if (ui_amsPage >= pageCount)
-    {
-        ui_amsPage = pageCount - 1;
-    }
-    if (ui_amsPage < 0)
-    {
-        ui_amsPage = 0;
-    }
-
-    int pageStart = ui_amsPage * UI_AMS_PICKER_PAGE_SIZE;
-    int matched = 0;
-    int shown = 0;
-
-    for (int i = 0; i < xtouch_materials_count() && shown < UI_AMS_PICKER_ROWS; i++)
-    {
-        const XTouchMaterial *material = xtouch_materials_get(i);
-
-        if (ui_amsFilter >= 0)
-        {
-            if (ui_amsFilter >= ui_amsFilterTypeCount || strcmp(material->type, ui_amsFilterTypes[ui_amsFilter]) != 0)
-            {
-                continue;
-            }
-        }
-
-        if (matched < pageStart)
-        {
-            matched++;
             continue;
         }
-        matched++;
 
         lv_obj_t *row = lv_obj_create(parent);
-        lv_obj_set_size(row, 300, 24);
+        lv_obj_set_size(row, 300, 26);
         lv_obj_add_style(row, &ui_amsStyleTile, 0);
-        lv_obj_add_style(row, &ui_amsStyleRowTight, 0);
+        lv_obj_add_style(row, &ui_amsStyleRow, 0);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
 
-        lv_obj_t *swatch = ui_amsEditor_createSwatch(row, 14, 14, material->color, &ui_amsStyleSwatch);
+        // The name of the profile.
+        lv_obj_t *name = ui_amsEditor_createLabel(row, xtouch_catalogue_profile_name(profile), UI_AMS_TEXT);
+        lv_obj_set_width(name, 180);
+        lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
 
-        // The name of the spool, the id of the filament and the temperatures
-        // stand on one line. A row of the list costs the device as little
-        // memory as it can: the memory of the screen of the device is small.
+        // How many colours it comes in.
+        char countText[16];
+        snprintf(countText, sizeof(countText), "%d COLOURS", xtouch_catalogue_profile_size(profile));
+        lv_obj_t *colours = ui_amsEditor_createLabel(row, countText, UI_AMS_MUTED);
+        lv_obj_set_width(colours, 96);
+        lv_obj_set_style_text_align(colours, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+
+        lv_obj_add_event_cb(row, ui_amsEditor_onProfileClicked, LV_EVENT_CLICKED,
+                            (void *)(uintptr_t)profile);
+    }
+}
+
+// The spools of the user.
+//
+// They are the spools that are on the shelf, so they are the ones the user
+// is looking for most of the time.
+static void ui_amsEditor_buildMine(lv_obj_t *parent, int first, int last)
+{
+    for (int i = first; i < last; i++)
+    {
+        const XTouchMaterial *material = xtouch_materials_get(i);
+
+        lv_obj_t *row = lv_obj_create(parent);
+        lv_obj_set_size(row, 300, 26);
+        lv_obj_add_style(row, &ui_amsStyleTile, 0);
+        lv_obj_add_style(row, &ui_amsStyleRow, 0);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+
+        lv_obj_t *swatch = ui_amsEditor_createSwatch(row, 16, 16, material->color, &ui_amsStyleSwatch);
+
+        // The name of the spool and the facts of it stand next to each other.
         char facts[40];
         snprintf(facts, sizeof(facts), "%s  %d-%d", material->id, material->temp_min, material->temp_max);
 
         if (material->stock > 0)
         {
-            // The number of the spools the user has of this material.
             char stock[8];
             snprintf(stock, sizeof(stock), "  x%d", material->stock);
             strncat(facts, stock, sizeof(facts) - strlen(facts) - 1);
         }
 
-        // The name is cut so that the id and the temperatures still fit.
+        lv_coord_t room = 268 - ui_amsEditor_textWidth(facts, &lv_font_montserrat_14) - 8;
         char nameText[XTOUCH_MATERIAL_NAME_MAX + 4];
-        lv_coord_t room = 276 - ui_amsEditor_textWidth(facts, &lv_font_montserrat_14) - 8;
         ui_amsEditor_fitText(material->name, nameText, sizeof(nameText), room, &lv_font_montserrat_14);
 
         char line[XTOUCH_MATERIAL_NAME_MAX + 48];
         snprintf(line, sizeof(line), "%s  %s", nameText, facts);
 
         lv_obj_t *text = ui_amsEditor_createLabel(row, line, UI_AMS_TEXT);
-        lv_obj_set_width(text, 276);
+        lv_obj_set_width(text, 268);
         lv_obj_set_style_text_align(text, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
 
         lv_obj_add_event_cb(row, ui_amsEditor_onMaterialClicked, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
-        shown++;
     }
+}
 
-    if (shown == 0)
+// The colours of the profile that is chosen.
+//
+// The colours stand in a grid of squares: the colour itself is the quickest
+// way to know a filament, and the name of it stands under it.
+static void ui_amsEditor_buildColours(lv_obj_t *parent)
+{
+    int first = xtouch_catalogue_profile_first(ui_amsPickerProfile);
+    int size = xtouch_catalogue_profile_size(ui_amsPickerProfile);
+
+    // The way back to the profiles, the name of the profile and the
+    // temperatures of the nozzle.
+    lv_obj_t *header = ui_amsEditor_createRow(parent, 300, 24, &ui_amsStyleRow);
+
+    lv_obj_t *back = ui_amsEditor_createButton(header, "< BACK", 62, 22, ui_amsEditor_onBackClicked, NULL);
+    lv_obj_set_pos(back, 0, 0);
+
+    // The name of the profile is cut, so it never stands over the
+    // temperatures of it.
+    char profileName[40];
+    ui_amsEditor_fitText(xtouch_catalogue_profile_name(ui_amsPickerProfile), profileName,
+                         sizeof(profileName), 170, &lv_font_montserrat_14);
+
+    lv_obj_t *title = ui_amsEditor_createLabel(header, profileName, UI_AMS_TEXT);
+    lv_obj_set_width(title, 170);
+    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
+
+    XTouchMaterial profileMaterial;
+    if (xtouch_catalogue_get(xtouch_catalogue_profile_first(ui_amsPickerProfile), &profileMaterial))
     {
-        lv_obj_t *empty = ui_amsEditor_createLabel(parent, "NO MATERIALS", UI_AMS_MUTED);
-        lv_obj_center(empty);
+        char tempText[16];
+        snprintf(tempText, sizeof(tempText), "%d-%d", profileMaterial.temp_min, profileMaterial.temp_max);
+        lv_obj_t *temps = ui_amsEditor_createLabel(header, tempText, UI_AMS_MUTED);
+        lv_obj_set_width(temps, 58);
+        lv_obj_set_style_text_align(temps, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
     }
 
-    // Pager and the manual entry
-    lv_obj_t *footer = ui_amsEditor_createBox(parent, 300, 30);
+    int start = ui_amsPickerPage * UI_AMS_PICKER_PAGE_SIZE;
 
-    lv_obj_t *previous = ui_amsEditor_createButton(footer, "<", 28, 26, ui_amsEditor_onPageUpClicked, NULL);
-    lv_obj_set_pos(previous, 0, 0);
+    for (int row = 0; row < UI_AMS_PICKER_ROWS; row++)
+    {
+        lv_obj_t *line = ui_amsEditor_createRow(parent, 300, 38, &ui_amsStyleRowTight);
 
-    char pageText[24];
-    snprintf(pageText, sizeof(pageText), "%d/%d", ui_amsPage + 1, pageCount);
-    lv_obj_t *pageLabel = ui_amsEditor_createLabel(footer, pageText, UI_AMS_MUTED);
-    lv_obj_set_width(pageLabel, 46);
-    lv_obj_set_style_text_align(pageLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-    lv_obj_set_pos(pageLabel, 32, 2);
+        for (int column = 0; column < UI_AMS_PICKER_COLUMNS; column++)
+        {
+            int index = start + row * UI_AMS_PICKER_COLUMNS + column;
+            if (index >= size)
+            {
+                break;
+            }
 
-    lv_obj_t *next = ui_amsEditor_createButton(footer, ">", 28, 26, ui_amsEditor_onPageDownClicked, NULL);
-    lv_obj_set_pos(next, 82, 0);
+            XTouchMaterial material;
+            if (!xtouch_catalogue_get(first + index, &material))
+            {
+                continue;
+            }
 
-    lv_obj_t *custom = ui_amsEditor_createButton(footer, "CUSTOM", 90, 26, ui_amsEditor_onCustomClicked, NULL);
-    lv_obj_set_pos(custom, 206, 0);
+            lv_obj_t *cell = lv_obj_create(line);
+            lv_obj_set_size(cell, 100, 36);
+            lv_obj_add_style(cell, &ui_amsStylePlain, 0);
+            lv_obj_add_style(cell, &ui_amsStyleColumnMiddle, 0);
+            lv_obj_clear_flag(cell, LV_OBJ_FLAG_SCROLLABLE);
+
+            lv_obj_t *swatch = ui_amsEditor_createSwatch(cell, 96, 16, material.color, &ui_amsStyleSwatch);
+            lv_obj_add_flag(swatch, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_event_cb(swatch, ui_amsEditor_onColourClicked, LV_EVENT_CLICKED,
+                                (void *)(uintptr_t)(first + index));
+
+            // The name of the colour under the colour itself. A name that is
+            // too long is cut, so it never stands over the colour next to it.
+            char colourName[40];
+            ui_amsEditor_fitText(xtouch_catalogue_colour_name(first + index), colourName,
+                                 sizeof(colourName), 100, &lv_font_montserrat_14);
+
+            lv_obj_t *label = ui_amsEditor_createLabel(cell, colourName, UI_AMS_TEXT);
+            lv_obj_set_width(label, 100);
+            lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+        }
+    }
+}
+
+// The picker of the materials.
+//
+// It has three levels: the kind of material is chosen in the row at the top,
+// the profile of it in the list below it and the colour of it in the grid of
+// the colours.
+static void ui_amsEditor_buildPicker(lv_obj_t *parent)
+{
+    int pageCount = 1;
+
+    if (ui_amsPickerMine)
+    {
+        // The spools of the user.
+        int total = xtouch_materials_count();
+        pageCount = (total + UI_AMS_PICKER_PROFILE_PAGE_SIZE - 1) / UI_AMS_PICKER_PROFILE_PAGE_SIZE;
+        if (pageCount < 1)
+        {
+            pageCount = 1;
+        }
+        if (ui_amsPickerPage >= pageCount)
+        {
+            ui_amsPickerPage = pageCount - 1;
+        }
+        if (ui_amsPickerPage < 0)
+        {
+            ui_amsPickerPage = 0;
+        }
+
+        int first = ui_amsPickerPage * UI_AMS_PICKER_PROFILE_PAGE_SIZE;
+        int last = first + UI_AMS_PICKER_PROFILE_PAGE_SIZE;
+        if (last > total)
+        {
+            last = total;
+        }
+
+        ui_amsEditor_buildMine(parent, first, last);
+
+        if (total == 0)
+        {
+            lv_obj_t *empty = ui_amsEditor_createLabel(parent, "NO SPOOLS OF YOUR OWN", UI_AMS_MUTED);
+            lv_obj_center(empty);
+        }
+    }
+    else if (ui_amsPickerLevel == UI_AMS_PICKER_COLOUR)
+    {
+        // The colours of the profile.
+        int size = xtouch_catalogue_profile_size(ui_amsPickerProfile);
+        pageCount = (size + UI_AMS_PICKER_PAGE_SIZE - 1) / UI_AMS_PICKER_PAGE_SIZE;
+        if (pageCount < 1)
+        {
+            pageCount = 1;
+        }
+        if (ui_amsPickerPage >= pageCount)
+        {
+            ui_amsPickerPage = pageCount - 1;
+        }
+        if (ui_amsPickerPage < 0)
+        {
+            ui_amsPickerPage = 0;
+        }
+
+        ui_amsEditor_buildColours(parent);
+    }
+    else
+    {
+        // The profiles of the kind of material.
+        int total = xtouch_catalogue_type_profile_count(ui_amsPickerType);
+        pageCount = (total + UI_AMS_PICKER_PROFILE_PAGE_SIZE - 1) / UI_AMS_PICKER_PROFILE_PAGE_SIZE;
+        if (pageCount < 1)
+        {
+            pageCount = 1;
+        }
+        if (ui_amsPickerPage >= pageCount)
+        {
+            ui_amsPickerPage = pageCount - 1;
+        }
+        if (ui_amsPickerPage < 0)
+        {
+            ui_amsPickerPage = 0;
+        }
+
+        int first = ui_amsPickerPage * UI_AMS_PICKER_PROFILE_PAGE_SIZE;
+        int last = first + UI_AMS_PICKER_PROFILE_PAGE_SIZE;
+        if (last > total)
+        {
+            last = total;
+        }
+
+        ui_amsEditor_buildProfiles(parent, first, last);
+    }
+
+    ui_amsEditor_buildPickerFooter(parent, pageCount);
 }
 
 static void ui_amsEditor_buildCustom(lv_obj_t *parent)
@@ -1262,17 +1563,19 @@ static void ui_amsEditor_buildCustom(lv_obj_t *parent)
     // Material type
     //
     // There are more kinds of material than fit on the screen, so the row of
-    // the kinds is scrolled sideways, the same way the row of the filters
-    // of the list of the materials is.
+    // the kinds is scrolled sideways, the same way the row of the kinds of
+    // the picker is.
     lv_obj_t *typeRow = ui_amsEditor_createRow(parent, 300, 26, &ui_amsStyleRow);
     lv_obj_set_scroll_dir(typeRow, LV_DIR_HOR);
     lv_obj_clear_flag(typeRow, LV_OBJ_FLAG_SCROLL_ELASTIC);
     lv_obj_set_scrollbar_mode(typeRow, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(typeRow, LV_OBJ_FLAG_SCROLL_CHAIN);
 
-    for (int index = 0; index < (int)UI_AMS_MATERIAL_TYPE_COUNT; index++)
+    for (int index = 0; index < xtouch_catalogue_type_count(); index++)
     {
-        lv_obj_t *chip = ui_amsEditor_createChip(typeRow, ui_ams_material_types[index], ui_amsEditor_onCustomTypeClicked, (void *)(uintptr_t)index);
-        if (strcmp(ui_amsFormType, ui_ams_material_types[index]) == 0)
+        lv_obj_t *chip = ui_amsEditor_createChip(typeRow, xtouch_catalogue_type_name(index),
+                                                 ui_amsEditor_onCustomTypeClicked, (void *)(uintptr_t)index);
+        if (strcmp(ui_amsFormType, xtouch_catalogue_type_name(index)) == 0)
         {
             lv_obj_add_style(chip, &ui_amsStyleAccent, 0);
             lv_obj_scroll_to_view_recursive(chip, LV_ANIM_OFF);
@@ -1626,6 +1929,14 @@ static void ui_amsEditor_rebuild(void)
 
     lv_obj_clean(ui_amsContent);
 
+    // The row of the kinds of material belongs to the picker alone. It is
+    // taken away when the picker is left.
+    if (ui_amsTypeChips != NULL)
+    {
+        lv_obj_del(ui_amsTypeChips);
+        ui_amsTypeChips = NULL;
+    }
+
     // The keyboard is only there when the user has to type something. When
     // the view changes, the keyboard goes away, so the memory it takes is
     // free for the screen that is being built.
@@ -1641,10 +1952,19 @@ static void ui_amsEditor_rebuild(void)
     if (ui_amsView == UI_AMS_VIEW_STATUS)
     {
         lv_obj_set_size(ui_amsContent, 308, 96);
+        lv_obj_set_pos(ui_amsContent, 4, 28);
+    }
+    else if (ui_amsView == UI_AMS_VIEW_PICKER)
+    {
+        // The row of the kinds of material stands above the list, so the
+        // list is shorter.
+        lv_obj_set_size(ui_amsContent, 308, 176);
+        lv_obj_set_pos(ui_amsContent, 4, 56);
     }
     else
     {
         lv_obj_set_size(ui_amsContent, 308, 202);
+        lv_obj_set_pos(ui_amsContent, 4, 28);
     }
 
     switch (ui_amsView)
@@ -1653,6 +1973,11 @@ static void ui_amsEditor_rebuild(void)
         ui_amsEditor_buildSlot(ui_amsContent);
         break;
     case UI_AMS_VIEW_PICKER:
+        // The row of the kinds of material is the way into the filaments, so
+        // it stands outside the list and is on the screen the whole time.
+        ui_amsTypeChips = ui_amsEditor_buildTypeChips(ui_amsOverlay);
+        lv_obj_set_pos(ui_amsTypeChips, 4, 28);
+
         ui_amsEditor_buildPicker(ui_amsContent);
         break;
     case UI_AMS_VIEW_CUSTOM:
@@ -1671,7 +1996,11 @@ static void ui_amsEditor_rebuild(void)
     }
 }
 
-void ui_amsEditor_open(void)
+// Builds the editor and shows the view that is asked for.
+//
+// The manager shows the units of the AMS, a slot shows what is in one slot
+// and what can be put in it.
+static void ui_amsEditor_show(int unit, int tray, int view)
 {
     ui_amsEditor_close();
 
@@ -1707,11 +2036,21 @@ void ui_amsEditor_open(void)
     // touched, and sits over the lower half of the screen while it is up.
     ui_amsKeyboard = NULL;
 
-    ui_amsView = UI_AMS_VIEW_MANAGER;
-    ui_amsUnit = 0;
-    ui_amsTray = 0;
+    ui_amsView = view;
+    ui_amsUnit = unit;
+    ui_amsTray = tray;
 
     ui_amsEditor_rebuild();
+}
+
+void ui_amsEditor_open(void)
+{
+    ui_amsEditor_show(0, 0, UI_AMS_VIEW_MANAGER);
+}
+
+void ui_amsEditor_open_slot(int unit, int tray)
+{
+    ui_amsEditor_show(unit, tray, UI_AMS_VIEW_SLOT);
 }
 
 void ui_amsEditor_close(void)
@@ -1722,6 +2061,7 @@ void ui_amsEditor_close(void)
         ui_amsOverlay = NULL;
         ui_amsContent = NULL;
         ui_amsKeyboard = NULL;
+        ui_amsTypeChips = NULL;
         ui_amsUrlInput = NULL;
         ui_amsKeyInput = NULL;
     }

@@ -2358,35 +2358,65 @@ static void test_the_choice_of_the_material(void)
     printf("  the list of the materials uses %u bytes, %u are left\n",
            (unsigned int)harness_memory_used(), (unsigned int)harness_memory_free());
 
-    check(findByText(lv_layer_top(), "ALL") != NULL,
-          "the list of the materials has the filter of all of them");
-    check(findByText(lv_layer_top(), "PLA SILK") != NULL,
-          "the list of the materials has a filter for every kind");
+    // The kinds of material stand in a row at the top that is scrolled
+    // sideways, and the spools of the user come first.
+    check(findExactText(lv_layer_top(), "MY SPOOLS") != NULL,
+          "the list of the materials has the spools of the user first");
+    check(findExactText(lv_layer_top(), "PLA") != NULL,
+          "the list of the materials has the kind of the spool in the slot");
+    check(findExactText(lv_layer_top(), "ABS") != NULL,
+          "the list of the materials has a kind for every material");
+    check(findExactText(lv_layer_top(), "PETG HF") != NULL,
+          "the list of the materials has the kinds with a long name");
+
+    // The profiles of the kind of material are below the row.
+    check(findExactText(lv_layer_top(), "PLA") != NULL,
+          "the list of the materials shows the profiles of the kind");
+    check(findByText(lv_layer_top(), "COLOURS") != NULL,
+          "the list of the materials says how many colours a profile has");
+
+    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the list of the materials");
+    memoryMark("the picker");
+
+    // The kind of material of another kind: the profiles of it are shown.
+    pressLabel(lv_layer_top(), "ABS");
+
+    lv_obj_t *abs = findExactText(lv_layer_top(), "ABS");
+    check(abs != NULL, "the list of the materials has the kind of material");
+
+    // The profiles of the other kinds are not in the list any more.
+    lv_obj_t *basic = findByText(lv_layer_top(), "PLA Basic");
+    check(basic == NULL || !isReallyVisible(basic),
+          "the list of the materials only shows the kind that was chosen");
+
+    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the list of one kind of material");
+
+    // A profile of the kind: the colours of it are shown.
+    pressButton(lv_layer_top(), "ABS");
+
+    check(findByText(lv_layer_top(), "< BACK") != NULL,
+          "the colours of a profile have a way back to the profiles");
+    check(findByText(lv_layer_top(), "ABS") != NULL,
+          "the colours of a profile say which profile they belong to");
+
+    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the colours of a profile");
+    memoryMark("the colours");
+
+    // The way back to the profiles.
+    pressButton(lv_layer_top(), "< BACK");
+
+    check(findByText(lv_layer_top(), "COLOURS") != NULL,
+          "the way back from the colours leads to the profiles");
+
+    // The spools of the user.
+    pressLabel(lv_layer_top(), "MY SPOOLS");
+
     check(findByText(lv_layer_top(), "Bambu PLA Silk") != NULL,
           "the list of the materials has the spools of the account");
     check(findByText(lv_layer_top(), "x2") != NULL,
           "the list of the materials says how many spools there are");
 
-    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the list of the materials");
-    memoryMark("the picker");
-
-    // The filter of one kind of material.
-    pressLabel(lv_layer_top(), "ABS");
-
-    lv_obj_t *abs = findByText(lv_layer_top(), "ABS");
-    check(abs != NULL, "the list of the materials has the kind of material");
-
-    // The materials of the other kinds are not in the list any more. The
-    // name of a material is not the same as its kind, so the name of a
-    // material of another kind is not on the screen.
-    lv_obj_t *silk = findByText(lv_layer_top(), "PLA Silk");
-    check(silk == NULL || !isReallyVisible(silk),
-          "the list of the materials only shows the kind that was chosen");
-
-    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the list of one kind of material");
-
-    // All of them again.
-    pressLabel(lv_layer_top(), "ALL");
+    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the spools of the user");
 
     // A spool of the account of the user is chosen.
     pressButton(lv_layer_top(), "Bambu PLA Silk");
@@ -2458,6 +2488,188 @@ static void test_the_choice_of_the_material(void)
     forgetScreen(&ui_filamentScreen);
 }
 
+// The slots of the AMS stand in the top bar of the home screen, next to
+// the sign of the network and the camera. They are always there, so the
+// section of the filament does not move, and they carry the colours of the
+// filaments that are in the slots.
+static void test_the_slots_in_the_top_bar(void)
+{
+    printf("the slots in the top bar\n");
+
+    // The printer has one AMS with four slots and an external spool.
+    memset(&bambuStatus, 0, sizeof(bambuStatus));
+
+    bambuStatus.ams_unit_count = 1;
+
+    XTouchAmsUnit *unit = &bambuStatus.ams_units[0];
+    unit->id = 0;
+    unit->exist = true;
+    unit->humidity = 42;
+    unit->temp = 23.0f;
+
+    const char *colours[4] = {"FF0000FF", "00FF00FF", "0000FFFF", "FFFFFF00"};
+
+    for (int tray = 0; tray < XTOUCH_AMS_MAX_TRAYS; tray++)
+    {
+        unit->trays[tray].id = tray;
+        unit->trays[tray].exist = tray != 2; // the third slot is empty
+        strncpy(unit->trays[tray].tray_color, colours[tray], sizeof(unit->trays[tray].tray_color) - 1);
+    }
+
+    ui_homeScreen_screen_init();
+    lv_disp_load_scr(ui_homeScreen);
+    lv_timer_handler();
+
+    lv_obj_t *strip = ui_home_ams_strip();
+
+    check(strip != NULL, "the home screen has the strip of the slots");
+    check(isReallyVisible(strip), "the strip of the slots is always on the screen");
+
+    // The four boxes are there and they are not hidden.
+    for (int box = 0; box < 4; box++)
+    {
+        lv_obj_t *colour = lv_obj_get_child(strip, box);
+        check(colour != NULL, "the strip of the slots has four boxes");
+        check(colour != NULL && isReallyVisible(colour), "the boxes of the slots are on the screen");
+    }
+
+    // The boxes carry the colours of the filaments that are in the slots.
+    for (int box = 0; box < 4; box++)
+    {
+        lv_obj_t *colour = lv_obj_get_child(strip, box);
+        if (colour == NULL)
+        {
+            continue;
+        }
+
+        // The colour of the printer is written as "RRGGBBAA"; the screen
+        // takes the first six of them.
+        char rgb[7];
+        strncpy(rgb, colours[box], 6);
+        rgb[6] = '\0';
+
+        lv_color_t wanted = lv_color_hex(strtoul(rgb, NULL, 16));
+        lv_color_t shown = lv_obj_get_style_bg_color(colour, LV_PART_MAIN);
+
+        if (box == 2)
+        {
+            check(shown.full != wanted.full,
+                  "the empty slot does not carry the colour of a filament");
+        }
+        else
+        {
+            check(shown.full == wanted.full,
+                  "the box of the slot carries the colour of the filament");
+        }
+    }
+
+    // A box is touched: the editor of the AMS opens on the slot.
+    lv_obj_t *first = lv_obj_get_child(strip, 0);
+    lv_event_send(first, LV_EVENT_CLICKED, NULL);
+    lv_timer_handler();
+
+    check(findByText(lv_layer_top(), "AMS 1   SLOT 1") != NULL,
+          "the editor of the AMS opens on the slot that was touched");
+
+    ui_amsEditor_close();
+    lv_timer_handler();
+
+    // The printer says nothing at all: the boxes are still there, so the
+    // screen does not move.
+    memset(&bambuStatus, 0, sizeof(bambuStatus));
+
+    ui_home_update_ams();
+    lv_timer_handler();
+
+    check(isReallyVisible(strip), "the strip of the slots stays on the screen without a printer");
+
+    lv_obj_t *empty = lv_obj_get_child(strip, 0);
+    lv_color_t shown = lv_obj_get_style_bg_color(empty, LV_PART_MAIN);
+    check(shown.full == lv_color_hex(0x3A3A3C).full,
+          "the box of a slot without a printer is the colour of an empty slot");
+
+    // The external spool of the printer stands in the first box.
+    bambuStatus.vt_tray_count = 1;
+    bambuStatus.vt_tray[0].exist = true;
+    strcpy(bambuStatus.vt_tray[0].tray_color, "123456FF");
+
+    ui_home_update_ams();
+    lv_timer_handler();
+
+    shown = lv_obj_get_style_bg_color(empty, LV_PART_MAIN);
+    check(shown.full == lv_color_hex(0x123456).full,
+          "the first box carries the colour of the external spool");
+
+    // A box is touched without an AMS: the editor opens on the external
+    // spool.
+    lv_event_send(empty, LV_EVENT_CLICKED, NULL);
+    lv_timer_handler();
+
+    check(findByText(lv_layer_top(), "EXTERNAL SPOOL") != NULL,
+          "the editor of the AMS opens on the external spool");
+
+    ui_amsEditor_close();
+    lv_timer_handler();
+
+    memset(&bambuStatus, 0, sizeof(bambuStatus));
+
+    forgetScreen(&ui_homeScreen);
+}
+
+// The editor of the AMS is never empty. When the printer does not say
+// anything - it is asleep, or the status comes from somewhere else - the
+// editor still shows a unit and the external spool.
+static void test_the_editor_without_a_printer(void)
+{
+    printf("the editor of the AMS without a printer\n");
+
+    memset(&bambuStatus, 0, sizeof(bambuStatus));
+
+    // The device remembers that the printer had two units.
+    xTouchConfig.xTouchAmsUnits = 2;
+
+    ui_amsEditor_open();
+    lv_timer_handler();
+
+    check(findByText(lv_layer_top(), "AMS 1   NOT REPORTED") != NULL,
+          "the editor of the AMS shows the unit that was seen last");
+    check(findByText(lv_layer_top(), "1/3") != NULL,
+          "the editor of the AMS counts the units that were seen last and the external spool");
+
+    // The external spool is always there. There are two units and the
+    // external spool, so the third page is the external spool.
+    pressButton(lv_layer_top(), ">");
+    pressButton(lv_layer_top(), ">");
+
+    check(findByText(lv_layer_top(), "EXTERNAL SPOOL") != NULL,
+          "the editor of the AMS offers the external spool without a printer");
+
+    ui_amsEditor_close();
+    lv_timer_handler();
+
+    // Nothing was ever seen: one unit is assumed, so the editor is not
+    // empty either.
+    xTouchConfig.xTouchAmsUnits = 0;
+
+    ui_amsEditor_open();
+    lv_timer_handler();
+
+    check(findByText(lv_layer_top(), "/2") != NULL,
+          "the editor of the AMS is not empty when nothing was ever seen");
+
+    // The first page is the unit that is assumed.
+    pressButton(lv_layer_top(), "<");
+    pressButton(lv_layer_top(), "<");
+
+    check(findByText(lv_layer_top(), "AMS 1   NOT REPORTED") != NULL,
+          "the editor of the AMS assumes one unit when nothing was ever seen");
+
+    ui_amsEditor_close();
+    lv_timer_handler();
+
+    xTouchConfig.xTouchAmsUnits = 0;
+}
+
 int main(int argc, char **argv)
 {
     // The output has to appear at once, so a crash does not swallow it.
@@ -2494,6 +2706,8 @@ int main(int argc, char **argv)
     test_the_cloud_of_the_device();
     test_the_choice_of_the_source();
     test_the_choice_of_the_material();
+    test_the_slots_in_the_top_bar();
+    test_the_editor_without_a_printer();
     test_the_portal_at_the_start_of_the_device();
     test_when_the_memory_is_full();
     test_a_long_name();

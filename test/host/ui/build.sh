@@ -160,6 +160,7 @@ gcc $CFLAGS -c "$ROOT/src/ui/screens/ui_filamentScreen.c" -o "$OUT/ui_filamentSc
 gcc $CFLAGS -c "$ROOT/src/ui/components/ui_comp_filamentcomponent.c" -o "$OUT/ui_comp_filamentcomponent.o"
 gcc $CFLAGS -c "$ROOT/src/ui/components/ui_comp_amseditor.c" -o "$OUT/ui_comp_amseditor.o"
 gcc $CFLAGS -c "$ROOT/src/xtouch/materials.c" -o "$OUT/materials.o"
+gcc $CFLAGS -c "$ROOT/src/xtouch/materials_catalogue.c" -o "$OUT/materials_catalogue.o"
 
 # The panels that live on the top layer of the device for the whole time the
 # device is on.
@@ -192,6 +193,7 @@ g++ $CXXFLAGS \
     "$OUT/ui_comp_filamentcomponent.o" \
     "$OUT/ui_comp_amseditor.o" \
     "$OUT/materials.o" \
+    "$OUT/materials_catalogue.o" \
     "$OUT/ui_comp_confirmpanel.o" \
     "$OUT/ui_comp_hmspanel.o" \
     "$OUT/ui_homeScreen.o" \

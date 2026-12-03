@@ -4,14 +4,14 @@
 // Material library for the AMS / external spool editor.
 //
 // The library is the list of filaments the user can assign to a slot. It has
-// three tiers, all sharing this one store:
+// two tiers:
 //
-//   1. Generic presets (built into the firmware, always available offline).
-//      One per material, using the generic Bambu filament id the printer
-//      itself understands (PLA -> GFL99, PETG -> GFG99, ...).
-//   2. Remote entries (Bambuddy inventory / Bambu Cloud catalogue), carrying
-//      the real filament id, brand and colour of the spools the user owns.
-//   3. Manual entries the user typed in on the device.
+//   1. The catalogue of the firmware: the list of Bambu in OrcaSlicer, with
+//      every kind of filament, every colour it comes in, the id the printer
+//      knows it by and the temperatures it is printed at. It is in the flash
+//      of the chip and is read one filament at a time (materials_catalogue.h).
+//   2. The store of the device: the spools of the user, from Bambuddy or the
+//      Bambu Cloud, and the materials the user typed in on the device.
 //
 // The store is plain C so the UI (C) and the transport layer (C++) can both
 // reach it. JSON parsing and caching live in materials.hpp.
@@ -36,6 +36,7 @@ enum XTouchMaterialSource
     XTOUCH_MATERIAL_SOURCE_GENERIC = 0,
     XTOUCH_MATERIAL_SOURCE_REMOTE = 1,
     XTOUCH_MATERIAL_SOURCE_CUSTOM = 2,
+    XTOUCH_MATERIAL_SOURCE_CATALOGUE = 3,
 };
 
 typedef struct XTouchMaterialStruct
@@ -50,7 +51,7 @@ typedef struct XTouchMaterialStruct
     uint8_t source;
 } XTouchMaterial;
 
-// Fills the store with the built-in generic presets. Safe to call twice.
+// Empties the store of the device. Safe to call twice.
 void xtouch_materials_init(void);
 
 int xtouch_materials_count(void);
@@ -59,6 +60,8 @@ const XTouchMaterial *xtouch_materials_find_by_id(const char *id);
 int xtouch_materials_find_index_by_id(const char *id);
 
 // The generic preset for a material type, used to pre-fill a manual entry.
+// It comes from the catalogue of the firmware. The answer is in the memory of
+// the device and is good until the next question.
 const XTouchMaterial *xtouch_materials_generic_for_type(const char *type);
 
 // Normalizes "#RRGGBB", "RRGGBB" or "RRGGBBAA" into the "RRGGBBAA" form the
@@ -75,7 +78,7 @@ int xtouch_materials_add(const char *id, const char *type, const char *name, con
 // with that id.
 bool xtouch_materials_update_temps(const char *id, int temp_min, int temp_max);
 
-// Drops every remote entry, keeping the generic presets.
+// Drops every remote entry, keeping the materials the user typed in.
 void xtouch_materials_clear_remote(void);
 
 // Pulls the catalogue from the configured remote source. Returns the number of

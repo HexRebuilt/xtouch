@@ -263,6 +263,10 @@ extern "C"
         // ("<prefix>/printers/<serial>/status"), which is what a Home
         // Assistant feed needs, because its layout is the user's own.
         char xTouchStatusTopic[96];
+        // How many AMS units the printer has. It is remembered, so the editor
+        // of the AMS is not empty when the printer is asleep or when the
+        // status comes from somewhere else than the printer itself.
+        int xTouchAmsUnits;
         int xTouchBacklightLevel;
         int xTouchTFTOFFValue;
         bool xTouchWakeOnPrint;

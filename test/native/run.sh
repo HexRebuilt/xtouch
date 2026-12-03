@@ -40,11 +40,16 @@ g++ -std=c++14 -O1 -Wall \
 "$OUT/ams_parse_test"
 
 # The store of the materials is plain C, and is compiled as C, the way the
-# firmware compiles it.
+# firmware compiles it. The catalogue of the materials is plain C too.
 cc -std=c99 -O1 -Wall \
     -I"$ROOT/src" \
     -c "$ROOT/src/xtouch/materials.c" \
     -o "$OUT/materials.o"
+
+cc -std=c99 -O1 -Wall \
+    -I"$ROOT/src" \
+    -c "$ROOT/src/xtouch/materials_catalogue.c" \
+    -o "$OUT/materials_catalogue.o"
 
 g++ -std=c++14 -O1 -Wall \
     -I"$ROOT/src" \
@@ -53,6 +58,7 @@ g++ -std=c++14 -O1 -Wall \
     -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 \
     "$ROOT/test/native/cloud_test.cpp" \
     "$OUT/materials.o" \
+    "$OUT/materials_catalogue.o" \
     -o "$OUT/cloud_test"
 
 "$OUT/cloud_test"

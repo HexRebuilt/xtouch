@@ -64,6 +64,15 @@ extern "C"
     void onXTouchBedTemp(lv_event_t *e);
     void onXTouchBedTempTarget(lv_event_t *e);
 
+    // Paints the boxes of the slots in the top bar with the colours of the
+    // filaments that are in them. It is called when the status of the
+    // printer changes.
+    void ui_home_update_ams(void);
+
+    // The strip of the slots in the top bar, or NULL when the home screen
+    // is not on the screen.
+    lv_obj_t *ui_home_ams_strip(void);
+
 #ifdef __cplusplus
 } /*extern "C"*/
 #endif

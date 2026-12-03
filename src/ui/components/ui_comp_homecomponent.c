@@ -1,6 +1,9 @@
 #include <Arduino.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "../ui.h"
+#include "ui_comp_amseditor.h"
 #include "xtouch/globals.h"
 
 const char *xtouch_device_get_print_state()
@@ -164,21 +167,120 @@ void onXTouchBedTempTarget(lv_event_t *e)
     lv_obj_set_style_text_color(target, message->data > 0 ? lv_color_hex(0xff682a) : lv_color_hex(0xCCCCCC), LV_PART_MAIN | LV_STATE_DEFAULT);
 }
 
+// The strip of the slots in the top bar of the home screen.
+//
+// The strip is always there: the section of the filament does not move when
+// the printer sends a new status. The boxes show the colours of the slots
+// of the first AMS unit, or the colour of the external spool when the
+// printer has no AMS at all.
+//
+// The strip is remembered here, so the colours can be painted again when
+// the status of the printer changes. It is emptied when the screen goes
+// away, so a new screen starts with a clean sheet.
+static lv_obj_t *ui_homeAmsStrip = NULL;
+
+// The colours that are on the screen now. A box is only painted when its
+// colour is different from the one it has, so the screen is not woken up
+// for nothing.
+static char ui_homeAmsPainted[4][10] = {{0}, {0}, {0}, {0}};
+
+// The colour of a slot that has no filament in it.
+#define UI_HOME_AMS_EMPTY_COLOUR "3A3A3C"
+
+// The strip goes away with the screen.
+static void ui_home_ams_on_delete(lv_event_t *e)
+{
+    ui_homeAmsStrip = NULL;
+    memset(ui_homeAmsPainted, 0, sizeof(ui_homeAmsPainted));
+}
+
+// A box of the strip is touched: the editor of the AMS opens on the slot
+// that the box stands for.
+static void ui_home_ams_on_slot_clicked(lv_event_t *e)
+{
+    uintptr_t index = (uintptr_t)lv_event_get_user_data(e);
+
+    // With an AMS the boxes are the slots of the first unit. Without one
+    // they all stand for the external spool, which is the only place where
+    // a filament can be then.
+    if (bambuStatus.ams_unit_count > 0)
+    {
+        ui_amsEditor_open_slot(0, (int)index);
+        return;
+    }
+
+    ui_amsEditor_open_slot(-1, 0);
+}
+
+// The strip of the slots in the top bar of the home screen, or NULL when
+// the home screen is not on the screen.
+lv_obj_t *ui_home_ams_strip(void)
+{
+    return ui_homeAmsStrip;
+}
+
+// Paints the boxes of the slots with the colours of the filaments that are
+// in them.
+//
+// It is called when the status of the printer changes and when the screen
+// comes up. It is cheap: a box is only painted when its colour changed.
+void ui_home_update_ams(void)
+{
+    if (ui_homeAmsStrip == NULL)
+    {
+        return;
+    }
+
+    uint32_t children = lv_obj_get_child_cnt(ui_homeAmsStrip);
+    bool hasUnit = bambuStatus.ams_unit_count > 0;
+    bool hasSpool = bambuStatus.vt_tray_count > 0;
+
+    for (uint32_t i = 0; i < children && i < 4; i++)
+    {
+        lv_obj_t *box = lv_obj_get_child(ui_homeAmsStrip, i);
+
+        const char *colour = UI_HOME_AMS_EMPTY_COLOUR;
+
+        if (hasUnit)
+        {
+            XTouchAmsTray *tray = &bambuStatus.ams_units[0].trays[i];
+            if (tray->exist && tray->tray_color[0] != '\0')
+            {
+                colour = tray->tray_color;
+            }
+        }
+        else if (hasSpool && i == 0)
+        {
+            XTouchAmsTray *tray = &bambuStatus.vt_tray[0];
+            if (tray->exist && tray->tray_color[0] != '\0')
+            {
+                colour = tray->tray_color;
+            }
+        }
+
+        if (strncmp(ui_homeAmsPainted[i], colour, sizeof(ui_homeAmsPainted[i])) == 0)
+        {
+            continue;
+        }
+
+        strncpy(ui_homeAmsPainted[i], colour, sizeof(ui_homeAmsPainted[i]) - 1);
+        ui_homeAmsPainted[i][sizeof(ui_homeAmsPainted[i]) - 1] = '\0';
+
+        // The colour of the printer is written as "RRGGBBAA"; the screen
+        // wants the first six of them.
+        char rgb[7];
+        strncpy(rgb, colour, 6);
+        rgb[6] = '\0';
+
+        lv_obj_set_style_bg_color(box, lv_color_hex(strtoul(rgb, NULL, 16)), LV_PART_MAIN);
+    }
+}
+
 void onXTouchAMS(lv_event_t *e)
 {
-
-    lv_obj_t *target = lv_event_get_target(e);
-    lv_msg_t *m = lv_event_get_msg(e);
-
-    struct XTOUCH_MESSAGE_DATA *message = (struct XTOUCH_MESSAGE_DATA *)m->payload;
-    if (message->data == 1)
-    {
-        lv_obj_clear_flag(target, LV_OBJ_FLAG_HIDDEN);
-    }
-    else
-    {
-        lv_obj_add_flag(target, LV_OBJ_FLAG_HIDDEN);
-    }
+    // The strip of the slots is always on the screen. It is painted with
+    // the colours of the filaments that are in the slots.
+    ui_home_update_ams();
 }
 
 void onXTouchWifiSignal(lv_event_t *e)
@@ -410,7 +512,13 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_style_pad_column(cui_mainScreenAMS, 1, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(cui_mainScreenAMS, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_opa(cui_mainScreenAMS, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_add_flag(cui_mainScreenAMS, LV_OBJ_FLAG_HIDDEN);
+
+    // The strip of the slots is always on the screen: the section of the
+    // filament does not move when the printer sends a new status. The
+    // colours of the slots are painted when the status arrives.
+    ui_homeAmsStrip = cui_mainScreenAMS;
+    memset(ui_homeAmsPainted, 0, sizeof(ui_homeAmsPainted));
+    lv_obj_add_event_cb(cui_mainScreenAMS, ui_home_ams_on_delete, LV_EVENT_DELETE, NULL);
 
     lv_obj_t *cui_mainScreenAMSColor0;
     cui_mainScreenAMSColor0 = lv_obj_create(cui_mainScreenAMS);
@@ -420,10 +528,10 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_y(cui_mainScreenAMSColor0, 178);
     lv_obj_set_flex_flow(cui_mainScreenAMSColor0, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(cui_mainScreenAMSColor0, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_clear_flag(cui_mainScreenAMSColor0, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SNAPPABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_CHAIN); /// Flags
+    lv_obj_clear_flag(cui_mainScreenAMSColor0, LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SNAPPABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_CHAIN); /// Flags
     lv_obj_set_scrollbar_mode(cui_mainScreenAMSColor0, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_style_radius(cui_mainScreenAMSColor0, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(cui_mainScreenAMSColor0, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_color(cui_mainScreenAMSColor0, lv_color_hex(0x3A3A3C), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(cui_mainScreenAMSColor0, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_border_width(cui_mainScreenAMSColor0, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_left(cui_mainScreenAMSColor0, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
@@ -434,6 +542,8 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_style_pad_column(cui_mainScreenAMSColor0, 1, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(cui_mainScreenAMSColor0, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_opa(cui_mainScreenAMSColor0, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_add_flag(cui_mainScreenAMSColor0, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(cui_mainScreenAMSColor0, ui_home_ams_on_slot_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)0);
 
     lv_obj_t *cui_mainScreenAMSColor1;
     cui_mainScreenAMSColor1 = lv_obj_create(cui_mainScreenAMS);
@@ -443,10 +553,10 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_y(cui_mainScreenAMSColor1, 178);
     lv_obj_set_flex_flow(cui_mainScreenAMSColor1, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(cui_mainScreenAMSColor1, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_clear_flag(cui_mainScreenAMSColor1, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SNAPPABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_CHAIN); /// Flags
+    lv_obj_clear_flag(cui_mainScreenAMSColor1, LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SNAPPABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_CHAIN); /// Flags
     lv_obj_set_scrollbar_mode(cui_mainScreenAMSColor1, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_style_radius(cui_mainScreenAMSColor1, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(cui_mainScreenAMSColor1, lv_color_hex(0xFF0000), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_color(cui_mainScreenAMSColor1, lv_color_hex(0x3A3A3C), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(cui_mainScreenAMSColor1, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_border_width(cui_mainScreenAMSColor1, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_left(cui_mainScreenAMSColor1, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
@@ -457,6 +567,8 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_style_pad_column(cui_mainScreenAMSColor1, 1, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(cui_mainScreenAMSColor1, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_opa(cui_mainScreenAMSColor1, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_add_flag(cui_mainScreenAMSColor1, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(cui_mainScreenAMSColor1, ui_home_ams_on_slot_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)1);
 
     lv_obj_t *cui_mainScreenAMSColor2;
     cui_mainScreenAMSColor2 = lv_obj_create(cui_mainScreenAMS);
@@ -466,10 +578,10 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_y(cui_mainScreenAMSColor2, 178);
     lv_obj_set_flex_flow(cui_mainScreenAMSColor2, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(cui_mainScreenAMSColor2, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_clear_flag(cui_mainScreenAMSColor2, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SNAPPABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_CHAIN); /// Flags
+    lv_obj_clear_flag(cui_mainScreenAMSColor2, LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SNAPPABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_CHAIN); /// Flags
     lv_obj_set_scrollbar_mode(cui_mainScreenAMSColor2, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_style_radius(cui_mainScreenAMSColor2, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(cui_mainScreenAMSColor2, lv_color_hex(0x00FF00), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_color(cui_mainScreenAMSColor2, lv_color_hex(0x3A3A3C), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(cui_mainScreenAMSColor2, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_border_width(cui_mainScreenAMSColor2, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_left(cui_mainScreenAMSColor2, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
@@ -480,6 +592,8 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_style_pad_column(cui_mainScreenAMSColor2, 1, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(cui_mainScreenAMSColor2, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_opa(cui_mainScreenAMSColor2, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_add_flag(cui_mainScreenAMSColor2, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(cui_mainScreenAMSColor2, ui_home_ams_on_slot_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)2);
 
     lv_obj_t *cui_mainScreenAMSColor3;
     cui_mainScreenAMSColor3 = lv_obj_create(cui_mainScreenAMS);
@@ -489,10 +603,10 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_y(cui_mainScreenAMSColor3, 178);
     lv_obj_set_flex_flow(cui_mainScreenAMSColor3, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(cui_mainScreenAMSColor3, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_clear_flag(cui_mainScreenAMSColor3, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SNAPPABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_CHAIN); /// Flags
+    lv_obj_clear_flag(cui_mainScreenAMSColor3, LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SNAPPABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_CHAIN); /// Flags
     lv_obj_set_scrollbar_mode(cui_mainScreenAMSColor3, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_style_radius(cui_mainScreenAMSColor3, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(cui_mainScreenAMSColor3, lv_color_hex(0x0000FF), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_color(cui_mainScreenAMSColor3, lv_color_hex(0x3A3A3C), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(cui_mainScreenAMSColor3, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_border_width(cui_mainScreenAMSColor3, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_left(cui_mainScreenAMSColor3, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
@@ -503,6 +617,8 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_style_pad_column(cui_mainScreenAMSColor3, 1, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(cui_mainScreenAMSColor3, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_opa(cui_mainScreenAMSColor3, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_add_flag(cui_mainScreenAMSColor3, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(cui_mainScreenAMSColor3, ui_home_ams_on_slot_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)3);
 
     ui_mainStatusComponent = ui_mainScreenStatus_create(cui_mainScreenLeft);
 
@@ -1074,5 +1190,10 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_msg_subsribe_obj(XTOUCH_ON_PRINT_STATUS, cui_mainScreenTimeLeft, NULL);
 
     ui_comp_homeComponent_create_hook(cui_homeComponent);
+
+    // The boxes of the slots start with the colours of the filaments that
+    // are in them.
+    ui_home_update_ams();
+
     return cui_homeComponent;
 }

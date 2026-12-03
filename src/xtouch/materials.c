@@ -1,49 +1,23 @@
 #include "materials.h"
+#include "materials_catalogue.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
 // The material library store.
 //
-// Generic presets use the filament ids the printer resolves by material. They
-// are the ids Bambu Studio falls back to for a spool it has no preset for, and
-// the ids Bambuddy sends for a slot whose spool has no profile of its own.
+// The store holds the materials of the user: the spools of the account of
+// the user and the materials he typed in on the device. The list of the
+// filaments of the firmware is in the catalogue (materials_catalogue.h) and
+// is not copied here: there are hundreds of them and the memory of the
+// device is small.
 
 static XTouchMaterial xtouch_material_store[XTOUCH_MATERIAL_MAX];
 static int xtouch_material_count = 0;
 
-typedef struct
-{
-    const char *type;
-    const char *id;
-    const char *name;
-    int temp_min;
-    int temp_max;
-} xtouch_generic_material_t;
-
-static const xtouch_generic_material_t xtouch_generic_materials[] = {
-    {"PLA", "GFL99", "PLA", 190, 230},
-    {"PLA-CF", "GFL98", "PLA-CF", 210, 240},
-    {"PLA SILK", "GFL96", "PLA Silk", 190, 230},
-    {"PLA HIGH SPEED", "GFL95", "PLA High Speed", 190, 230},
-    {"PETG", "GFG99", "PETG", 220, 260},
-    {"PETG-CF", "GFG98", "PETG-CF", 240, 270},
-    {"PETG HF", "GFG96", "PETG HF", 220, 260},
-    {"PCTG", "GFG97", "PCTG", 220, 260},
-    {"ABS", "GFB99", "ABS", 240, 270},
-    {"ASA", "GFB98", "ASA", 240, 270},
-    {"TPU", "GFU99", "TPU", 200, 240},
-    {"PA", "GFN99", "PA", 260, 290},
-    {"NYLON", "GFN99", "Nylon", 260, 290},
-    {"PA-CF", "GFN98", "PA-CF", 270, 300},
-    {"PC", "GFC99", "PC", 250, 280},
-    {"PVA", "GFS99", "PVA", 190, 210},
-    {"HIPS", "GFS98", "HIPS", 220, 250},
-    {"PE", "GFP99", "PE", 230, 260},
-    {"PP", "GFP97", "PP", 230, 260},
-};
-
-#define XTOUCH_GENERIC_MATERIAL_COUNT (sizeof(xtouch_generic_materials) / sizeof(xtouch_generic_materials[0]))
+// The generic material of the kind that was asked for last. It is copied out
+// of the catalogue, so the caller gets a pointer it can keep.
+static XTouchMaterial xtouch_generic_material;
 
 static void xtouch_materials_copy(char *destination, size_t size, const char *source)
 {
@@ -61,20 +35,6 @@ void xtouch_materials_init(void)
 {
     xtouch_material_count = 0;
     memset(xtouch_material_store, 0, sizeof(xtouch_material_store));
-
-    for (size_t i = 0; i < XTOUCH_GENERIC_MATERIAL_COUNT && xtouch_material_count < XTOUCH_MATERIAL_MAX; i++)
-    {
-        XTouchMaterial *material = &xtouch_material_store[xtouch_material_count];
-        xtouch_materials_copy(material->id, sizeof(material->id), xtouch_generic_materials[i].id);
-        xtouch_materials_copy(material->type, sizeof(material->type), xtouch_generic_materials[i].type);
-        xtouch_materials_copy(material->name, sizeof(material->name), xtouch_generic_materials[i].name);
-        xtouch_materials_copy(material->color, sizeof(material->color), "FFFFFFFF");
-        material->temp_min = xtouch_generic_materials[i].temp_min;
-        material->temp_max = xtouch_generic_materials[i].temp_max;
-        material->stock = 0;
-        material->source = XTOUCH_MATERIAL_SOURCE_GENERIC;
-        xtouch_material_count++;
-    }
 }
 
 int xtouch_materials_count(void)
@@ -121,15 +81,13 @@ const XTouchMaterial *xtouch_materials_generic_for_type(const char *type)
         return NULL;
     }
 
-    for (int i = 0; i < xtouch_material_count; i++)
+    // The generic materials are in the catalogue of the firmware.
+    if (!xtouch_catalogue_generic(type, &xtouch_generic_material))
     {
-        XTouchMaterial *material = &xtouch_material_store[i];
-        if (material->source == XTOUCH_MATERIAL_SOURCE_GENERIC && strcmp(material->type, type) == 0)
-        {
-            return material;
-        }
+        return NULL;
     }
-    return NULL;
+
+    return &xtouch_generic_material;
 }
 
 // Normalizes "#RRGGBB", "RRGGBB" or "RRGGBBAA" into the "RRGGBBAA" form the
@@ -186,31 +144,10 @@ int xtouch_materials_add(const char *id, const char *type, const char *name, con
             return -1;
         }
 
-        // The spools of the user come before the presets of the firmware:
-        // the user is looking for the spool that is on the shelf, and the
-        // presets are only there for the spools he does not know.
-        int insert = xtouch_material_count;
-
-        if (source != XTOUCH_MATERIAL_SOURCE_GENERIC)
-        {
-            for (int i = 0; i < xtouch_material_count; i++)
-            {
-                if (xtouch_material_store[i].source == XTOUCH_MATERIAL_SOURCE_GENERIC)
-                {
-                    insert = i;
-                    break;
-                }
-            }
-        }
-
-        // The entries from the place of the new one move one place down.
-        for (int i = xtouch_material_count; i > insert; i--)
-        {
-            xtouch_material_store[i] = xtouch_material_store[i - 1];
-        }
-
+        // The spools of the user come first: the user is looking for the
+        // spool that is on the shelf.
+        index = xtouch_material_count;
         xtouch_material_count++;
-        index = insert;
         memset(&xtouch_material_store[index], 0, sizeof(xtouch_material_store[index]));
     }
 
@@ -243,10 +180,12 @@ bool xtouch_materials_update_temps(const char *id, int temp_min, int temp_max)
 
 void xtouch_materials_clear_remote(void)
 {
+    // The materials the user typed in on the device are his own: they stay.
+    // The spools of the account are replaced by the fresh list of the source.
     int write = 0;
     for (int read = 0; read < xtouch_material_count; read++)
     {
-        if (xtouch_material_store[read].source == XTOUCH_MATERIAL_SOURCE_GENERIC)
+        if (xtouch_material_store[read].source != XTOUCH_MATERIAL_SOURCE_REMOTE)
         {
             if (write != read)
             {
