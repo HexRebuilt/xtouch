@@ -40,34 +40,55 @@ static const char xtouch_ap_alphabet[] = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 // forty bits, which is what the eight characters of the alphabet carry.
 #define XTOUCH_AP_PASSWORD_ENTROPY 5
 
-// Builds the name of the access point out of the identifier of the device.
-// The identifier is the address of the chip, written as twelve hexadecimal
-// digits. The last eight of them make the name unique.
+// The number of characters of the name of the access point that follow the
+// prefix.
+#define XTOUCH_AP_NAME_LEN 4
+
+// The number of random bytes the name is built from. Four bytes are
+// thirty-two bits, which is more than the twenty bits the four characters
+// of the alphabet carry.
+#define XTOUCH_AP_NAME_ENTROPY 4
+
+// Builds the name of the access point out of random bytes.
+//
+// The name is drawn when the device is set up for the first time and kept
+// afterwards, so the name on the screen does not change from one boot to the
+// next. It is not derived from the address of the chip, which everybody can
+// read: the name of the access point of a device is a part of the secret of
+// the device.
 //
 // Returns the number of characters written, or 0 when the name does not fit.
-static size_t xtouch_ap_ssid(const char *deviceId, char *out, size_t outLen)
+static size_t xtouch_ap_name(const unsigned char *entropy, size_t entropyLen, char *out, size_t outLen)
 {
-    if (deviceId == NULL || out == NULL || outLen == 0)
+    if (entropy == NULL || entropyLen < XTOUCH_AP_NAME_ENTROPY || out == NULL || outLen == 0)
     {
         return 0;
     }
 
-    size_t idLen = strlen(deviceId);
-
-    if (idLen < 8)
-    {
-        return 0;
-    }
-
-    size_t nameLen = strlen(XTOUCH_AP_PREFIX) + 8;
+    size_t nameLen = strlen(XTOUCH_AP_PREFIX) + XTOUCH_AP_NAME_LEN;
 
     if (outLen < nameLen + 1)
     {
         return 0;
     }
 
+    // The bytes are read as one number. Every character of the name takes
+    // five of them.
+    unsigned long long value = 0;
+
+    for (size_t i = 0; i < XTOUCH_AP_NAME_ENTROPY; i++)
+    {
+        value = (value << 8) | (unsigned long long)entropy[i];
+    }
+
     memcpy(out, XTOUCH_AP_PREFIX, strlen(XTOUCH_AP_PREFIX));
-    memcpy(out + strlen(XTOUCH_AP_PREFIX), deviceId + idLen - 8, 8);
+
+    for (size_t i = 0; i < XTOUCH_AP_NAME_LEN; i++)
+    {
+        out[strlen(XTOUCH_AP_PREFIX) + i] = xtouch_ap_alphabet[value & 0x1F];
+        value >>= 5;
+    }
+
     out[nameLen] = '\0';
 
     return nameLen;

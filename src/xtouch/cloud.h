@@ -76,6 +76,13 @@ bool xtouch_cloud_signed_in(void);
 // The name of the user of the account.
 const char *xtouch_cloud_username(void);
 
+// The place where the printer of a cloud account listens for commands.
+//
+// A printer that is watched through the cloud is reached through the broker
+// of the cloud, because that is where the printer itself is. A printer on the
+// network of the user is reached on its own address.
+const char *xtouch_cloud_printer_host(void);
+
 // The token of the account.
 const char *xtouch_cloud_token(void);
 
@@ -101,6 +108,16 @@ const char *xtouch_cloud_paired_id(void);
 const char *xtouch_cloud_paired_name(void);
 bool xtouch_cloud_pair(const XTouchCloudDevice *device);
 void xtouch_cloud_unpair(void);
+
+// Puts the printer of the pair back into the configuration of the device.
+//
+// The pair is remembered on the disk of the device, so the device knows its
+// printer again after a restart, even when the account has more than one
+// printer and the user does not choose one again. The code of the printer is
+// a secret: it comes from the store of the secrets.
+//
+// Returns true when the device watches the printer of the pair.
+bool xtouch_cloud_restore_pair(void);
 
 // Whether the user has asked the device to forget the printer of the
 // account. The account stays, so the user can pair again later, but the

@@ -24,9 +24,9 @@ static const char *xtouch_paths_firmware_ota_json = "/xtouch/ota.json";
 //
 // The address can be given by the build, so the device and the page that
 // flashes it are served from the same place. Without one the device uses
-// the place the original project publishes on.
+// the place this repository publishes on.
 #ifndef XTOUCH_OTA_URL
-#define XTOUCH_OTA_URL "https://xperiments.in/xtouch-bin/ota/ota.json"
+#define XTOUCH_OTA_URL "https://hexrebuilt.github.io/xtouch/xtouch28-ota/ota/ota.json"
 #endif
 
 static const char *xtouch_paths_firmware_ota_file = XTOUCH_OTA_URL;

@@ -7,6 +7,8 @@
 #include "paths.h"
 #include "provision_form.hpp"
 #include "secrets.h"
+#include "types.h"
+#include "cloud.h"
 
 /*
 {
@@ -116,6 +118,11 @@ DynamicJsonDocument xtouch_load_config()
         xtouch_config_copy(xTouchConfig.xTouchOtaUrl, sizeof(xTouchConfig.xTouchOtaUrl),
                             xtouch_paths_firmware_ota_file);
     }
+
+    // The printer of the account of the cloud is not in the file: it is in
+    // the pair of the device. Reading the configuration again must not throw
+    // it away, or the device would forget its printer.
+    xtouch_cloud_restore_pair();
 
     return config;
 }

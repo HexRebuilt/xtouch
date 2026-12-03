@@ -74,6 +74,13 @@ extern "C" {
     extern const char *harnessProvisionSsid;
     extern const char *harnessProvisionPassword;
 
+    // The address of the portal and the network the device is on, which the
+    // tests set. The device is on the network of the user when the tests say
+    // so.
+    extern const char *harnessProvisionUrl;
+    extern const char *harnessProvisionNetwork;
+    extern bool harnessProvisionOnNetwork;
+
     // The printer of the account of the user, which the tests set. The
     // harness has no cloud, so the test tells the device whether it is
     // paired with a printer or not.

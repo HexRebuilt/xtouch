@@ -15,6 +15,9 @@ test/host/ui/out
 test/host/ui/out-no-ota
 test/host/site/out
 
+# The work of the device: the scripts that flash it and the logs it writes.
+.out
+
 # The library the host tests are built against. It is downloaded and built
 # by the script of the tests, so it is not part of the sources.
 test/host/.cache

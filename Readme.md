@@ -107,6 +107,8 @@ The choice between USB and the JST 1.25 4-pin connector depends on your preferen
 - **The material of the AMS**: The screen of the filament shows every unit of the AMS and every slot of it. The material of a slot is chosen out of the presets of the firmware, out of the spools of the user (the inventory of the Bambu Cloud account or of a Bambuddy instance) or out of a material of the user's own.
 - **Where the status comes from**: The screen always sends its commands to the printer itself. The state it shows can come from the printer, from a Home Assistant feed of the user (MQTT), from a Bambuddy instance (MQTT or HTTPS) or from the Bambu Cloud.
 - **The Bambu Cloud**: The account of the user gives the screen its printers and the spools of the user, so the screen can be paired with a printer without typing the code of the printer by hand. The account is filled in on the phone, in the page of the setup.
+- **The page of the setup is a wizard**: four steps — the network of the screen, the printer, the place the status comes from and the updates. The page is on the network of the user when the screen is on it, so the phone does not have to join a network of the screen first, and the QR code on the screen opens the page.
+- **The phone reads the label of the printer**: a button in the page of the setup reads a picture of the label of the printer with the camera of the phone and fills in the host, the code, the serial and the model. The picture never leaves the phone. The reader is a program of the internet, so the phone needs internet for it; every field can also be typed by hand.
 - **No SD card**: Everything the screen needs lives in its own memory. The passwords of the screen live in the NVS of the chip, not in the files of the screen.
 - **Switch Between Printers**: With a single xtouch screen, you can seamlessly switch between different printers. The access code for linked printers is saved for future use, making it convenient to switch printer connections.
 - **Customizable Settings**: Access a wide range of LCD and printer-related settings.
@@ -155,24 +157,33 @@ There is **no SD card** and **no configuration file** anymore. The screen keeps 
 
 The screen has no network yet, so it opens one of its own and shows it on the screen:
 
-- the **name** of the network (`XTouch-` followed by the end of the address of the screen),
+- the **name** of the network (`XTouch-` followed by four characters that the screen drew),
 - the **password**,
 - a **code** that a phone can read with its camera.
 
 Join that network with the phone and open `https://192.168.4.1/` in the browser of the phone. The browser will warn that the certificate of the screen is not known — that is expected, the screen makes its own certificate, and the warning is the price of not sending the phone to a certificate office. Continue anyway.
 
-On the page:
+The page is a **wizard** of four steps:
 
-- type the **name** and the **password** of your own network,
-- type the **address**, the **access code** and the **serial number** of your printer (the address of the printer is optional: the screen can find it by itself),
-- fill in the **account of the Bambu Cloud** if you have one: the region, the email, the password and the printer of the account. The screen then pairs with that printer by itself and knows the spools of the account,
-- press **Save and restart**.
+1. **The network of the screen** — a list of the networks around the screen with a search; pick one or type the name. The password of the network is only needed here.
+2. **The printer** — the address, the access code, the serial number and the model. The button **Read the picture** lets the phone read the label of the printer with its camera and fill these in; the picture never leaves the phone. The account of the Bambu Cloud is filled in here as well, with the printer of the account in a list.
+3. **Where the status comes from** — the printer itself, a Bambuddy instance, a Home Assistant feed or the Bambu Cloud, with the fields of the source that is chosen.
+4. **The updates of the screen** — where the screen looks for its updates, and the way out of the cloud.
+
+Then press **Save and restart**.
 
 The passwords of the screen are never shown again: an empty field keeps the
 password the screen knows. They live in the NVS of the chip, not in the files
 of the screen.
 
 The screen restarts, joins your network and is ready.
+
+**After the first setup** the screen is on your network, so the page of the
+setup is on the address of the screen there (`https://192.168.x.x/`). The
+screen of the setup then shows the name of your network and the address of
+the page, and the code on it opens the page in the browser of the phone. The
+password of your network is not shown there: the screen does not write it on
+a screen that anybody can look at.
 
 Nothing is sent to any cloud account unless you fill in an account, and no browser extension is needed.
 
@@ -255,6 +266,12 @@ If you prefer to write the firmware with the tools of the chip, or if the browse
 esptool.py --chip ESP32 write_flash 0x0 xtouch.web.<version>.bin
 ```
 
+> **Never erase the flash of a screen that is set up.** The network of the
+> screen, the code of the printer, the account of the cloud and the name of
+> the access point of the screen live in the NVS of the chip (`0x9000`), and
+> `erase_flash` throws all of it away. Write the pieces that hold the
+> program instead, and leave the NVS and the filesystem alone.
+
 The build leaves the parts of the flash apart as well, in `dist/xtouch28-ota/webusb/`:
 
 | File | Where it belongs |
@@ -265,6 +282,16 @@ The build leaves the parts of the flash apart as well, in `dist/xtouch28-ota/web
 | `firmware.bin` | `0x10000` |
 
 > The **full** build has only one place for the program, so it cannot be installed over the air. Writing it with the tools of the chip is the only way to get it on the screen.
+
+```sh
+# The pieces of the program, without the NVS (0x9000) and without the
+# filesystem (0x3D0000 in the build with the update over the air).
+esptool.py --chip esp32 --port /dev/cu.usbserial-140 --baud 460800 write_flash -z \
+    0x1000 dist/xtouch28-ota/webusb/bootloader.bin \
+    0x8000 dist/xtouch28-ota/webusb/partitions.bin \
+    0xe000 dist/xtouch28-ota/webusb/boot_app0.bin \
+    0x10000 dist/xtouch28-ota/webusb/firmware.bin
+```
 
 ## Building the firmware
 
@@ -294,7 +321,7 @@ The tests run on the computer, without the device:
 ./test/host/site/run.sh       # the page that flashes the device
 ```
 
-The page that flashes the device is built from `webflash/index.html` and published by the build on the server, together with the firmware. The place where the device looks for its updates is the address of that page, so the device and the page are always served from the same place. It can be pointed somewhere else with the environment variable `XTOUCH_OTA_BASE_URL`.
+The page that flashes the device is built from `webflash/index.html` and published by the build on the server, together with the firmware. The place where the device looks for its updates is the address of that page, so the device and the page are always served from the same place. It can be pointed somewhere else with the environment variable `XTOUCH_OTA_BASE_URL`, and the address is also a field of the fourth step of the page of the setup, so it can be changed on the device itself.
 
 Every build on the server gets a version of its own, so the device knows that there is something new to install.
 

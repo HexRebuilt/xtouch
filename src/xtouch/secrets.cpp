@@ -74,7 +74,11 @@ bool xtouch_secret_load(const char *group, const char *name, char *out, size_t o
         return false;
     }
 
-    String value = preferences.getString(name, "");
+    // The store is asked whether it knows the secret first: the library
+    // complains in the log about every secret that is not there, and a
+    // secret that is not there is the normal case for a device that was
+    // never set up.
+    String value = preferences.isKey(name) ? preferences.getString(name, "") : String("");
     preferences.end();
 
     if (value.length() == 0)

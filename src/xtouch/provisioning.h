@@ -48,6 +48,27 @@ extern "C"
     const char *xtouch_provision_ssid(void);
     const char *xtouch_provision_password(void);
 
+    // The address of the portal the user has to open.
+    //
+    // The device is on the network of the user when it was set up already:
+    // the portal is then on the address of the device there, and the phone
+    // does not have to join the network of the device first. Without a
+    // network of the user the address is the one of the network of the
+    // device.
+    //
+    // The text belongs to the module and is valid until the portal is
+    // started again.
+    const char *xtouch_provision_url(void);
+
+    // The network the device is on, as it is shown to the user.
+    //
+    // It is the network of the user when the device is on one, and the
+    // network of the device itself when it is not.
+    const char *xtouch_provision_network(void);
+
+    // Whether the device is on the network of the user.
+    bool xtouch_provision_on_network(void);
+
     // Opens the access point and starts the portal. The state of the portal
     // tells how far it got: XTOUCH_PROVISION_RUNNING means it answers.
     bool xtouch_provision_start(void);

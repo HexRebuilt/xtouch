@@ -16,15 +16,17 @@
 
 void xtouch_eeprom_setup()
 {
+    // The namespace is opened for writing, so it is there when the values are
+    // read. Nothing is cleared: the values of the namespace are the ones the
+    // user chose, and they have to survive a restart of the device.
     Preferences preferences;
-    if (preferences.begin(XTOUCH_EEPROM_NAMESPACE, true))
+    if (!preferences.begin(XTOUCH_EEPROM_NAMESPACE, false))
     {
-        preferences.clear();
-        preferences.end();
+        ConsoleError.println("[XTouch][EEPROM] NVS namespace unavailable");
     }
     else
     {
-        ConsoleError.println("[XTouch][EEPROM] NVS namespace unavailable");
+        preferences.end();
     }
 }
 

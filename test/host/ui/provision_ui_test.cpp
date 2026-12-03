@@ -939,6 +939,95 @@ static void test_the_screen(void)
     harness_save("test/host/ui/out/provision-running.ppm");
 }
 
+// The screen when the device is on the network of the user.
+//
+// The device does not have to open a network of its own then: the phone is
+// most likely on the same network, so the portal is on the address of the
+// device there. The screen shows the network the device is on and the
+// address of the page, and the code opens the page.
+//
+// The password of the network of the user is never on the screen: it is a
+// secret of the user and anyone can look at the screen.
+static void test_the_screen_on_the_network_of_the_user(void)
+{
+    printf("the screen on the network of the user\n");
+
+    ui_provision_close();
+
+    const char *savedUrl = harnessProvisionUrl;
+    const char *savedNetwork = harnessProvisionNetwork;
+    bool savedOnNetwork = harnessProvisionOnNetwork;
+
+    harnessProvisionUrl = "https://192.168.1.50/";
+    harnessProvisionNetwork = "The network of the user";
+    harnessProvisionOnNetwork = true;
+
+    harnessProvisionState = XTOUCH_PROVISION_RUNNING;
+    ui_provision_open(false);
+
+    check(ui_provision_is_open(), "the screen opens on the network of the user");
+
+    lv_obj_t *overlay = lv_layer_top();
+
+    // The network the device is on is on the screen.
+    check(harness_find_text(overlay, "NETWORK") != NULL, "the screen names the network");
+    check(harness_find_text(overlay, "The network of the user") != NULL,
+          "the screen shows the network the device is on");
+
+    // The password of the network of the user is not on the screen.
+    check(harness_find_text(overlay, "PASSWORD") == NULL,
+          "the screen does not ask for a password");
+    check(harness_find_text(overlay, "K7M2P9QR") == NULL,
+          "the screen does not show a password");
+
+    // The address of the page is on the screen, with and without the
+    // scheme.
+    check(harness_find_text(overlay, "PAGE") != NULL, "the screen names the page");
+    check(harness_find_text(overlay, "192.168.1.50") != NULL, "the screen shows the address of the page");
+    check(harness_find_text(overlay, "https://192.168.1.50/") != NULL,
+          "the screen shows the address with the scheme");
+
+    // The screen says what the user has to do.
+    check(harness_find_text(overlay, "CONFIGURE") != NULL, "the screen says what to configure");
+    check(harness_find_text(overlay, "IN THE BROWSER") != NULL, "the screen says where to configure");
+
+    // The state of the portal is not about waiting for a phone any more.
+    lv_timer_handler();
+    check(harness_find_text(overlay, "The page is open.") != NULL,
+          "the screen says that the page is open");
+
+    // The code on the screen opens the page.
+    lv_obj_t *code = findByClass(overlay, &lv_canvas_class);
+    check(code != NULL, "the screen carries the code of the page");
+
+    ExpectedCode expected;
+    expected.code = NULL;
+
+    check(expectedCodeFor("https://192.168.1.50/", &expected),
+          "the address of the page fits in a code");
+
+    if (code != NULL && expected.code != NULL)
+    {
+        lv_area_t area;
+        areaOf(code, &area);
+
+        compareCode(code, &expected, area.x1, area.y1);
+    }
+
+    harness_save("test/host/ui/out/provision-on-network.ppm");
+
+    ui_provision_close();
+
+    harnessProvisionUrl = savedUrl;
+    harnessProvisionNetwork = savedNetwork;
+    harnessProvisionOnNetwork = savedOnNetwork;
+
+    // The screen is opened again in the state it was in before, so the
+    // tests that come after find the screen they expect.
+    harnessProvisionState = XTOUCH_PROVISION_RUNNING;
+    ui_provision_open(false);
+}
+
 static void test_the_states(void)
 {
     printf("the states of the portal\n");
@@ -2271,6 +2360,7 @@ int main(int argc, char **argv)
 
     test_the_screen();
     test_the_states();
+    test_the_screen_on_the_network_of_the_user();
     test_over_the_settings_screen();
     test_the_cloud_of_the_device();
     test_the_choice_of_the_source();

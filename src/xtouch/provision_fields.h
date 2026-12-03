@@ -7,6 +7,7 @@
 // the reading of the configuration can both use them without Arduino and
 // without the network.
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -28,6 +29,30 @@ extern "C"
 #define XTOUCH_FORM_CLOUD_PASSWORD "cloudPassword"
 #define XTOUCH_FORM_CLOUD_PRINTER "cloudPrinter"
 
+// The keys of the source of the status.
+//
+// They are not part of the printer: they live in the settings of the device,
+// next to the source of the status itself. The name of the source is a name
+// and not a number, so the page of the portal and the file of the device
+// read the same.
+#define XTOUCH_FORM_DATA_SOURCE "dataSource"
+#define XTOUCH_FORM_BAMBUDDY_URL "bambuddyUrl"
+#define XTOUCH_FORM_BAMBUDDY_KEY "bambuddyKey"
+#define XTOUCH_FORM_BROKER_HOST "brokerHost"
+#define XTOUCH_FORM_BROKER_PORT "brokerPort"
+#define XTOUCH_FORM_BROKER_USER "brokerUser"
+#define XTOUCH_FORM_BROKER_PASSWORD "brokerPassword"
+#define XTOUCH_FORM_TOPIC_PREFIX "topicPrefix"
+#define XTOUCH_FORM_REMOTE_SERIAL "remoteSerial"
+#define XTOUCH_FORM_STATUS_TOPIC "statusTopic"
+
+// The names of the sources of the status.
+#define XTOUCH_SOURCE_PRINTER "printer"
+#define XTOUCH_SOURCE_BAMBUDDY_MQTT "bambuddy"
+#define XTOUCH_SOURCE_BAMBUDDY_REST "bambuddyRest"
+#define XTOUCH_SOURCE_HA_MQTT "ha"
+#define XTOUCH_SOURCE_BAMBU_CLOUD "cloud"
+
 // Every field is a buffer of a fixed size, so a value that is too long is cut
 // instead of overflowing something. A field that is left empty keeps the
 // value the device already knows.
@@ -42,6 +67,17 @@ extern "C"
 #define XTOUCH_FORM_CLOUD_EMAIL_MAX 48
 #define XTOUCH_FORM_CLOUD_PASSWORD_MAX 48
 
+// The limits of the fields of the source of the status.
+#define XTOUCH_FORM_DATA_SOURCE_MAX 16
+#define XTOUCH_FORM_BAMBUDDY_URL_MAX 64
+#define XTOUCH_FORM_BAMBUDDY_KEY_MAX 64
+#define XTOUCH_FORM_BROKER_HOST_MAX 64
+#define XTOUCH_FORM_BROKER_PORT_MAX 8
+#define XTOUCH_FORM_BROKER_USER_MAX 32
+#define XTOUCH_FORM_BROKER_PASSWORD_MAX 64
+#define XTOUCH_FORM_TOPIC_PREFIX_MAX 32
+#define XTOUCH_FORM_STATUS_TOPIC_MAX 64
+
 typedef struct XTouchFormFieldsStruct
 {
     char ssid[XTOUCH_FORM_SSID_MAX];
@@ -55,6 +91,18 @@ typedef struct XTouchFormFieldsStruct
     char cloudEmail[XTOUCH_FORM_CLOUD_EMAIL_MAX];
     char cloudPassword[XTOUCH_FORM_CLOUD_PASSWORD_MAX];
     char cloudPrinter[XTOUCH_FORM_SERIAL_MAX];
+
+    // The source of the status.
+    char dataSource[XTOUCH_FORM_DATA_SOURCE_MAX];
+    char bambuddyUrl[XTOUCH_FORM_BAMBUDDY_URL_MAX];
+    char bambuddyKey[XTOUCH_FORM_BAMBUDDY_KEY_MAX];
+    char brokerHost[XTOUCH_FORM_BROKER_HOST_MAX];
+    char brokerPort[XTOUCH_FORM_BROKER_PORT_MAX];
+    char brokerUser[XTOUCH_FORM_BROKER_USER_MAX];
+    char brokerPassword[XTOUCH_FORM_BROKER_PASSWORD_MAX];
+    char topicPrefix[XTOUCH_FORM_TOPIC_PREFIX_MAX];
+    char remoteSerial[XTOUCH_FORM_SERIAL_MAX];
+    char statusTopic[XTOUCH_FORM_STATUS_TOPIC_MAX];
 } XTouchFormFields;
 
 // One printer of the account of the user, as the portal offers it.
@@ -72,6 +120,21 @@ typedef struct XTouchPortalPrinterStruct
     char name[XTOUCH_PORTAL_PRINTER_NAME_MAX];
     char model[XTOUCH_PORTAL_PRINTER_MODEL_MAX];
 } XTouchPortalPrinter;
+
+// One network around the device, as the portal offers it.
+//
+// The user chooses the network out of the list instead of typing its name.
+// The strength of the signal is in percent, so the list can be read at a
+// glance, and the list says whether the network needs a password.
+#define XTOUCH_PORTAL_NETWORKS_MAX 16
+#define XTOUCH_PORTAL_NETWORK_NAME_MAX 33
+
+typedef struct XTouchPortalNetworkStruct
+{
+    char name[XTOUCH_PORTAL_NETWORK_NAME_MAX];
+    int signal;
+    bool locked;
+} XTouchPortalNetwork;
 
 #ifdef __cplusplus
 } /*extern "C"*/

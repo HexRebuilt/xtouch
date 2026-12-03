@@ -3,13 +3,23 @@
 
 // The page of the provisioning portal.
 //
-// The phone that opens the portal has no internet, so the page brings
+// The phone that opens the portal may have no internet, so the page brings
 // everything it needs with it: no outside font, no outside script, no
-// outside picture.
+// outside picture. The one thing that comes from outside is the reader of
+// the pictures, and only when the user asks for it.
+//
+// The page is a wizard: the user goes from one step to the next. A browser
+// that does not run scripts shows every step at once, so the page still
+// works there.
+//
+// The page is written straight into the buffer of the caller, piece by
+// piece. A page that does not fit in the buffer is said so, instead of
+// writing over the end of it.
 //
 // The module is free of Arduino, of the network stack and of mbedTLS, so the
 // native test can check it on the host.
 
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -17,12 +27,20 @@
 #include "provision_fields.h"
 
 // The largest page that is built. The page is a few kilobytes; the buffer
-// only has to be big enough for it.
-#define XTOUCH_PORTAL_PAGE_MAX 6144
+// only has to be big enough for it. The list of the networks around the
+// device and the scripts of the page take a good part of it.
+//
+// The buffer lives in the heap of the chip and not in the memory of the
+// program: the page is only needed while a device is being set up, and the
+// memory of the program is small.
+#define XTOUCH_PORTAL_PAGE_MAX (14 * 1024)
 
 // The list of the printers of the account. It is a part of the page, so it
 // has a room of its own.
 #define XTOUCH_PORTAL_OPTIONS_MAX 1024
+
+// The list of the networks around the device. It is a part of the page too.
+#define XTOUCH_PORTAL_NETWORK_OPTIONS_MAX 1024
 
 // Writes a value into a page, without letting it break the page.
 static size_t xtouch_portal_escape(const char *value, char *out, size_t outLen)
@@ -87,8 +105,483 @@ static size_t xtouch_portal_escape(const char *value, char *out, size_t outLen)
     return written;
 }
 
-// The page that asks for the network, the printer and the account of the
-// cloud.
+// ---------------------------------------------------------------------------
+// the page that is built piece by piece
+
+// A page that is being built.
+//
+// The page is written into the buffer of the caller as it grows. When it
+// does not fit any more, the page says so and nothing more is written.
+typedef struct XTouchPortalPageStruct
+{
+    char *out;
+    size_t size;
+    size_t len;
+    bool full;
+} XTouchPortalPage;
+
+// Starts a page.
+static void xtouch_portal_begin(XTouchPortalPage *page, char *out, size_t outLen)
+{
+    if (page == NULL)
+    {
+        return;
+    }
+
+    page->out = out;
+    page->size = outLen;
+    page->len = 0;
+    page->full = (out == NULL || outLen == 0);
+
+    if (!page->full)
+    {
+        out[0] = '\0';
+    }
+}
+
+// Writes a piece of the page.
+static void xtouch_portal_add(XTouchPortalPage *page, const char *text)
+{
+    if (page == NULL || text == NULL || page->full)
+    {
+        return;
+    }
+
+    size_t room = page->size - page->len;
+
+    if (room == 0)
+    {
+        page->full = true;
+        return;
+    }
+
+    int written = snprintf(page->out + page->len, room, "%s", text);
+
+    if (written < 0 || (size_t)written >= room)
+    {
+        page->full = true;
+        page->len = page->size - 1;
+        return;
+    }
+
+    page->len += (size_t)written;
+}
+
+// Writes a piece of the page that is built out of parts.
+static void xtouch_portal_addf(XTouchPortalPage *page, const char *format, ...)
+{
+    if (page == NULL || format == NULL || page->full)
+    {
+        return;
+    }
+
+    va_list arguments;
+    va_start(arguments, format);
+
+    size_t room = page->size - page->len;
+    int written = vsnprintf(page->out + page->len, room, format, arguments);
+
+    va_end(arguments);
+
+    if (written < 0 || (size_t)written >= room)
+    {
+        page->full = true;
+        page->len = page->size - 1;
+        return;
+    }
+
+    page->len += (size_t)written;
+}
+
+// Writes one character of the page.
+static void xtouch_portal_add_char(XTouchPortalPage *page, char c)
+{
+    if (page == NULL || page->full)
+    {
+        return;
+    }
+
+    if (page->len + 1 >= page->size)
+    {
+        page->full = true;
+        return;
+    }
+
+    page->out[page->len++] = c;
+    page->out[page->len] = '\0';
+}
+
+// Writes a value of the page, with the characters that would break the page
+// turned into what they mean.
+static void xtouch_portal_add_escaped(XTouchPortalPage *page, const char *value)
+{
+    if (page == NULL || page->full)
+    {
+        return;
+    }
+
+    for (const char *p = (value != NULL) ? value : ""; *p != '\0'; p++)
+    {
+        switch (*p)
+        {
+        case '&':
+            xtouch_portal_add(page, "&" "amp;");
+            break;
+        case '<':
+            xtouch_portal_add(page, "&" "lt;");
+            break;
+        case '>':
+            xtouch_portal_add(page, "&" "gt;");
+            break;
+        case '"':
+            xtouch_portal_add(page, "&" "quot;");
+            break;
+        case '\'':
+            xtouch_portal_add(page, "&" "#39;");
+            break;
+        default:
+            xtouch_portal_add_char(page, *p);
+            break;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// the pieces of the page
+
+// The head of the page: the title, the look and the way the phone shows it.
+static void xtouch_portal_head(XTouchPortalPage *page, const char *title)
+{
+    xtouch_portal_add(page,
+                      "<!DOCTYPE html>\n"
+                      "<html lang=\"en\">\n"
+                      "<head>\n"
+                      "<meta charset=\"utf-8\">\n"
+                      "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
+                      "<title>xTouch setup</title>\n"
+                      "<style>\n"
+                      "*{box-sizing:border-box}\n"
+                      "body{margin:0;padding:18px;background:#f5f5f7;color:#1d1d1f;"
+                      "font:16px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}\n"
+                      "main{max-width:540px;margin:0 auto}\n"
+                      "h1{font-size:25px;margin:0 0 4px}\n"
+                      "h2{font-size:17px;margin:0 0 12px}\n"
+                      "h3{font-size:15px;margin:18px 0 6px;color:#6e6e73}\n"
+                      "p{margin:0 0 12px}\n"
+                      ".card{background:#fff;border-radius:14px;padding:16px;margin-bottom:14px;"
+                      "box-shadow:0 1px 3px rgba(0,0,0,.08)}\n"
+                      "label{display:block;margin-bottom:12px;font-size:14px;color:#6e6e73}\n"
+                      "input,select{width:100%;margin-top:5px;padding:12px;font-size:16px;"
+                      "border:1px solid #d2d2d7;border-radius:10px;background:#fff;color:#1d1d1f}\n"
+                      "input:focus,select:focus{outline:2px solid #0071e3}\n"
+                      "button{width:100%;padding:14px;font-size:17px;font-weight:600;color:#fff;"
+                      "background:#0071e3;border:0;border-radius:12px}\n"
+                      "button.secondary{color:#0071e3;background:#fff;border:1px solid #d2d2d7}\n"
+                      "code{font-family:Menlo,Consolas,monospace;background:#f0f0f5;"
+                      "padding:2px 6px;border-radius:6px}\n"
+                      ".note{font-size:14px;color:#6e6e73}\n"
+                      ".steps{list-style:none;display:flex;gap:6px;padding:0;margin:14px 0}\n"
+                      ".steps li{flex:1;text-align:center;font-size:12px;color:#86868b;"
+                      "border-top:3px solid #d2d2d7;padding-top:6px}\n"
+                      ".steps li.on{color:#0071e3;border-top-color:#0071e3}\n"
+                      ".actions{display:flex;gap:10px}\n"
+                      ".actions button{width:50%}\n"
+                      "</style>\n"
+                      "</head>\n"
+                      "<body>\n"
+                      "<main>\n");
+}
+
+// The ways the wizard shows the steps it is on.
+static void xtouch_portal_steps(XTouchPortalPage *page)
+{
+    xtouch_portal_add(page,
+                      "<ol class=\"steps\">\n"
+                      "<li>Network</li>\n"
+                      "<li>Printer</li>\n"
+                      "<li>Status</li>\n"
+                      "<li>Save</li>\n"
+                      "</ol>\n");
+}
+
+// The buttons that walk through the steps.
+//
+// The buttons do nothing in a browser that does not run scripts: the steps
+// are all there then, and the button that saves is the one that matters.
+static void xtouch_portal_actions(XTouchPortalPage *page)
+{
+    xtouch_portal_add(page,
+                      "<div class=\"actions\">\n"
+                      "<button type=\"button\" class=\"secondary\" id=\"back\">Back</button>\n"
+                      "<button type=\"button\" id=\"next\">Next</button>\n"
+                      "<button type=\"submit\" id=\"save\">Save and restart</button>\n"
+                      "</div>\n");
+}
+
+// A field of the form.
+static void xtouch_portal_field(XTouchPortalPage *page, const char *label,
+                                const char *id, const char *name, const char *value,
+                                const char *type, const char *hint)
+{
+    xtouch_portal_addf(page, "<label>%s<input id=\"%s\" name=\"%s\" type=\"%s\" value=\"",
+                       label, id, name, type);
+    xtouch_portal_add_escaped(page, value);
+    xtouch_portal_add(page, "\" autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\">");
+
+    if (hint != NULL && hint[0] != '\0')
+    {
+        xtouch_portal_addf(page, "<span class=\"note\">%s</span>", hint);
+    }
+
+    xtouch_portal_add(page, "</label>\n");
+}
+
+// The field of the name of the network.
+//
+// The name of the network has an id of its own: the list of the networks
+// puts the name of the chosen network into it.
+static void xtouch_portal_ssid_field(XTouchPortalPage *page, const char *value)
+{
+    xtouch_portal_add(page, "<label>Network name<input id=\"ssid\" name=\"ssid\" value=\"");
+    xtouch_portal_add_escaped(page, value);
+    xtouch_portal_add(page, "\" autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\" required></label>\n");
+}
+
+// The list of the networks around the device, with a search above it.
+static void xtouch_portal_networks(XTouchPortalPage *page,
+                                   const XTouchPortalNetwork *networks, int networkCount)
+{
+    if (networks == NULL || networkCount <= 0)
+    {
+        xtouch_portal_add(page,
+                          "<p class=\"note\">No network was found around the device yet. The name of "
+                          "the network can be typed in the field above.</p>\n");
+        return;
+    }
+
+    xtouch_portal_add(page,
+                      "<label>Networks around the device\n"
+                      "<input id=\"wifiSearch\" type=\"search\" placeholder=\"Search for a network\" "
+                      "autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\">\n"
+                      "<select id=\"wifiList\">\n");
+
+    int shown = 0;
+
+    for (int i = 0; i < networkCount && i < XTOUCH_PORTAL_NETWORKS_MAX; i++)
+    {
+        xtouch_portal_add(page, "<option value=\"");
+        xtouch_portal_add_escaped(page, networks[i].name);
+        xtouch_portal_addf(page, "\">");
+        xtouch_portal_add_escaped(page, networks[i].name);
+        xtouch_portal_addf(page, " (%d%%)</option>\n", networks[i].signal);
+        shown++;
+    }
+
+    xtouch_portal_add(page, "</select></label>\n");
+
+    if (shown > 0)
+    {
+        xtouch_portal_add(page,
+                          "<p class=\"note\">Choosing a network puts its name in the field above. A "
+                          "network that is not in the list can be typed there.</p>\n");
+    }
+}
+
+// The printers of the account of the user.
+static void xtouch_portal_printers(XTouchPortalPage *page,
+                                   const XTouchPortalPrinter *printers, int printerCount,
+                                   const char *pairedId)
+{
+    if (printers == NULL || printerCount <= 0)
+    {
+        xtouch_portal_add(page,
+                          "<p class=\"note\">No printer of the account was found yet. The device asks "
+                          "the cloud for the printers of the account when it starts.</p>\n");
+        return;
+    }
+
+    xtouch_portal_add(page, "<label>The printer of the account<select name=\"");
+    xtouch_portal_add(page, XTOUCH_FORM_CLOUD_PRINTER);
+    xtouch_portal_add(page, "\">\n");
+
+    for (int i = 0; i < printerCount && i < XTOUCH_PORTAL_PRINTERS_MAX; i++)
+    {
+        bool selected = (pairedId != NULL && pairedId[0] != '\0' &&
+                         strcmp(printers[i].id, pairedId) == 0);
+
+        xtouch_portal_add(page, "<option value=\"");
+        xtouch_portal_add_escaped(page, printers[i].id);
+        xtouch_portal_add(page, "\"");
+
+        if (selected)
+        {
+            xtouch_portal_add(page, " selected");
+        }
+
+        xtouch_portal_add(page, ">");
+        xtouch_portal_add_escaped(page, printers[i].name);
+        xtouch_portal_add(page, " (");
+        xtouch_portal_add_escaped(page, printers[i].model);
+        xtouch_portal_add(page, ")</option>\n");
+    }
+
+    xtouch_portal_add(page,
+                      "</select></label>\n"
+                      "<p class=\"note\">The device watches this printer. The filaments of the account "
+                      "are offered in the material picker of the device.</p>\n");
+}
+
+// The way out of the cloud: the user forgets the printer of the account.
+static void xtouch_portal_unlink(XTouchPortalPage *page, const char *pairedId,
+                                 const XTouchPortalPrinter *printers, int printerCount)
+{
+    if (pairedId == NULL || pairedId[0] == '\0')
+    {
+        return;
+    }
+
+    const char *name = "";
+
+    for (int i = 0; i < printerCount && i < XTOUCH_PORTAL_PRINTERS_MAX; i++)
+    {
+        if (strcmp(printers[i].id, pairedId) == 0)
+        {
+            name = printers[i].name;
+            break;
+        }
+    }
+
+    xtouch_portal_add(page,
+                      "<div class=\"card\">\n"
+                      "<h2>The printer of the account</h2>\n"
+                      "<p class=\"note\">The device watches <b>");
+    xtouch_portal_add_escaped(page, name);
+    xtouch_portal_add(page,
+                      "</b>. Forget it when the printer is not wanted any more; the device goes back "
+                      "to the printer on the network.</p>\n"
+                      "<form method=\"POST\" action=\"/unpair\">\n"
+                      "<button type=\"submit\" class=\"secondary\">Forget the printer</button>\n"
+                      "</form>\n"
+                      "</div>\n");
+}
+
+// The scripts of the page.
+//
+// The page is a wizard, the list of the networks can be searched and the
+// printer can be read from a picture. The reader of the pictures is the one
+// thing that comes from outside, and it is only fetched when the user asks
+// for it: the phone may have no internet while it is on the network of the
+// device.
+static void xtouch_portal_scripts(XTouchPortalPage *page)
+{
+    xtouch_portal_add(page,
+                      "<script>\n"
+                      "(function(){\n"
+                      // The wizard: one step at a time.
+                      "var steps=document.querySelectorAll('.step');\n"
+                      "var marks=document.querySelectorAll('.steps li');\n"
+                      "var next=document.getElementById('next');\n"
+                      "var back=document.getElementById('back');\n"
+                      "var save=document.getElementById('save');\n"
+                      "var here=0;\n"
+                      "if(!steps.length||!next||!back||!save){return;}\n"
+                      "function show(i){\n"
+                      "if(i<0){i=0;}\n"
+                      "if(i>=steps.length){i=steps.length-1;}\n"
+                      "here=i;\n"
+                      "for(var k=0;k<steps.length;k++){\n"
+                      "steps[k].style.display=(k===i)?'':'none';\n"
+                      "}\n"
+                      "for(var m=0;m<marks.length;m++){\n"
+                      "marks[m].className=(m<=i)?'on':'';\n"
+                      "}\n"
+                      "back.style.display=(i===0)?'none':'';\n"
+                      "next.style.display=(i===steps.length-1)?'none':'';\n"
+                      "save.style.display=(i===steps.length-1)?'':'none';\n"
+                      "window.scrollTo(0,0);\n"
+                      "}\n"
+                      "next.onclick=function(){show(here+1);};\n"
+                      "back.onclick=function(){show(here-1);};\n"
+                      "show(0);\n"
+                      // The search in the list of the networks.
+                      "var s=document.getElementById('wifiSearch');\n"
+                      "var l=document.getElementById('wifiList');\n"
+                      "var f=document.getElementById('ssid');\n"
+                      "if(s&&l&&f){\n"
+                      "var all=[];\n"
+                      "for(var i=0;i<l.options.length;i++){all.push([l.options[i].value,l.options[i].text]);}\n"
+                      "s.oninput=function(){\n"
+                      "var q=s.value.toLowerCase();\n"
+                      "while(l.firstChild){l.removeChild(l.firstChild);}\n"
+                      "for(var i=0;i<all.length;i++){\n"
+                      "if(all[i][1].toLowerCase().indexOf(q)<0){continue;}\n"
+                      "var o=document.createElement('option');\n"
+                      "o.value=all[i][0];o.text=all[i][1];l.appendChild(o);\n"
+                      "}\n"
+                      "};\n"
+                      "l.onchange=function(){f.value=l.value;};\n"
+                      "}\n"
+                      // The printer read from a picture.
+                      "var pick=document.getElementById('photo');\n"
+                      "var go=document.getElementById('readPhoto');\n"
+                      "var say=document.getElementById('photoResult');\n"
+                      "if(pick&&go&&say){\n"
+                      "function put(id,value){var e=document.getElementById(id);if(e&&value){e.value=value;}}\n"
+                      "function read(text){\n"
+                      "var t=text.replace(/\\s+/g,' ');\n"
+                      "var ip=t.match(/(?:\\d{1,3}\\.){3}\\d{1,3}/);\n"
+                      "if(ip){put('host',ip[0]);}\n"
+                      "var sn=t.match(/0[13][0-9A-Z][0-9A-Z]{10,16}/i);\n"
+                      "if(sn){put('serial',sn[0].toUpperCase());}\n"
+                      "var md=t.match(/\\b(X1C|X1E|X1|P1S|P1P|A1 ?mini)\\b/i);\n"
+                      "if(md){put('model',md[1].toUpperCase());}\n"
+                      "var words=t.split(' ');\n"
+                      "var code=null;\n"
+                      "for(var i=0;i<words.length;i++){\n"
+                      "if(/code/i.test(words[i])&&words[i+1]&&/^[A-Za-z0-9]{8}$/.test(words[i+1])){code=words[i+1];break;}\n"
+                      "}\n"
+                      "if(!code){\n"
+                      "var all= t.match(/\\b[A-Za-z0-9]{8}\\b/g)||[];\n"
+                      "for(var j=0;j<all.length;j++){\n"
+                      "if(/[0-9]/.test(all[j])&&/[A-Za-z]/.test(all[j])){code=all[j];break;}\n"
+                      "}\n"
+                      "}\n"
+                      "if(code){put('accessCode',code);}\n"
+                      "}\n"
+                      "go.onclick=function(){\n"
+                      "var file=pick.files&&pick.files[0];\n"
+                      "if(!file){say.textContent='Choose a picture of the printer first.';return;}\n"
+                      "say.textContent='Reading the picture...';\n"
+                      "var lib='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/tesseract.esm.min.js';\n"
+                      "import(lib).then(function(m){\n"
+                      "return m.createWorker('eng',1,{\n"
+                      "workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/worker.min.js',\n"
+                      "corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0',\n"
+                      "langPath:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int'\n"
+                      "});\n"
+                      "}).then(function(w){\n"
+                      "return w.recognize(file).then(function(r){\n"
+                      "w.terminate();\n"
+                      "read(r.data.text);\n"
+                      "say.textContent='The picture was read. Check the values before you save them.';\n"
+                      "});\n"
+                      "}).catch(function(){\n"
+                      "say.textContent='The picture could not be read. The phone needs internet for the "
+                      "reader. The values can be typed by hand.';\n"
+                      "});\n"
+                      "};\n"
+                      "}\n"
+                      "})();\n"
+                      "</script>\n"
+                      "</body>\n"
+                      "</html>\n");
+}
+
+// ---------------------------------------------------------------------------
+// the page
+
+// The page that asks for the network, the printer, the source of the status
+// and the account of the cloud.
 //
 // The values the device knows are already in the form, so the user only has
 // to type what he wants to change. The passwords are never shown: an empty
@@ -96,243 +589,217 @@ static size_t xtouch_portal_escape(const char *value, char *out, size_t outLen)
 //
 // The printers of the account of the user are offered in a list, so the user
 // chooses the printer the device watches without typing anything.
+//
+// The network the device is on and the address of the portal are shown at
+// the top, so the user knows where to go.
 static size_t xtouch_portal_page(char *out, size_t outLen,
                                  const char *deviceName,
-                                 const char *ssid,
+                                 const char *network,
                                  const char *password,
                                  const char *url,
                                  const XTouchFormFields *current,
                                  const XTouchPortalPrinter *printers,
                                  int printerCount,
-                                 const char *pairedId)
+                                 const char *pairedId,
+                                 const XTouchPortalNetwork *networks,
+                                 int networkCount)
 {
     if (out == NULL || outLen == 0)
     {
         return 0;
     }
 
-    char name[64];
-    char network[64];
-    char secret[64];
-    char address[64];
+    XTouchPortalPage page;
+    xtouch_portal_begin(&page, out, outLen);
 
     // The values of the form. A device without a configuration has none of
     // them, and the form is then empty.
-    char knownNetwork[XTOUCH_FORM_SSID_MAX];
-    char knownHost[XTOUCH_FORM_HOST_MAX];
-    char knownAccessCode[XTOUCH_FORM_ACCESS_CODE_MAX];
-    char knownSerial[XTOUCH_FORM_SERIAL_MAX];
-    char knownModel[XTOUCH_FORM_MODEL_MAX];
-    char knownOtaUrl[XTOUCH_FORM_OTA_URL_MAX];
-    char knownCloudRegion[XTOUCH_FORM_CLOUD_REGION_MAX];
-    char knownCloudEmail[XTOUCH_FORM_CLOUD_EMAIL_MAX];
+    XTouchFormFields fields;
 
-    knownNetwork[0] = '\0';
-    knownHost[0] = '\0';
-    knownAccessCode[0] = '\0';
-    knownSerial[0] = '\0';
-    knownModel[0] = '\0';
-    knownOtaUrl[0] = '\0';
-    knownCloudRegion[0] = '\0';
-    knownCloudEmail[0] = '\0';
+    memset(&fields, 0, sizeof(fields));
 
     if (current != NULL)
     {
-        xtouch_portal_escape(current->ssid, knownNetwork, sizeof(knownNetwork));
-        xtouch_portal_escape(current->host, knownHost, sizeof(knownHost));
-        xtouch_portal_escape(current->accessCode, knownAccessCode, sizeof(knownAccessCode));
-        xtouch_portal_escape(current->serial, knownSerial, sizeof(knownSerial));
-        xtouch_portal_escape(current->model, knownModel, sizeof(knownModel));
-        xtouch_portal_escape(current->otaUrl, knownOtaUrl, sizeof(knownOtaUrl));
-        xtouch_portal_escape(current->cloudRegion, knownCloudRegion, sizeof(knownCloudRegion));
-        xtouch_portal_escape(current->cloudEmail, knownCloudEmail, sizeof(knownCloudEmail));
+        fields = *current;
     }
 
-    xtouch_portal_escape(deviceName, name, sizeof(name));
-    xtouch_portal_escape(ssid, network, sizeof(network));
-    xtouch_portal_escape(password, secret, sizeof(secret));
-    xtouch_portal_escape(url, address, sizeof(address));
+    xtouch_portal_head(&page, deviceName);
 
-    // The printers of the account. The one the device watches is the one
-    // that is chosen.
-    char options[XTOUCH_PORTAL_OPTIONS_MAX];
-    size_t optionLen = 0;
+    // The way into the portal.
+    xtouch_portal_add(&page, "<p class=\"note\">Device ");
+    xtouch_portal_add_escaped(&page, deviceName);
+    xtouch_portal_add(&page, "</p>\n");
 
-    // The name of the printer the device watches, so the page can tell the
-    // user which one it is.
-    char pairedName[XTOUCH_PORTAL_PRINTER_NAME_MAX];
+    xtouch_portal_add(&page, "<div class=\"card\">\n");
 
-    options[0] = '\0';
-    pairedName[0] = '\0';
-
-    for (int i = 0; i < printerCount && i < XTOUCH_PORTAL_PRINTERS_MAX; i++)
+    if (password != NULL && password[0] != '\0')
     {
-        char printerId[XTOUCH_PORTAL_PRINTER_ID_MAX];
-        char printerName[XTOUCH_PORTAL_PRINTER_NAME_MAX];
-        char printerModel[XTOUCH_PORTAL_PRINTER_MODEL_MAX];
-
-        xtouch_portal_escape(printers[i].id, printerId, sizeof(printerId));
-        xtouch_portal_escape(printers[i].name, printerName, sizeof(printerName));
-        xtouch_portal_escape(printers[i].model, printerModel, sizeof(printerModel));
-
-        const char *selected = "";
-        if (pairedId != NULL && pairedId[0] != '\0' && strcmp(printers[i].id, pairedId) == 0)
-        {
-            selected = " selected";
-            xtouch_portal_escape(printers[i].name, pairedName, sizeof(pairedName));
-        }
-
-        int added = snprintf(options + optionLen, sizeof(options) - optionLen,
-                             "<option value=\"%s\"%s>%s (%s)</option>\n",
-                             printerId, selected, printerName, printerModel);
-
-        if (added <= 0 || (size_t)added >= sizeof(options) - optionLen)
-        {
-            // The list does not fit any more: the rest of the printers are
-            // left out rather than writing over the end of the list.
-            break;
-        }
-
-        optionLen += (size_t)added;
-    }
-
-    // The list of the printers, with the label that tells what it is.
-    char printerChoice[XTOUCH_PORTAL_OPTIONS_MAX + 256];
-
-    if (optionLen > 0)
-    {
-        snprintf(printerChoice, sizeof(printerChoice),
-                 "<label>The printer of the account<select name=\"%s\">\n%s</select></label>\n"
-                 "<p class=\"note\">The device watches this printer. The filaments of the account are "
-                 "offered in the material picker of the device.</p>\n",
-                 XTOUCH_FORM_CLOUD_PRINTER, options);
+        // The device has no network of the user: the phone has to join the
+        // network of the device first.
+        xtouch_portal_add(&page, "<p><b>1.</b> Join the network <code>");
+        xtouch_portal_add_escaped(&page, network);
+        xtouch_portal_add(&page, "</code> with the password <code>");
+        xtouch_portal_add_escaped(&page, password);
+        xtouch_portal_add(&page, "</code>.</p>\n");
+        xtouch_portal_add(&page, "<p><b>2.</b> Open <code>");
+        xtouch_portal_add_escaped(&page, url);
+        xtouch_portal_add(&page, "</code> in the browser.</p>\n");
     }
     else
     {
-        snprintf(printerChoice, sizeof(printerChoice),
-                 "<p class=\"note\">No printer of the account was found yet. The device asks the cloud "
-                 "for the printers of the account when it starts.</p>\n");
+        // The device is on the network of the user: the portal is on the
+        // address of the device there.
+        xtouch_portal_add(&page, "<p><b>1.</b> The device is on the network <code>");
+        xtouch_portal_add_escaped(&page, network);
+        xtouch_portal_add(&page, "</code>.</p>\n");
+        xtouch_portal_add(&page, "<p><b>2.</b> Open <code>");
+        xtouch_portal_add_escaped(&page, url);
+        xtouch_portal_add(&page, "</code> in the browser of the phone.</p>\n");
     }
 
-    // The way out of the cloud: the user forgets the printer of the account.
-    // The account stays, so the user can pair again later.
-    char unlinkChoice[512];
+    xtouch_portal_add(&page,
+                      "<p class=\"note\">The certificate of the device is new, so the browser asks "
+                      "whether to trust it. That is expected.</p>\n"
+                      "</div>\n");
 
-    if (pairedId != NULL && pairedId[0] != '\0')
+    xtouch_portal_steps(&page);
+
+    xtouch_portal_add(&page, "<form method=\"POST\" action=\"/save\">\n");
+
+    // The first step: the network of the device.
+    xtouch_portal_add(&page, "<div class=\"card step\">\n<h2>1. The network of the device</h2>\n");
+    xtouch_portal_ssid_field(&page, fields.ssid);
+    xtouch_portal_networks(&page, networks, networkCount);
+    xtouch_portal_field(&page, "Network password", "pwd", XTOUCH_FORM_PASSWORD, "",
+                        "password", "Leave it empty to keep the password the device knows.");
+    xtouch_portal_add(&page, "</div>\n");
+
+    // The second step: the printer.
+    xtouch_portal_add(&page, "<div class=\"card step\">\n<h2>2. The printer</h2>\n");
+    xtouch_portal_field(&page, "Address of the printer", "host", XTOUCH_FORM_HOST, fields.host,
+                        "text", "The address of the printer on the network of the user.");
+    xtouch_portal_field(&page, "Access code", "accessCode", XTOUCH_FORM_ACCESS_CODE, fields.accessCode,
+                        "text", "The eight characters on the back of the printer.");
+    xtouch_portal_field(&page, "Serial number", "serial", XTOUCH_FORM_SERIAL, fields.serial,
+                        "text", "On the label of the printer.");
+    xtouch_portal_field(&page, "Model", "model", XTOUCH_FORM_MODEL, fields.model,
+                        "text", "For instance P1P.");
+
+    // The reader of the pictures.
+    xtouch_portal_add(&page,
+                      "<h3>Read the printer from a picture</h3>\n"
+                      "<p class=\"note\">Make a picture of the screen of the printer or of the label on "
+                      "its back. The phone reads the picture itself; the picture never goes to the "
+                      "device. The reader is fetched from the internet, so it only works when the "
+                      "phone has internet.</p>\n"
+                      "<input type=\"file\" id=\"photo\" accept=\"image/*\" capture=\"environment\">\n"
+                      "<button type=\"button\" class=\"secondary\" id=\"readPhoto\">Read the picture</button>\n"
+                      "<p class=\"note\" id=\"photoResult\"></p>\n");
+    xtouch_portal_add(&page, "</div>\n");
+
+    // The third step: where the status comes from.
+    xtouch_portal_add(&page, "<div class=\"card step\">\n<h2>3. Where the status comes from</h2>\n");
+
+    xtouch_portal_add(&page, "<label>Source of the status<select name=\"");
+    xtouch_portal_add(&page, XTOUCH_FORM_DATA_SOURCE);
+    xtouch_portal_add(&page, "\">\n");
+
+    struct
     {
-        snprintf(unlinkChoice, sizeof(unlinkChoice),
-                 "<div class=\"card\">\n"
-                 "<h2>The printer of the account</h2>\n"
-                 "<p class=\"note\">The device watches <b>%s</b>. Forget it when the printer is not "
-                 "wanted any more; the device goes back to the printer on the network.</p>\n"
-                 "<form method=\"POST\" action=\"/unpair\">\n"
-                 "<button type=\"submit\" class=\"secondary\">Forget the printer</button>\n"
-                 "</form>\n"
-                 "</div>\n",
-                 pairedName);
+        const char *value;
+        const char *label;
+    } sources[] = {
+        {XTOUCH_SOURCE_PRINTER, "The printer itself"},
+        {XTOUCH_SOURCE_BAMBUDDY_MQTT, "BambuBuddy over MQTT"},
+        {XTOUCH_SOURCE_BAMBUDDY_REST, "BambuBuddy over its web address"},
+        {XTOUCH_SOURCE_HA_MQTT, "Home Assistant over MQTT"},
+        {XTOUCH_SOURCE_BAMBU_CLOUD, "The Bambu Cloud"},
+    };
+
+    for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++)
+    {
+        xtouch_portal_add(&page, "<option value=\"");
+        xtouch_portal_add(&page, sources[i].value);
+        xtouch_portal_add(&page, "\"");
+
+        if (strcmp(fields.dataSource, sources[i].value) == 0 ||
+            (fields.dataSource[0] == '\0' && strcmp(sources[i].value, XTOUCH_SOURCE_PRINTER) == 0))
+        {
+            xtouch_portal_add(&page, " selected");
+        }
+
+        xtouch_portal_add(&page, ">");
+        xtouch_portal_add(&page, sources[i].label);
+        xtouch_portal_add(&page, "</option>\n");
     }
-    else
-    {
-        unlinkChoice[0] = '\0';
-    }
 
-    int written = snprintf(out, outLen,
-                           "<!DOCTYPE html>\n"
-                           "<html lang=\"en\">\n"
-                           "<head>\n"
-                           "<meta charset=\"utf-8\">\n"
-                           "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
-                           "<title>xTouch setup</title>\n"
-                           "<style>\n"
-                           "*{box-sizing:border-box}\n"
-                           "body{margin:0;padding:20px;background:#f5f5f7;color:#1d1d1f;"
-                           "font:16px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}\n"
-                           "main{max-width:520px;margin:0 auto}\n"
-                           "h1{font-size:26px;margin:0 0 6px}\n"
-                           "h2{font-size:18px;margin:26px 0 10px;color:#6e6e73}\n"
-                           "p{margin:0 0 14px}\n"
-                           ".card{background:#fff;border-radius:14px;padding:18px;margin-bottom:16px;"
-                           "box-shadow:0 1px 3px rgba(0,0,0,.08)}\n"
-                           "label{display:block;margin-bottom:12px;font-size:14px;color:#6e6e73}\n"
-                           "input{width:100%%;margin-top:5px;padding:12px;font-size:16px;border:1px solid #d2d2d7;"
-                           "border-radius:10px;background:#fff;color:#1d1d1f}\n"
-                           "input:focus{outline:2px solid #0071e3;outline-offset:1px}\n"
-                           "select{width:100%%;margin-top:5px;padding:12px;font-size:16px;border:1px solid #d2d2d7;"
-                           "border-radius:10px;background:#fff;color:#1d1d1f}\n"
-                           "button{width:100%%;padding:14px;font-size:17px;font-weight:600;color:#fff;"
-                           "background:#0071e3;border:0;border-radius:12px}\n"
-                           "button:active{background:#006edb}\n"
-                           "button.secondary{color:#ff3b30;background:#fff;border:1px solid #d2d2d7}\n"
-                           "button.secondary:active{background:#f5f5f7}\n"
-                           "code{font-family:'SF Mono',Menlo,Consolas,monospace;background:#f0f0f5;"
-                           "padding:2px 6px;border-radius:6px}\n"
-                           ".note{font-size:14px;color:#6e6e73}\n"
-                           "</style>\n"
-                           "</head>\n"
-                           "<body>\n"
-                           "<main>\n"
-                           "<h1>xTouch setup</h1>\n"
-                           "<p class=\"note\">Device %s</p>\n"
-                           "<div class=\"card\">\n"
-                           "<p><b>1.</b> Join the network <code>%s</code> with the password <code>%s</code>.</p>\n"
-                           "<p><b>2.</b> Open <code>%s</code> in the browser.</p>\n"
-                           "<p class=\"note\">The certificate of the device is new, so the browser asks "
-                           "whether to trust it. That is expected.</p>\n"
-                           "</div>\n"
-                           "<div class=\"card\">\n"
-                           "<h2>3. The network of the device</h2>\n"
-                           "<form method=\"POST\" action=\"/save\">\n"
-                           "<label>Network name<input name=\"ssid\" value=\"%s\" autocapitalize=\"none\" "
-                           "autocorrect=\"off\" spellcheck=\"false\" required></label>\n"
-                           "<label>Network password<input name=\"pwd\" type=\"password\" "
-                           "autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\"></label>\n"
-                           "<p class=\"note\">Leave the password empty to keep the one the device knows.</p>\n"
-                           "<h2>The printer (optional)</h2>\n"
-                           "<label>Address of the printer<input name=\"host\" value=\"%s\" autocapitalize=\"none\" "
-                           "autocorrect=\"off\" spellcheck=\"false\" placeholder=\"192.168.1.10\"></label>\n"
-                           "<label>Access code<input name=\"accessCode\" value=\"%s\" autocapitalize=\"none\" "
-                           "autocorrect=\"off\" spellcheck=\"false\"></label>\n"
-                           "<label>Serial number<input name=\"serial\" value=\"%s\" autocapitalize=\"none\" "
-                           "autocorrect=\"off\" spellcheck=\"false\"></label>\n"
-                           "<label>Model<input name=\"model\" value=\"%s\" autocapitalize=\"none\" autocorrect=\"off\" "
-                           "spellcheck=\"false\" placeholder=\"P1P\"></label>\n"
-                           "<h2>The account of the Bambu Cloud (optional)</h2>\n"
-                           "<p class=\"note\">With an account the device finds the printers of the account "
-                           "and the filaments of the account. The device asks for the account by itself.</p>\n"
-                           "<label>Region<select name=\"cloudRegion\">\n"
-                           "<option value=\"world\"%s>World</option>\n"
-                           "<option value=\"china\"%s>China</option>\n"
-                           "</select></label>\n"
-                           "<label>Email of the account<input name=\"cloudEmail\" value=\"%s\" "
-                           "autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\"></label>\n"
-                           "<label>Password of the account<input name=\"cloudPassword\" type=\"password\" "
-                           "autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\"></label>\n"
-                           "%s"
-                           "<h2>The updates of the device (optional)</h2>\n"
-                           "<label>Where the device looks for its updates<input name=\"otaUrl\" value=\"%s\" "
-                           "autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\" "
-                           "placeholder=\"https://example.org/xtouch/ota.json\"></label>\n"
-                           "<p class=\"note\">The address of the page that flashes the device. Leave it "
-                           "empty to keep the address the device knows.</p>\n"
-                           "<button type=\"submit\">Save and restart</button>\n"
-                           "</form>\n"
-                           "</div>\n"
-                           "%s"
-                           "</main>\n"
-                           "</body>\n"
-                           "</html>\n",
-                           name, network, secret, address,
-                           knownNetwork, knownHost, knownAccessCode, knownSerial, knownModel,
-                           strcmp(knownCloudRegion, "china") == 0 ? "" : " selected",
-                           strcmp(knownCloudRegion, "china") == 0 ? " selected" : "",
-                           knownCloudEmail, printerChoice, knownOtaUrl, unlinkChoice);
+    xtouch_portal_add(&page, "</select></label>\n");
 
-    if (written <= 0 || (size_t)written >= outLen)
+    xtouch_portal_field(&page, "Address of BambuBuddy", "bambuddyUrl", XTOUCH_FORM_BAMBUDDY_URL,
+                        fields.bambuddyUrl, "text", "For instance http://bambuddy.local:8000");
+    xtouch_portal_field(&page, "Key of BambuBuddy", "bambuddyKey", XTOUCH_FORM_BAMBUDDY_KEY,
+                        "", "password", "Leave it empty to keep the key the device knows.");
+    xtouch_portal_field(&page, "Broker of the messages", "brokerHost", XTOUCH_FORM_BROKER_HOST,
+                        fields.brokerHost, "text", "The address of the broker of the user.");
+    xtouch_portal_field(&page, "Port of the broker", "brokerPort", XTOUCH_FORM_BROKER_PORT,
+                        fields.brokerPort, "text", "1883 is the usual port.");
+    xtouch_portal_field(&page, "User of the broker", "brokerUser", XTOUCH_FORM_BROKER_USER,
+                        fields.brokerUser, "text", NULL);
+    xtouch_portal_field(&page, "Password of the broker", "brokerPassword", XTOUCH_FORM_BROKER_PASSWORD,
+                        "", "password", "Leave it empty to keep the password the device knows.");
+    xtouch_portal_field(&page, "Prefix of the topics", "topicPrefix", XTOUCH_FORM_TOPIC_PREFIX,
+                        fields.topicPrefix, "text", NULL);
+    xtouch_portal_field(&page, "Serial of the source", "remoteSerial", XTOUCH_FORM_REMOTE_SERIAL,
+                        fields.remoteSerial, "text", NULL);
+    xtouch_portal_field(&page, "Topic of the status", "statusTopic", XTOUCH_FORM_STATUS_TOPIC,
+                        fields.statusTopic, "text", NULL);
+
+    xtouch_portal_add(&page,
+                      "<h3>The account of the Bambu Cloud</h3>\n"
+                      "<p class=\"note\">With an account the device finds the printers of the account "
+                      "and the filaments of the account. The device asks for the account by itself.</p>\n");
+
+    xtouch_portal_add(&page, "<label>Region<select name=\"");
+    xtouch_portal_add(&page, XTOUCH_FORM_CLOUD_REGION);
+    xtouch_portal_add(&page, "\">\n<option value=\"world\"");
+    xtouch_portal_add(&page, strcmp(fields.cloudRegion, "china") == 0 ? "" : " selected");
+    xtouch_portal_add(&page, ">World</option>\n<option value=\"china\"");
+    xtouch_portal_add(&page, strcmp(fields.cloudRegion, "china") == 0 ? " selected" : "");
+    xtouch_portal_add(&page, ">China</option>\n</select></label>\n");
+
+    xtouch_portal_field(&page, "Email of the account", "cloudEmail", XTOUCH_FORM_CLOUD_EMAIL,
+                        fields.cloudEmail, "text", NULL);
+    xtouch_portal_field(&page, "Password of the account", "cloudPassword", XTOUCH_FORM_CLOUD_PASSWORD,
+                        "", "password", "Leave it empty to keep the password the device knows.");
+
+    xtouch_portal_printers(&page, printers, printerCount, pairedId);
+
+    xtouch_portal_add(&page, "</div>\n");
+
+    // The fourth step: the updates of the device and the way out of the
+    // cloud.
+    xtouch_portal_add(&page, "<div class=\"card step\">\n<h2>4. The updates of the device</h2>\n");
+    xtouch_portal_field(&page, "Where the device looks for its updates", "otaUrl", XTOUCH_FORM_OTA_URL,
+                        fields.otaUrl, "text", "Leave it empty to keep the address the device knows.");
+    xtouch_portal_add(&page,
+                      "<p class=\"note\">The address of the page that flashes the device.</p>\n"
+                      "</div>\n");
+
+    xtouch_portal_actions(&page);
+    xtouch_portal_add(&page, "</form>\n");
+
+    xtouch_portal_unlink(&page, pairedId, printers, printerCount);
+
+    xtouch_portal_scripts(&page);
+
+    if (page.full)
     {
+        // The page does not fit in the buffer of the device.
+        out[0] = '\0';
         return 0;
     }
 
-    return (size_t)written;
+    return page.len;
 }
 
 // The page that says the settings were saved.

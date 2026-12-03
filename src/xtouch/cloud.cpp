@@ -16,6 +16,7 @@
 #include "cloud.h"
 #include "cloud_core.hpp"
 #include "debug.h"
+#include "datasource.h"
 #include "filesystem.h"
 #include "materials.h"
 #include "paths.h"
@@ -31,6 +32,7 @@ static char cloud_user[XTOUCH_CLOUD_USER_MAX];
 // The printer the device is paired with.
 static char cloud_pair_id[XTOUCH_CLOUD_DEVICE_ID_MAX];
 static char cloud_pair_name[XTOUCH_CLOUD_DEVICE_NAME_MAX];
+static char cloud_pair_model[XTOUCH_CLOUD_DEVICE_MODEL_MAX];
 
 // Whether the pair was read from the disk of the device yet.
 static bool cloud_pair_loaded = false;
@@ -165,6 +167,11 @@ bool xtouch_cloud_signed_in(void)
 const char *xtouch_cloud_username(void)
 {
     return cloud_user;
+}
+
+const char *xtouch_cloud_printer_host(void)
+{
+    return xtouch_cloud_mqtt_host(xtouch_cloud_region(xTouchConfig.xTouchCloudRegion));
 }
 
 const char *xtouch_cloud_token(void)
@@ -369,6 +376,7 @@ static void cloud_load_pair(void)
     cloud_unpaired = false;
     cloud_pair_id[0] = '\0';
     cloud_pair_name[0] = '\0';
+    cloud_pair_model[0] = '\0';
 
     if (!xtouch_filesystem_exist(LittleFS, xtouch_paths_pair))
     {
@@ -387,6 +395,7 @@ static void cloud_load_pair(void)
 
     xtouch_cloud_copy(cloud_pair_id, sizeof(cloud_pair_id), doc["id"].as<const char *>());
     xtouch_cloud_copy(cloud_pair_name, sizeof(cloud_pair_name), doc["name"].as<const char *>());
+    xtouch_cloud_copy(cloud_pair_model, sizeof(cloud_pair_model), doc["model"].as<const char *>());
 }
 
 bool xtouch_cloud_paired(void)
@@ -465,6 +474,7 @@ bool xtouch_cloud_pair(const XTouchCloudDevice *device)
     cloud_unpaired = false;
     xtouch_cloud_copy(cloud_pair_id, sizeof(cloud_pair_id), printer.id);
     xtouch_cloud_copy(cloud_pair_name, sizeof(cloud_pair_name), printer.name);
+    xtouch_cloud_copy(cloud_pair_model, sizeof(cloud_pair_model), printer.model);
 
     // The printer of the pair is the printer the device talks to.
     xtouch_cloud_copy(xTouchConfig.xTouchSerialNumber, sizeof(xTouchConfig.xTouchSerialNumber), printer.id);
@@ -495,6 +505,48 @@ void xtouch_cloud_unpair(void)
     cloud_unpaired = true;
     cloud_pair_id[0] = '\0';
     cloud_pair_name[0] = '\0';
+    cloud_pair_model[0] = '\0';
+}
+
+// Puts the printer of the pair back into the configuration of the device.
+//
+// The pair is remembered on the disk of the device, so the device knows its
+// printer again after a restart, even when the account has more than one
+// printer and the user does not choose one again. The code of the printer is
+// a secret: it comes from the store of the secrets.
+//
+// Returns true when the device watches the printer of the pair.
+bool xtouch_cloud_restore_pair(void)
+{
+    if (xTouchConfig.xTouchDataSource != XTOUCH_DATASOURCE_BAMBU_CLOUD)
+    {
+        // The device does not watch the printer of the account: it watches
+        // the printer on the network of the user. The pair of the account
+        // must not be put over that one.
+        return false;
+    }
+
+    if (!xtouch_cloud_paired())
+    {
+        // There is no pair, or the user has forgotten the printer.
+        return false;
+    }
+
+    xtouch_cloud_copy(xTouchConfig.xTouchSerialNumber, sizeof(xTouchConfig.xTouchSerialNumber), cloud_pair_id);
+    xtouch_cloud_copy(xTouchConfig.xTouchPrinterName, sizeof(xTouchConfig.xTouchPrinterName), cloud_pair_name);
+    xtouch_cloud_copy(xTouchConfig.xTouchPrinterModel, sizeof(xTouchConfig.xTouchPrinterModel), cloud_pair_model);
+
+    // The code of the printer comes from the store of the secrets. A printer
+    // whose code is not there is a printer the device cannot talk to, so the
+    // code of the file is used when there is one.
+    char accessCode[XTOUCH_SECRET_VALUE_MAX];
+
+    if (xtouch_printer_secret_load(cloud_pair_id, accessCode, sizeof(accessCode)))
+    {
+        xtouch_cloud_copy(xTouchConfig.xTouchAccessCode, sizeof(xTouchConfig.xTouchAccessCode), accessCode);
+    }
+
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -510,6 +562,10 @@ void xtouch_cloud_unpair(void)
 // Returns true when the account was used.
 bool xtouch_cloud_setup(void)
 {
+    // The printer of the pair is put back into the configuration first, so
+    // the device knows its printer even when the cloud cannot be reached.
+    xtouch_cloud_restore_pair();
+
     if (xTouchConfig.xTouchCloudEmail[0] == '\0' || xTouchConfig.xTouchCloudPassword[0] == '\0')
     {
         // No account: nothing to do. The device works with the other
@@ -536,6 +592,16 @@ bool xtouch_cloud_setup(void)
         if (count == 1 && !xtouch_cloud_unpaired())
         {
             xtouch_cloud_pair(&devices[0]);
+
+            // The printer of the account is only reachable through the
+            // broker of the cloud, unless the user gave its address on the
+            // network of the user.
+            if (xTouchConfig.xTouchHost[0] == '\0')
+            {
+                xTouchConfig.xTouchDataSource = XTOUCH_DATASOURCE_BAMBU_CLOUD;
+                xtouch_datasource_save_config();
+            }
+
             ConsoleInfo.printf("[XTouch][Cloud] Paired with %s\n", devices[0].name);
         }
         else

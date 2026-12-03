@@ -9,9 +9,12 @@
 
 #include <ArduinoJson.h>
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "provision_fields.h"
+#include "types.h"
 
 // The keys of the portal form. They are also the keys of the query string,
 // so a configuration can be handed over as a link.
@@ -257,6 +260,120 @@ inline bool xtouch_form_read_config(const DynamicJsonDocument &doc,
     xtouch_form_copy(fields.cloudPassword, sizeof(fields.cloudPassword), doc["cloud"]["password"].as<const char *>());
 
     return fields.ssid[0] != '\0';
+}
+
+// The name of a source of the status.
+//
+// The name is what the page of the portal and the file of the device carry:
+// a number in the file would be read wrong the moment a source is added.
+inline const char *xtouch_form_source_name(int source)
+{
+    switch (source)
+    {
+    case XTOUCH_DATASOURCE_BAMBUDDY_MQTT:
+        return XTOUCH_SOURCE_BAMBUDDY_MQTT;
+    case XTOUCH_DATASOURCE_BAMBUDDY_REST:
+        return XTOUCH_SOURCE_BAMBUDDY_REST;
+    case XTOUCH_DATASOURCE_HA_MQTT:
+        return XTOUCH_SOURCE_HA_MQTT;
+    case XTOUCH_DATASOURCE_BAMBU_CLOUD:
+        return XTOUCH_SOURCE_BAMBU_CLOUD;
+    case XTOUCH_DATASOURCE_PRINTER:
+    default:
+        return XTOUCH_SOURCE_PRINTER;
+    }
+}
+
+// The number of a source of the status. An unknown name is the printer
+// itself: the device then talks to the printer, which is the oldest way and
+// the one that needs the least.
+inline int xtouch_form_source_number(const char *name)
+{
+    if (name == NULL)
+    {
+        return XTOUCH_DATASOURCE_PRINTER;
+    }
+
+    if (strcmp(name, XTOUCH_SOURCE_BAMBUDDY_MQTT) == 0)
+    {
+        return XTOUCH_DATASOURCE_BAMBUDDY_MQTT;
+    }
+    if (strcmp(name, XTOUCH_SOURCE_BAMBUDDY_REST) == 0)
+    {
+        return XTOUCH_DATASOURCE_BAMBUDDY_REST;
+    }
+    if (strcmp(name, XTOUCH_SOURCE_HA_MQTT) == 0)
+    {
+        return XTOUCH_DATASOURCE_HA_MQTT;
+    }
+    if (strcmp(name, XTOUCH_SOURCE_BAMBU_CLOUD) == 0)
+    {
+        return XTOUCH_DATASOURCE_BAMBU_CLOUD;
+    }
+
+    return XTOUCH_DATASOURCE_PRINTER;
+}
+
+// Reads the settings of the source of the status into the fields.
+//
+// The settings live in their own file, next to the settings of the device,
+// and not in the configuration of the printer.
+inline void xtouch_form_read_settings(const DynamicJsonDocument &doc, XTouchFormFields &fields)
+{
+    xtouch_form_copy(fields.dataSource, sizeof(fields.dataSource),
+                      xtouch_form_source_name(doc[XTOUCH_FORM_DATA_SOURCE].as<int>()));
+    xtouch_form_copy(fields.bambuddyUrl, sizeof(fields.bambuddyUrl), doc[XTOUCH_FORM_BAMBUDDY_URL].as<const char *>());
+    xtouch_form_copy(fields.bambuddyKey, sizeof(fields.bambuddyKey), doc[XTOUCH_FORM_BAMBUDDY_KEY].as<const char *>());
+    xtouch_form_copy(fields.brokerHost, sizeof(fields.brokerHost), doc[XTOUCH_FORM_BROKER_HOST].as<const char *>());
+    xtouch_form_copy(fields.brokerUser, sizeof(fields.brokerUser), doc[XTOUCH_FORM_BROKER_USER].as<const char *>());
+    xtouch_form_copy(fields.brokerPassword, sizeof(fields.brokerPassword), doc[XTOUCH_FORM_BROKER_PASSWORD].as<const char *>());
+    xtouch_form_copy(fields.topicPrefix, sizeof(fields.topicPrefix), doc[XTOUCH_FORM_TOPIC_PREFIX].as<const char *>());
+    xtouch_form_copy(fields.remoteSerial, sizeof(fields.remoteSerial), doc[XTOUCH_FORM_REMOTE_SERIAL].as<const char *>());
+    xtouch_form_copy(fields.statusTopic, sizeof(fields.statusTopic), doc[XTOUCH_FORM_STATUS_TOPIC].as<const char *>());
+
+    if (doc.containsKey(XTOUCH_FORM_BROKER_PORT))
+    {
+        snprintf(fields.brokerPort, sizeof(fields.brokerPort), "%d",
+                 doc[XTOUCH_FORM_BROKER_PORT].as<int>());
+    }
+}
+
+// Puts the source of the status into the settings of the device.
+//
+// The settings that the form leaves empty are kept, so a device that is set
+// up again does not forget the source it was using.
+inline void xtouch_form_build_settings(XTouchFormFields &fields, DynamicJsonDocument &doc)
+{
+    doc[XTOUCH_FORM_DATA_SOURCE] = xtouch_form_source_number(fields.dataSource);
+
+    if (fields.bambuddyUrl[0] != '\0')
+    {
+        doc[XTOUCH_FORM_BAMBUDDY_URL] = fields.bambuddyUrl;
+    }
+    if (fields.brokerHost[0] != '\0')
+    {
+        doc[XTOUCH_FORM_BROKER_HOST] = fields.brokerHost;
+    }
+    if (fields.brokerUser[0] != '\0')
+    {
+        doc[XTOUCH_FORM_BROKER_USER] = fields.brokerUser;
+    }
+    if (fields.topicPrefix[0] != '\0')
+    {
+        doc[XTOUCH_FORM_TOPIC_PREFIX] = fields.topicPrefix;
+    }
+    if (fields.remoteSerial[0] != '\0')
+    {
+        doc[XTOUCH_FORM_REMOTE_SERIAL] = fields.remoteSerial;
+    }
+    if (fields.statusTopic[0] != '\0')
+    {
+        doc[XTOUCH_FORM_STATUS_TOPIC] = fields.statusTopic;
+    }
+    if (fields.brokerPort[0] != '\0')
+    {
+        doc[XTOUCH_FORM_BROKER_PORT] = atoi(fields.brokerPort);
+    }
 }
 
 #endif

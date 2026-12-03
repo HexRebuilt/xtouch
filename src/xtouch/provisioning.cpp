@@ -15,6 +15,7 @@
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <freertos/semphr.h>
 #include <new>
 
 #include "xtouch/provisioning.h"
@@ -32,11 +33,22 @@
 #include "xtouch/debug.h"
 
 // The non-volatile storage of the provisioning material lives in its own
-// namespace: the namespace of the small settings is cleared on every boot.
+// namespace: the namespace of the small settings holds the choices of the
+// user and is kept over a restart.
 #define XTOUCH_PROVISION_NAMESPACE "xtouchap"
 #define XTOUCH_PROVISION_KEY_PASSWORD "pwd"
 #define XTOUCH_PROVISION_KEY_CERTIFICATE "cert"
 #define XTOUCH_PROVISION_KEY_PRIVATE "priv"
+
+// The material the name and the password of the access point are built from.
+//
+// It is drawn once and kept, so the name and the password on the screen do
+// not change from one boot to the next. The version is a part of it: when
+// the way the material is used changes, the material is drawn again and the
+// certificate of the old name is thrown away with it.
+#define XTOUCH_AP_MATERIAL_VERSION 2
+#define XTOUCH_PROVISION_KEY_MATERIAL "ap"
+#define XTOUCH_AP_MATERIAL_SIZE (1 + XTOUCH_AP_NAME_ENTROPY + XTOUCH_AP_PASSWORD_ENTROPY)
 
 // The port of the portal. HTTPS, because the browser of a phone refuses to
 // send a password over a plain connection.
@@ -57,8 +69,33 @@ static char provisionMessage[96] = "";
 static char provisionSsid[XTOUCH_AP_SSID_MAX + 1] = "";
 static char provisionPassword[XTOUCH_AP_PASSWORD_MAX + 1] = "";
 
+// The address of the portal and the network the device is on.
+//
+// The device opens its own network when it has none, so the address of the
+// portal is the one of that network. When the device is already on the
+// network of the user, the portal is there too, on the address of the
+// device: the phone does not have to join the network of the device first.
+static char provisionUrl[48] = "";
+static char provisionNetwork[XTOUCH_AP_SSID_MAX + 1] = "";
+static bool provisionOnNetwork = false;
+
 static volatile bool provisionRunning = false;
 static volatile bool provisionSaved = false;
+
+// The networks around the device.
+//
+// The device looks for them in the background, so the page of the portal is
+// served without waiting for a scan. The list is kept until the next scan
+// finds another one.
+static XTouchPortalNetwork provisionNetworks[XTOUCH_PORTAL_NETWORKS_MAX];
+static int provisionNetworkCount = 0;
+
+// The lock of the list of the networks: the task that looks for the networks
+// writes it while the portal reads it.
+static SemaphoreHandle_t provisionNetworksMutex = NULL;
+
+// How long the device waits between two looks for the networks.
+#define XTOUCH_PROVISION_SCAN_INTERVAL 15000
 
 static TaskHandle_t provisionTask = NULL;
 
@@ -90,28 +127,19 @@ static void provision_set_state(XTouchProvisionState state, const char *message)
     provisionMessage[sizeof(provisionMessage) - 1] = '\0';
 }
 
-// The identifier of the device: the address of the chip as twelve
-// hexadecimal digits.
-static bool provision_device_id(char *out, size_t outLen)
+// The material the name and the password of the access point are built from.
+//
+// It is drawn once and kept afterwards, so the name and the password on the
+// screen do not change from one boot to the next. When the material is drawn
+// again, the certificate of the old name is thrown away: it was made for
+// that name.
+static bool provision_ap_material(unsigned char *material, size_t materialLen)
 {
-    uint8_t mac[6] = {0, 0, 0, 0, 0, 0};
-
-    if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK)
+    if (material == NULL || materialLen != XTOUCH_AP_NAME_ENTROPY + XTOUCH_AP_PASSWORD_ENTROPY)
     {
         return false;
     }
 
-    int written = snprintf(out, outLen, "%02X%02X%02X%02X%02X%02X",
-                            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-
-    return written > 0 && (size_t)written < outLen;
-}
-
-// The random material the password of the access point is built from. It is
-// drawn once and kept afterwards, so the password on the screen does not
-// change from one boot to the next.
-static bool provision_password_material(unsigned char *material)
-{
     Preferences preferences;
 
     if (!preferences.begin(XTOUCH_PROVISION_NAMESPACE, false))
@@ -120,26 +148,41 @@ static bool provision_password_material(unsigned char *material)
         return false;
     }
 
-    size_t got = preferences.getBytes(XTOUCH_PROVISION_KEY_PASSWORD, material, XTOUCH_AP_PASSWORD_ENTROPY);
+    unsigned char stored[XTOUCH_AP_MATERIAL_SIZE];
+    size_t got = preferences.getBytes(XTOUCH_PROVISION_KEY_MATERIAL, stored, sizeof(stored));
     preferences.end();
 
-    if (got == XTOUCH_AP_PASSWORD_ENTROPY)
+    ConsoleInfo.printf("[XTouch][Provision] The material of the access point: %d bytes, version %d\n",
+                       (int)got, got > 0 ? (int)stored[0] : -1);
+
+    if (got == sizeof(stored) && stored[0] == XTOUCH_AP_MATERIAL_VERSION)
     {
+        memcpy(material, stored + 1, materialLen);
         return true;
     }
 
-    // The first time: draw new material and keep it.
-    esp_fill_random(material, XTOUCH_AP_PASSWORD_ENTROPY);
+    // The first time, or the way the material is used has changed.
+    esp_fill_random(material, materialLen);
+
+    unsigned char blob[XTOUCH_AP_MATERIAL_SIZE];
+    blob[0] = XTOUCH_AP_MATERIAL_VERSION;
+    memcpy(blob + 1, material, materialLen);
 
     if (!preferences.begin(XTOUCH_PROVISION_NAMESPACE, false))
     {
         return false;
     }
 
-    size_t stored = preferences.putBytes(XTOUCH_PROVISION_KEY_PASSWORD, material, XTOUCH_AP_PASSWORD_ENTROPY);
+    size_t written = preferences.putBytes(XTOUCH_PROVISION_KEY_MATERIAL, blob, sizeof(blob));
+
+    // The certificate was made for the name of the old material, so it goes
+    // away with it.
+    preferences.remove(XTOUCH_PROVISION_KEY_CERTIFICATE);
+    preferences.remove(XTOUCH_PROVISION_KEY_PRIVATE);
+
     preferences.end();
 
-    return stored == XTOUCH_AP_PASSWORD_ENTROPY;
+    return written == sizeof(blob);
 }
 
 // The certificate of the device and its private key, as PEM. They are made
@@ -333,6 +376,11 @@ static void provision_current_fields(XTouchFormFields &fields)
 {
     memset(&fields, 0, sizeof(fields));
 
+    // The settings of the device: the source of the status comes from them.
+    DynamicJsonDocument settings = xtouch_filesystem_readJson(LittleFS, xtouch_paths_settings, false, 2048);
+
+    xtouch_form_read_settings(settings, fields);
+
     if (!xtouch_filesystem_exist(LittleFS, xtouch_paths_config))
     {
         return;
@@ -346,9 +394,12 @@ static void provision_current_fields(XTouchFormFields &fields)
     // secrets, so the page of the portal knows them.
     xtouch_secret_give_to_fields(fields);
 
-    // The passwords stay out of the page.
+    // The passwords stay out of the page. An empty field keeps the password
+    // the device knows.
     fields.password[0] = '\0';
     fields.cloudPassword[0] = '\0';
+    fields.bambuddyKey[0] = '\0';
+    fields.brokerPassword[0] = '\0';
 }
 
 // Writes the configuration the firmware reads at boot. The part of the
@@ -405,6 +456,75 @@ static bool provision_save_config(XTouchFormFields &fields)
     return true;
 }
 
+// Writes the settings of the device: the source of the status comes from
+// them.
+//
+// The settings that the form leaves empty are kept, so a device that is set
+// up again does not forget the source it was using. A secret that is left
+// empty keeps the secret the device knows as well.
+static bool provision_save_settings(XTouchFormFields &fields)
+{
+    DynamicJsonDocument document(2048);
+
+    File file = LittleFS.open(xtouch_paths_settings);
+
+    if (file)
+    {
+        DeserializationError error = deserializeJson(document, file);
+        file.close();
+
+        if (error)
+        {
+            ConsoleError.println(F("[XTouch][Provision] The old settings are damaged"));
+            return false;
+        }
+    }
+
+    xtouch_form_build_settings(fields, document);
+
+    // The secrets go into the store of the secrets and leave the file: a
+    // file of the filesystem can be read by a program that gets hold of
+    // the flash of the device. An empty field keeps the secret the device
+    // knows.
+    if (fields.bambuddyKey[0] != '\0')
+    {
+        xtouch_secret_put_in_settings(document, XTOUCH_SECRET_BAMBU_KEY, fields.bambuddyKey);
+    }
+    else
+    {
+        document.remove(XTOUCH_SECRET_BAMBU_KEY);
+    }
+
+    if (fields.brokerPassword[0] != '\0')
+    {
+        xtouch_secret_put_in_settings(document, XTOUCH_SECRET_BROKER_PASSWORD, fields.brokerPassword);
+    }
+    else
+    {
+        document.remove(XTOUCH_SECRET_BROKER_PASSWORD);
+    }
+
+    file = LittleFS.open(xtouch_paths_settings, FILE_WRITE);
+
+    if (!file)
+    {
+        ConsoleError.println(F("[XTouch][Provision] The settings could not be written"));
+        return false;
+    }
+
+    size_t written = serializeJson(document, file);
+    file.close();
+
+    if (written == 0)
+    {
+        ConsoleError.println(F("[XTouch][Provision] The settings could not be written"));
+        return false;
+    }
+
+    ConsoleInfo.println(F("[XTouch][Provision] The settings were written"));
+    return true;
+}
+
 // Reads from the socket of the browser.
 static int provision_client_read(void *context, unsigned char *buffer, size_t length);
 
@@ -441,6 +561,172 @@ static int provision_portal_printers(XTouchPortalPrinter *printers, int max)
     }
 
     return printerCount;
+}
+
+// Puts the networks the scan found into the list of the portal.
+//
+// The same name can be on more than one access point: only the strongest one
+// is kept, so the list has no duplicates. The network of the device itself
+// is left out: the user does not want to join it.
+//
+// The scan is done with the library of Arduino and it waits for the result.
+// The library keeps the state of the scan and the list of the networks, and
+// that state is thrown away when the network of the device changes. When
+// the scan is left to itself in the background, the list is often empty.
+// Waiting for the result is the way that works.
+//
+// The scan runs in the task of the networks, so the page of the portal is
+// served while the device is looking around.
+//
+// Returns the number of networks in the list.
+static int provision_networks_collect(void)
+{
+    // The state of an earlier scan is thrown away first: a scan that was
+    // left half done would stop the new one from starting.
+    WiFi.scanDelete();
+
+    int found = WiFi.scanNetworks(false, true);
+
+    if (found <= 0)
+    {
+        ConsoleError.println(F("[XTouch][Provision] The networks could not be looked for"));
+        return provisionNetworkCount;
+    }
+
+    XTouchPortalNetwork found_networks[XTOUCH_PORTAL_NETWORKS_MAX];
+
+    memset(found_networks, 0, sizeof(found_networks));
+
+    int count = 0;
+
+    for (int i = 0; i < found && count < XTOUCH_PORTAL_NETWORKS_MAX; i++)
+    {
+        String name = WiFi.SSID(i);
+
+        // A network without a name is a hidden one: the user cannot choose
+        // it out of a list.
+        if (name.length() == 0 || name.length() >= (int)sizeof(found_networks[count].name))
+        {
+            continue;
+        }
+
+        if (name == String(provisionSsid))
+        {
+            // The network of the device itself.
+            continue;
+        }
+
+        int signal = WiFi.RSSI(i);
+        int percent = 0;
+
+        if (signal > -30)
+        {
+            percent = 100;
+        }
+        else if (signal > -100)
+        {
+            percent = (signal + 100) * 100 / 70;
+        }
+
+        bool known = false;
+
+        for (int j = 0; j < count; j++)
+        {
+            if (name == String(found_networks[j].name))
+            {
+                known = true;
+
+                // The stronger one of the two is the one that is kept.
+                if (percent > found_networks[j].signal)
+                {
+                    found_networks[j].signal = percent;
+                }
+                break;
+            }
+        }
+
+        if (known)
+        {
+            continue;
+        }
+
+        strncpy(found_networks[count].name, name.c_str(), sizeof(found_networks[count].name) - 1);
+        found_networks[count].name[sizeof(found_networks[count].name) - 1] = '\0';
+        found_networks[count].signal = percent;
+        found_networks[count].locked = WiFi.encryptionType(i) != WIFI_AUTH_OPEN;
+        count++;
+    }
+
+    // The strongest network comes first: it is the one the device has the
+    // best chance of reaching.
+    for (int i = 1; i < count; i++)
+    {
+        XTouchPortalNetwork current = found_networks[i];
+        int j = i - 1;
+
+        while (j >= 0 && found_networks[j].signal < current.signal)
+        {
+            found_networks[j + 1] = found_networks[j];
+            j--;
+        }
+
+        found_networks[j + 1] = current;
+    }
+
+    // The list is changed in one go, so the page of the portal never shows
+    // half of a list.
+    if (provisionNetworksMutex != NULL)
+    {
+        xSemaphoreTake(provisionNetworksMutex, portMAX_DELAY);
+    }
+
+    memcpy(provisionNetworks, found_networks, sizeof(provisionNetworks));
+    provisionNetworkCount = count;
+
+    if (provisionNetworksMutex != NULL)
+    {
+        xSemaphoreGive(provisionNetworksMutex);
+    }
+
+    // The names of the networks are broadcast in the clear, so they can be
+    // written down. The list is only useful when it is not empty.
+    if (count > 0)
+    {
+        ConsoleInfo.printf("[XTouch][Provision] %d networks around the device\n", count);
+
+        for (int i = 0; i < count; i++)
+        {
+            ConsoleInfo.printf("  %s (%d%%)\n", provisionNetworks[i].name, provisionNetworks[i].signal);
+        }
+    }
+
+    return count;
+}
+
+// The task that looks for the networks around the device.
+//
+// The scan takes a few seconds: the radio has to be on every channel of the
+// band. The task keeps the portal free, so the page of the portal is served
+// while the device is looking around.
+static void provision_networks_task(void *parameter)
+{
+    (void)parameter;
+
+    while (provisionRunning)
+    {
+        // The first scan is done right away: the page of the portal should
+        // offer the networks as soon as it is opened.
+        provision_networks_collect();
+
+        if (!provisionRunning)
+        {
+            break;
+        }
+
+        vTaskDelay(XTOUCH_PROVISION_SCAN_INTERVAL / portTICK_PERIOD_MS);
+    }
+
+    vTaskDelete(NULL);
 }
 
 // Serves one request of the browser.
@@ -517,10 +803,30 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
         XTouchPortalPrinter printers[XTOUCH_PORTAL_PRINTERS_MAX];
         int printerCount = provision_portal_printers(printers, XTOUCH_PORTAL_PRINTERS_MAX);
 
+        // The password of the network of the device is only of use when the
+        // phone has to join that network first. When the device is on the
+        // network of the user, the phone is most likely on it too, and the
+        // password is not shown at all.
+        const char *password = provisionOnNetwork ? "" : provisionPassword;
+
+        // The list of the networks is read while the lock is held, so the
+        // page never shows half of a list.
+        if (provisionNetworksMutex != NULL)
+        {
+            xSemaphoreTake(provisionNetworksMutex, portMAX_DELAY);
+        }
+
         size_t pageLen = xtouch_portal_page(context->page, sizeof(context->page),
-                                            provisionSsid, provisionSsid, provisionPassword,
-                                            XTOUCH_PORTAL_URL, &current,
-                                            printers, printerCount, xtouch_cloud_paired_id());
+                                            provisionSsid, xtouch_provision_network(), password,
+                                            xtouch_provision_url(), &current,
+                                            printers, printerCount, xtouch_cloud_paired_id(),
+                                            provisionNetworks, provisionNetworkCount);
+
+        if (provisionNetworksMutex != NULL)
+        {
+            xSemaphoreGive(provisionNetworksMutex);
+        }
+
         provision_write_response(&context->session, 200, "text/html; charset=utf-8",
                                  context->page, pageLen);
     }
@@ -540,6 +846,16 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
         xtouch_form_get(body, bodyLen, XTOUCH_FORM_CLOUD_EMAIL, fields.cloudEmail, sizeof(fields.cloudEmail));
         xtouch_form_get(body, bodyLen, XTOUCH_FORM_CLOUD_PASSWORD, fields.cloudPassword, sizeof(fields.cloudPassword));
         xtouch_form_get(body, bodyLen, XTOUCH_FORM_CLOUD_PRINTER, fields.cloudPrinter, sizeof(fields.cloudPrinter));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_DATA_SOURCE, fields.dataSource, sizeof(fields.dataSource));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_BAMBUDDY_URL, fields.bambuddyUrl, sizeof(fields.bambuddyUrl));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_BAMBUDDY_KEY, fields.bambuddyKey, sizeof(fields.bambuddyKey));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_BROKER_HOST, fields.brokerHost, sizeof(fields.brokerHost));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_BROKER_PORT, fields.brokerPort, sizeof(fields.brokerPort));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_BROKER_USER, fields.brokerUser, sizeof(fields.brokerUser));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_BROKER_PASSWORD, fields.brokerPassword, sizeof(fields.brokerPassword));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_TOPIC_PREFIX, fields.topicPrefix, sizeof(fields.topicPrefix));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_REMOTE_SERIAL, fields.remoteSerial, sizeof(fields.remoteSerial));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_STATUS_TOPIC, fields.statusTopic, sizeof(fields.statusTopic));
 
         if (!haveSsid || fields.ssid[0] == '\0')
         {
@@ -548,7 +864,7 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
             provision_write_response(&context->session, 400, "text/html; charset=utf-8",
                                      context->page, pageLen);
         }
-        else if (!provision_save_config(fields))
+        else if (!provision_save_config(fields) || !provision_save_settings(fields))
         {
             size_t pageLen = xtouch_portal_error(context->page, sizeof(context->page),
                                                  "The settings could not be stored.");
@@ -565,7 +881,15 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
                 if (xtouch_cloud_find_device(fields.cloudPrinter, &printer))
                 {
                     xtouch_cloud_pair(&printer);
-                    xTouchConfig.xTouchDataSource = XTOUCH_DATASOURCE_BAMBU_CLOUD;
+
+                    // The printer of the account is only reachable through
+                    // the broker of the cloud, unless the user gave its
+                    // address on the network of the user.
+                    if (fields.host[0] == '\0')
+                    {
+                        xTouchConfig.xTouchDataSource = XTOUCH_DATASOURCE_BAMBU_CLOUD;
+                    }
+
                     xtouch_datasource_save_config();
                     ConsoleInfo.printf("[XTouch][Provision] Paired with %s\n", printer.name);
                 }
@@ -605,7 +929,8 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
         size_t pageLen = xtouch_portal_page(context->page, sizeof(context->page),
                                             provisionSsid, provisionSsid, provisionPassword,
                                             XTOUCH_PORTAL_URL, &current,
-                                            printers, printerCount, xtouch_cloud_paired_id());
+                                            printers, printerCount, xtouch_cloud_paired_id(),
+                                            provisionNetworks, provisionNetworkCount);
         provision_write_response(&context->session, 200, "text/html; charset=utf-8",
                                  context->page, pageLen);
     }
@@ -666,6 +991,11 @@ static void provision_task(void *parameter)
         return;
     }
 
+    // The page of the portal is the biggest thing the portal holds, so the
+    // room that is left is worth knowing about.
+    ConsoleInfo.printf("[XTouch][Provision] The portal has %d bytes of memory left\n",
+                       (int)ESP.getFreeHeap());
+
     // The certificate is made before the access point is opened, so a phone
     // that connects right away finds a portal that answers.
     if (!provision_certificate(context))
@@ -708,11 +1038,52 @@ static void provision_task(void *parameter)
 
     server->begin();
 
+    // The address of the portal and the network the device is on.
+    //
+    // The device is on the network of the user when it was set up already.
+    // The portal is then on the address of the device there, and the phone
+    // does not have to join the network of the device first.
+    provisionOnNetwork = (WiFi.status() == WL_CONNECTED);
+
+    if (provisionOnNetwork)
+    {
+        String address = WiFi.localIP().toString();
+        snprintf(provisionUrl, sizeof(provisionUrl), "https://%s/", address.c_str());
+
+        String network = WiFi.SSID();
+        snprintf(provisionNetwork, sizeof(provisionNetwork), "%s", network.c_str());
+    }
+    else
+    {
+        provisionUrl[0] = '\0';
+        snprintf(provisionNetwork, sizeof(provisionNetwork), "%s", provisionSsid);
+    }
+
     provisionRunning = true;
     provision_set_state(XTOUCH_PROVISION_RUNNING, NULL);
 
     ConsoleInfo.print(F("[XTouch][Provision] The portal is ready at "));
-    ConsoleInfo.println(XTOUCH_PORTAL_URL);
+    ConsoleInfo.println(xtouch_provision_url());
+
+    if (provisionOnNetwork)
+    {
+        ConsoleInfo.print(F("[XTouch][Provision] The portal is also on the network of the device: "));
+        ConsoleInfo.println(XTOUCH_PORTAL_URL);
+    }
+
+    // The lock of the list of the networks: the task that looks for the
+    // networks writes it while the portal reads it.
+    if (provisionNetworksMutex == NULL)
+    {
+        provisionNetworksMutex = xSemaphoreCreateMutex();
+    }
+
+    // The networks around the device are looked for while the portal waits,
+    // so the page can offer them without a delay.
+    if (xTaskCreate(provision_networks_task, "provision_networks", 4096, NULL, 1, NULL) != pdPASS)
+    {
+        ConsoleError.println(F("[XTouch][Provision] The networks cannot be looked for"));
+    }
 
     while (provisionRunning)
     {
@@ -746,26 +1117,25 @@ bool xtouch_provision_identity(char *ssid, size_t ssidLen, char *password, size_
         return false;
     }
 
-    char deviceId[16];
+    unsigned char material[XTOUCH_AP_NAME_ENTROPY + XTOUCH_AP_PASSWORD_ENTROPY];
 
-    if (!provision_device_id(deviceId, sizeof(deviceId)))
+    if (!provision_ap_material(material, sizeof(material)))
     {
         return false;
     }
 
-    if (xtouch_ap_ssid(deviceId, ssid, ssidLen) == 0)
+    if (xtouch_ap_name(material, XTOUCH_AP_NAME_ENTROPY, ssid, ssidLen) == 0)
     {
         return false;
     }
 
-    unsigned char material[XTOUCH_AP_PASSWORD_ENTROPY];
+    // The name of the access point is broadcast in the clear, so it can be
+    // written down. The password is a secret and never is.
+    ConsoleInfo.print(F("[XTouch][Provision] The access point of the device: "));
+    ConsoleInfo.println(ssid);
 
-    if (!provision_password_material(material))
-    {
-        return false;
-    }
-
-    if (xtouch_ap_password(material, sizeof(material), password, passwordLen) == 0)
+    if (xtouch_ap_password(material + XTOUCH_AP_NAME_ENTROPY, XTOUCH_AP_PASSWORD_ENTROPY,
+                           password, passwordLen) == 0)
     {
         return false;
     }
@@ -781,6 +1151,33 @@ const char *xtouch_provision_ssid(void)
 const char *xtouch_provision_password(void)
 {
     return provisionPassword;
+}
+
+const char *xtouch_provision_url(void)
+{
+    if (provisionUrl[0] != '\0')
+    {
+        return provisionUrl;
+    }
+
+    // The device has no network of the user: the portal is on the network of
+    // the device itself.
+    return XTOUCH_PORTAL_URL;
+}
+
+const char *xtouch_provision_network(void)
+{
+    if (provisionNetwork[0] != '\0')
+    {
+        return provisionNetwork;
+    }
+
+    return provisionSsid;
+}
+
+bool xtouch_provision_on_network(void)
+{
+    return provisionOnNetwork;
 }
 
 bool xtouch_provision_start(void)

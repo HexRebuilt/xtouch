@@ -22,6 +22,7 @@ String xtouch_mqtt_report_topic;
 #include "device.h"
 #include "datasource.h"
 #include "config.h"
+#include "cloud.h"
 
 #define XTOUCH_MQTT_SERVER_TIMEOUT 20
 #define XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT 15
@@ -33,7 +34,40 @@ int xtouch_mqtt_connection_timeout_count = 5;
 int xtouch_mqtt_connection_fail_count = 5;
 unsigned long long xtouch_mqtt_lastPushStatus = 0;
 
+// The client is only set up when the device is on a network. A device that
+// waits for a phone in its own access point has no printer to talk to, and
+// the failed attempts would restart it over and over again.
+bool xtouch_mqtt_configured = false;
+
 XtouchAutoGrowBufferStream stream;
+
+// The place where the printer listens for commands.
+//
+// A printer that is watched through the cloud is reached through the broker
+// of the cloud, because that is where the printer itself is. Every other
+// printer is on the network of the user, on its own address.
+inline const char *xtouch_mqtt_printer_host()
+{
+    if (xtouch_datasource_mode() == XTOUCH_DATASOURCE_BAMBU_CLOUD)
+    {
+        return xtouch_cloud_printer_host();
+    }
+
+    return xTouchConfig.xTouchHost;
+}
+
+// True when the device knows the printer it watches: the place of the
+// printer and the code that lets it in.
+//
+// Without them there is nothing to connect to. The device says so and waits
+// for the user to set the printer up, instead of trying and failing over and
+// over again.
+inline bool xtouch_mqtt_printer_ready()
+{
+    return xtouch_mqtt_printer_host()[0] != '\0' &&
+           xTouchConfig.xTouchSerialNumber[0] != '\0' &&
+           xTouchConfig.xTouchAccessCode[0] != '\0';
+}
 
 void xtouch_mqtt_sendMsg(XTOUCH_MESSAGE message, unsigned long long data = 0)
 {
@@ -42,9 +76,13 @@ void xtouch_mqtt_sendMsg(XTOUCH_MESSAGE message, unsigned long long data = 0)
     lv_msg_send(message, &eventData);
 }
 
+// Sets the topics of the printer.
+//
+// The configuration is not read here: the device read it when it started, and
+// reading it again would throw the printer of the account of the cloud away,
+// because the cloud paired after the configuration was read.
 void xtouch_mqtt_topic_setup()
 {
-    DynamicJsonDocument mqttConfig = xtouch_load_config();
     String xtouch_device_topic = String("device/") + xTouchConfig.xTouchSerialNumber;
     xtouch_mqtt_request_topic = xtouch_device_topic + String("/request");
     xtouch_mqtt_report_topic = xtouch_device_topic + String("/report");
@@ -855,7 +893,7 @@ void xtouch_mqtt_setup()
 
     xtouch_wiFiClientSecure.setInsecure();
 
-    xtouch_pubSubClient.setServer(xTouchConfig.xTouchHost, 8883);
+    xtouch_pubSubClient.setServer(xtouch_mqtt_printer_host(), 8883);
     xtouch_pubSubClient.setBufferSize(2048); // 2KB for mqtt message JWT output
     xtouch_pubSubClient.setStream(stream);
     xtouch_pubSubClient.setCallback(xtouch_pubSubClient_streamCallback);
@@ -891,10 +929,18 @@ void xtouch_mqtt_setup()
     lv_msg_subscribe(XTOUCH_COMMAND_EXTRUDE_DOWN, (lv_msg_subscribe_cb_t)xtouch_device_onNozzleDown, NULL);
 
     delay(2000);
+
+    xtouch_mqtt_configured = true;
 }
 
 void xtouch_mqtt_loop()
 {
+    if (!xtouch_mqtt_configured)
+    {
+        // There is no network yet, so there is nothing to connect to.
+        return;
+    }
+
     xtouch_pubSubClient.loop();
     if (!xtouch_pubSubClient.connected())
     {

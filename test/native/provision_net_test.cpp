@@ -36,31 +36,57 @@ static void checkString(const char *actual, const char *expected, const char *wh
     }
 }
 
-static void test_ssid(void)
+static void test_name(void)
 {
     char out[64];
 
-    check(xtouch_ap_ssid("A0B1C2D3E4F5", out, sizeof(out)) == 15, "the name has the expected length");
-    checkString(out, "XTouch-C2D3E4F5", "the name carries the last eight characters of the identifier");
+    unsigned char entropy[XTOUCH_AP_NAME_ENTROPY] = {0x01, 0x23, 0x45, 0x67};
 
-    // The same device always gets the same name.
+    check(xtouch_ap_name(entropy, sizeof(entropy), out, sizeof(out)) ==
+              strlen(XTOUCH_AP_PREFIX) + XTOUCH_AP_NAME_LEN,
+          "the name has the expected length");
+    check(strncmp(out, XTOUCH_AP_PREFIX, strlen(XTOUCH_AP_PREFIX)) == 0,
+          "the name starts with the prefix, so it is found in the list of the networks");
+    check(strlen(out) == strlen(XTOUCH_AP_PREFIX) + XTOUCH_AP_NAME_LEN, "the name is as long as it should be");
+
+    // The same material always gives the same name, so it does not change
+    // from one boot to the next.
     char again[64];
-    xtouch_ap_ssid("A0B1C2D3E4F5", again, sizeof(again));
-    checkString(again, "XTouch-C2D3E4F5", "the name does not change");
+    xtouch_ap_name(entropy, sizeof(entropy), again, sizeof(again));
+    checkString(again, out, "the name does not change");
 
-    // Two devices do not get the same name.
+    // Different material gives a different name.
+    unsigned char otherEntropy[XTOUCH_AP_NAME_ENTROPY] = {0x01, 0x23, 0x45, 0x68};
     char other[64];
-    xtouch_ap_ssid("A0B1C2D3E4F6", other, sizeof(other));
+    xtouch_ap_name(otherEntropy, sizeof(otherEntropy), other, sizeof(other));
     check(strcmp(out, other) != 0, "two devices get two names");
+
+    // The name is not the address of the chip: it is drawn, so it cannot be
+    // guessed from the outside.
+    check(strstr(out, "A0B1C2D3E4F5") == NULL, "the name does not carry the address of the chip");
+
+    // The characters are ones that can be read from the screen.
+    bool onlyKnown = true;
+    for (const char *p = out + strlen(XTOUCH_AP_PREFIX); *p != '\0'; p++)
+    {
+        if (strchr(xtouch_ap_alphabet, *p) == NULL)
+        {
+            onlyKnown = false;
+            break;
+        }
+    }
+    check(onlyKnown, "the name only uses characters that can be read");
 
     // A name that does not fit is refused.
     char small[8];
-    check(xtouch_ap_ssid("A0B1C2D3E4F5", small, sizeof(small)) == 0, "a name that does not fit is refused");
+    check(xtouch_ap_name(entropy, sizeof(entropy), small, sizeof(small)) == 0,
+          "a name that does not fit is refused");
 
-    // An identifier that is too short is refused.
-    check(xtouch_ap_ssid("AB", out, sizeof(out)) == 0, "an identifier that is too short is refused");
-    check(xtouch_ap_ssid("A0B1C2D", out, sizeof(out)) == 0, "an identifier of seven characters is refused");
-    check(xtouch_ap_ssid("A0B1C2D3", out, sizeof(out)) == 15, "an identifier of eight characters is enough");
+    // Without enough random material there is no name.
+    check(xtouch_ap_name(entropy, sizeof(entropy) - 1, out, sizeof(out)) == 0,
+          "too little random material is refused");
+    check(xtouch_ap_name(NULL, sizeof(entropy), out, sizeof(out)) == 0,
+          "no random material at all is refused");
 
     // The name fits in what an access point accepts.
     check(strlen(out) == 0 || strlen(out) <= XTOUCH_AP_SSID_MAX, "the name is not too long for an access point");
@@ -198,7 +224,7 @@ static void test_qr(void)
 int main(void)
 {
     printf("provision net\n");
-    test_ssid();
+    test_name();
     test_password();
     test_qr();
 

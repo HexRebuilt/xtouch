@@ -38,13 +38,34 @@ The first flash of a device with a blank chip needs the offsets of the
 partition table and the bootloader: the `webusb` folder has them
 (`partitions.bin`, `bootloader.bin`).
 
-**Before the first boot:** the device must have no configuration media in it.
-The device looks for its configuration on the flash; a device that was set up
-before keeps what it knows. To start over, erase the flash:
+**Never erase the flash of a device that is set up.** The network of the
+device, the code of the printer, the account of the cloud and the name of the
+access point of the device live in the NVS of the chip (`0x9000`), and the NVS
+is gone with `erase_flash`:
 
 ```sh
+# This throws the network and the secrets of the device away:
 esptool.py --chip esp32 erase_flash
 ```
+
+Only write the pieces that hold the program:
+
+```sh
+esptool.py --chip esp32 --port /dev/cu.usbserial-140 --baud 460800 write_flash -z \
+    0x1000 dist/xtouch28-ota/webusb/bootloader.bin \
+    0x8000 dist/xtouch28-ota/webusb/partitions.bin \
+    0xe000 dist/xtouch28-ota/webusb/boot_app0.bin \
+    0x10000 dist/xtouch28-ota/webusb/firmware.bin
+```
+
+`0x9000` (the NVS) and the place of the filesystem (`0x3D0000` in the build
+with the update over the air, `0x310000` in the other one) are not in that
+list, so the device keeps everything it knows and comes up on the network it
+was on.
+
+A device that has to start over is set up again through the portal: the
+network and the printer are written in the page of the portal and the device
+restarts by itself.
 
 ---
 
@@ -55,9 +76,9 @@ The device has no network, so it opens one of its own.
 **What to look at.** The screen of the introduction turns into the screen of
 the setup of the device:
 
-- `NETWORK` — the name of the network of the device (`XTouch-` and the
-  first eight characters of the address of the chip, e.g. `XTouch-A1B2C3D4`),
-- `PASSWORD` — the password of that network,
+- `NETWORK` — the name of the network of the device (`XTouch-` and four
+  characters that the device drew when it was set up, e.g. `XTouch-GLKM`),
+- `PASSWORD` — the password of that network (also drawn at the same time),
 - `THEN OPEN` — the address of the device on its own network (`192.168.4.1`),
 - the address of the portal (`https://192.168.4.1/`), written out so it can
   be copied,
@@ -65,6 +86,10 @@ the setup of the device:
   the usual `WIFI:` code of a phone, so scanning it joins the phone to the
   network of the device. It does **not** open the portal: the address of the
   portal is on the screen.
+
+The name and the password are drawn once and kept in the memory of the chip,
+so they do not change from one boot to the next. They are not made out of the
+address of the chip: a device of somebody else cannot guess them.
 
 **What to do.** Scan the code with the camera of the phone (or type the
 network and the password by hand), join the network of the device and open
@@ -76,6 +101,11 @@ cannot be anything else. Go on.
 
 - the field of the network of the user, empty or filled in with the network
   the device knows,
+- **a search and a list of the networks around the device**. The device
+  looks for them in the background, so the list is there when the page
+  opens; the strongest network comes first and the strength of the signal is
+  written next to the name. Choosing a network puts its name in the field
+  above; a network that is not in the list can still be typed there,
 - the field of the password of the network — **always empty**, the device
   never shows it again,
 - the field of the host of the printer, the field of the code of the printer,
@@ -89,7 +119,60 @@ password, so scanning it joins the phone to the network of the device. The
 address of the portal is on the screen under `THEN OPEN`; open that address
 in the browser of the phone. If the phone cannot join the network, check the
 password on the screen: it is written with the name of the device and it
-does not change from one boot to the next.
+does not change from one boot to the next. If the list of the networks is
+empty, the device has not found any yet: wait a moment and open the page
+again, or type the name of the network by hand.
+
+### 1.1 The page of the portal is a wizard
+
+The page has four steps, and the phone walks through them one at a time:
+
+| Step | What is in it |
+|---|---|
+| 1. The network of the device | the list of the networks around the device with a search, the name of the network and its password |
+| 2. The printer | the host, the code, the serial and the model of the printer, the account of the cloud and the printer of the account |
+| 3. Where the status comes from | the source of the status and the fields of that source |
+| 4. The updates of the device | the place of the updates and the way out of the cloud |
+
+The buttons at the foot of the page (`BACK`, `NEXT`, `SAVE`) walk through the
+steps. A browser that does not run scripts shows every step at once, and the
+page still works: the form is one form and the save button sends everything.
+
+**The picture of the printer.** The second step has a button `READ THE
+PICTURE`: the phone reads a picture of the label of the printer and fills in
+the host, the code, the serial and the model with what it finds. The picture
+**never leaves the phone** — the reading happens in the browser of the phone,
+not on the device.
+
+The reader is a program of the internet (Tesseract.js), so **the phone needs
+internet for it**. The page says so when the reader cannot be fetched, and
+every field can be typed by hand. The device itself never sees the picture
+and never needs internet.
+
+### 1.2 The device is already on the network of the user
+
+When the device reaches the network of the user, the portal is on the address
+of the device there and not only on the address of its own access point:
+
+```
+[XTouch][Provision] The portal is ready at https://192.168.0.83/
+[XTouch][Provision] The portal is also on the network of the device: https://192.168.4.1/
+```
+
+The screen of the setup changes with it:
+
+- `NETWORK` — the name of the network of the user. **The password of that
+  network is not on the screen**: it is a secret of the user and the screen can
+  be looked at by anybody.
+- `PAGE` — the address of the portal on that network,
+- `CONFIGURE` / `IN THE BROWSER` — what to do with it,
+- a **QR code with the address of the portal**. Scanning it opens the page in
+  the browser of the phone; the phone does not have to join a network of the
+  device first, because it is most likely on the same network already.
+
+The password of the network of the user is only shown when the device has no
+network of its own to offer — that is, when the phone has to join the access
+point of the device first.
 
 ---
 
@@ -111,14 +194,31 @@ up on the network. The screen of the home shows the printer.
 **What to look for in the log** (115200 baud):
 
 ```
+[XTOUCH][CONNECTION] Connecting to WiFi .. (try 1 of 3)
 [XTOUCH][CONNECTION] Connected to the WiFi network with IP: 192.168.x.x
 ```
+
+The device tries three times before it gives up. A network that is made of
+more than one access point (a mesh) refuses the first try now and then, and
+the second try usually works. The reason the driver gives for leaving the
+network is written in the log:
+
+```
+[XTOUCH][CONNECTION] The network was left, the reason is 202
+```
+
+202 means the password was refused, 201 that the access point did not answer.
+When the password is wrong, the device tries again with the same password and
+gives up after the third try; the network is then set up again in the portal.
 
 **When it does not work.**
 
 - "No such network": the name of the network is not the name of the network.
   A network on a band of 5 GHz is not seen by the device: the network has to
   be on 2.4 GHz.
+- The reason is 202 on every try: the password of the network is not the
+  password of the network. A network of an enterprise (802.1x) is not a
+  network the device can join.
 - The device connects but the printer stays empty: the host of the printer is
   not the address of the printer, or the printer is on another network.
 - The screen of the home shows the printer but nothing changes: the code of
@@ -196,6 +296,11 @@ that feed is the user's own.
 reachable: the topic of the status is not the topic of the user. The topic
 of a Home Assistant feed is the one the user has given to the integration;
 the exact topic field overrides the one the device would build itself.
+
+The source of the status is also chosen in the portal: the third step of the
+wizard has the list of the sources and the fields of the source that is
+chosen. What is written there goes into the settings of the device, so the
+editor of the AMS and the portal change the same thing.
 
 ---
 
@@ -328,24 +433,51 @@ were checked on the host and that the glass shows best.
 - **The editor that is opened and closed again**: the memory of the editor
   goes back with it. The harness of the screen checks this: the screen of
   the filament takes the same memory after fifty times opening the editor.
+- **A long name of the network of the user on the screen of the setup**: the
+  name is cut with `...` and the rest of the screen stays as it is.
 
 ---
 
-## 8. What to do when something goes wrong
+## 8. The updates of the device
+
+The device can update itself over the air. The place where it looks for its
+updates is published with the build: the list of the updates (`ota.json`) is
+served next to the program, on the address of the page of the project.
+
+The fourth step of the portal has the field of that address, so the place of
+the updates can be pointed somewhere else — a server of the user, or a copy
+of the list of the updates next to the printer.
+
+**What to look for in the log:**
+
+```
+[XTouch][OTA] There is an update: <the version>
+```
+
+**When it does not work.** The device does not find an update: the address of
+the list of the updates is not reachable from the network of the printer. The
+build with the update over the air (`xtouch28-ota`) is the one that can
+update itself; the other one (`xtouch28-full`) is flashed over USB.
+
+---
+
+## 9. What to do when something goes wrong
 
 | What happened | What to do |
 |---|---|
 | The screen is blank | The device is not flashed. Flash it again over USB. |
 | The screen stays on the introduction | The device did not reach the network. It opens its own access point after the time of the configuration; join it and set the network up again. |
-| The portal does not open | The address of the portal is on the screen under `THEN OPEN`. The certificate of the device is its own: the browser warns about it. |
-| The device forgets the network | Erase the flash and set it up again. |
+| The portal does not open | The address of the portal is on the screen under `THEN OPEN` (or under `PAGE` when the device is on the network of the user). The certificate of the device is its own: the browser warns about it. |
+| The list of the networks is empty | The device has not found any yet. Wait a moment and open the page again, or type the name of the network by hand. |
+| The reader of the pictures does nothing | The phone has no internet. The reader is a program of the internet; the fields can be typed by hand. |
+| The device forgets the network | Set it up again through the portal. Do **not** erase the flash: that throws the secrets of the device away as well. |
 | The device is on the wrong printer | Choose the printer in the portal, or fill the code of the printer in by hand. |
-| The status does not come | Check the source of the status and its fields in the editor of the AMS (the row `STS`). |
+| The status does not come | Check the source of the status and its fields in the editor of the AMS (the row `STS`) or in the third step of the portal. |
 | The firmware has to go back | Flash the build that was on the device before over USB. The settings and the secrets of the device stay in the flash. |
 
 ---
 
-## 9. The tests that run before every build
+## 10. The tests that run before every build
 
 ```sh
 ./test/native/run.sh      # the parsers, the cloud, the form, the secrets

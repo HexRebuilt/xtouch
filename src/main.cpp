@@ -87,9 +87,26 @@ void setup()
     xtouch_screen_setupScreenTimer();
     xtouch_setupGlobalEvents();
 
-    xtouch_mqtt_setup();
-    xtouch_datasource_setup();
-    xtouch_chamber_timer_init();
+    // The commands go to the printer over its own MQTT connection. Without a
+    // printer there is nothing to talk to: the device stays on the network
+    // and opens the portal, so the user can set the printer up.
+    if (xtouch_mqtt_printer_ready())
+    {
+      xtouch_mqtt_setup();
+      xtouch_datasource_setup();
+      xtouch_chamber_timer_init();
+    }
+    else
+    {
+      ConsoleInfo.println(F("[XTouch] There is no printer to watch yet"));
+
+      lv_label_set_text(introScreenCaption, LV_SYMBOL_WARNING " No printer");
+      lv_obj_set_style_text_color(introScreenCaption, lv_color_hex(0xFF9500), LV_PART_MAIN | LV_STATE_DEFAULT);
+      lv_timer_handler();
+
+      xtouch_provision_start();
+      ui_provision_open(true);
+    }
   }
   else
   {

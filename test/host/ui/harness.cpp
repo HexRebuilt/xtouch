@@ -345,6 +345,12 @@ const char *harnessProvisionMessage = "";
 const char *harnessProvisionSsid = "XTouch-C2D3E4F5";
 const char *harnessProvisionPassword = "K7M2P9QR";
 
+// The address of the portal and the network the device is on. The tests
+// decide whether the device is on the network of the user.
+const char *harnessProvisionUrl = "https://192.168.4.1/";
+const char *harnessProvisionNetwork = "XTouch-C2D3E4F5";
+bool harnessProvisionOnNetwork = false;
+
 XTouchProvisionState xtouch_provision_state(void)
 {
     return harnessProvisionState;
@@ -363,6 +369,21 @@ const char *xtouch_provision_ssid(void)
 const char *xtouch_provision_password(void)
 {
     return harnessProvisionPassword;
+}
+
+const char *xtouch_provision_url(void)
+{
+    return harnessProvisionUrl;
+}
+
+const char *xtouch_provision_network(void)
+{
+    return harnessProvisionNetwork;
+}
+
+bool xtouch_provision_on_network(void)
+{
+    return harnessProvisionOnNetwork;
 }
 
 bool xtouch_provision_saved(void)

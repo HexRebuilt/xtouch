@@ -3,6 +3,9 @@
 #include "xtouch/provisioning.h"
 #include "xtouch/provision_net.hpp"
 
+#include <stdio.h>
+#include <string.h>
+
 // The screen of the provisioning portal.
 //
 // The device has no network of its own, so it opens one and waits for a
@@ -269,18 +272,14 @@ static void ui_provision_on_close(lv_event_t *e)
 // The room is measured after the rest of the screen is built, so the code
 // only takes what is really left. The picture of the code is one big piece
 // of memory, so the room for it has to be one piece too.
-static void ui_provision_draw_code(const char *ssid, const char *password)
+static void ui_provision_draw_code(const char *payload)
 {
-    // The payload of the code. It is bigger than the name and the password
-    // of the network, because the characters that would end a field are
-    // escaped.
-    char payload[256];
-    size_t payloadLen = xtouch_wifi_qr(ssid, password, payload, sizeof(payload));
-
-    if (payloadLen == 0)
+    if (payload == NULL || payload[0] == '\0')
     {
         return;
     }
+
+    size_t payloadLen = strlen(payload);
 
     if (!ui_provision_has_room(ui_provision_code_room(payloadLen)))
     {
@@ -323,6 +322,36 @@ static void ui_provision_draw_code(const char *ssid, const char *password)
     }
 }
 
+// The address of the portal without the scheme and without the last slash.
+//
+// The address has to fit in the column of the screen, so only the address
+// itself is shown there. The whole address is at the bottom of the screen.
+static const char *ui_provision_address(const char *url)
+{
+    static char address[32];
+
+    address[0] = '\0';
+
+    if (url == NULL)
+    {
+        return address;
+    }
+
+    const char *start = strstr(url, "://");
+    start = (start != NULL) ? start + 3 : url;
+
+    snprintf(address, sizeof(address), "%s", start);
+
+    size_t length = strlen(address);
+
+    while (length > 0 && address[length - 1] == '/')
+    {
+        address[--length] = '\0';
+    }
+
+    return address;
+}
+
 void ui_provision_open(bool closable)
 {
     ui_provision_close();
@@ -334,6 +363,37 @@ void ui_provision_open(bool closable)
     {
         // The device does not know who it is, so there is nothing to show.
         return;
+    }
+
+    // The device is on the network of the user when it was set up already.
+    // The portal is then on the address of the device there, and the phone
+    // does not have to join the network of the device first.
+    bool onNetwork = xtouch_provision_on_network();
+    const char *network = xtouch_provision_network();
+    const char *url = xtouch_provision_url();
+
+    // The code on the screen. It joins the network of the device when the
+    // device has no other network, and it opens the page of the portal when
+    // it has one.
+    char payload[256];
+    size_t payloadLen = 0;
+
+    if (onNetwork)
+    {
+        // The address of the portal: scanning it opens the page.
+        payloadLen = snprintf(payload, sizeof(payload), "%s", url);
+    }
+    else
+    {
+        // The code that joins the network of the device. The characters that
+        // would end a field are escaped, so the payload is longer than the
+        // name and the password.
+        payloadLen = xtouch_wifi_qr(ssid, password, payload, sizeof(payload));
+    }
+
+    if (payloadLen == 0 || payloadLen >= sizeof(payload))
+    {
+        payload[0] = '\0';
     }
 
     // The screen is not opened when the memory of the user interface is
@@ -368,21 +428,39 @@ void ui_provision_open(bool closable)
         lv_obj_add_event_cb(close, ui_provision_on_close, LV_EVENT_CLICKED, NULL);
     }
 
-    // The name and the password of the network.
-    ui_provision_caption(ui_provisionOverlay, UI_PROVISION_TEXT_X, 30, "NETWORK");
-    ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 48, ssid);
-    ui_provision_caption(ui_provisionOverlay, UI_PROVISION_TEXT_X, 74, "PASSWORD");
-    ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 92, password);
-    ui_provision_caption(ui_provisionOverlay, UI_PROVISION_TEXT_X, 118, "THEN OPEN");
-    ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 136, XTOUCH_AP_IP);
+    if (onNetwork)
+    {
+        // The device is on the network of the user. The name of that network
+        // is shown, but not its password: the password of the network of the
+        // user is a secret of the user and has no place on a screen that
+        // anyone can look at.
+        ui_provision_caption(ui_provisionOverlay, UI_PROVISION_TEXT_X, 30, "NETWORK");
+        ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 48, network);
+        ui_provision_caption(ui_provisionOverlay, UI_PROVISION_TEXT_X, 74, "PAGE");
+        ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 92, ui_provision_address(url));
+        ui_provision_caption(ui_provisionOverlay, UI_PROVISION_TEXT_X, 118, "CONFIGURE");
+        ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 136, "IN THE BROWSER");
+    }
+    else
+    {
+        // The device has no network of the user, so it opens one of its own
+        // and waits for a phone. The phone has to join that network first,
+        // so the name of it and its password are on the screen.
+        ui_provision_caption(ui_provisionOverlay, UI_PROVISION_TEXT_X, 30, "NETWORK");
+        ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 48, ssid);
+        ui_provision_caption(ui_provisionOverlay, UI_PROVISION_TEXT_X, 74, "PASSWORD");
+        ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 92, password);
+        ui_provision_caption(ui_provisionOverlay, UI_PROVISION_TEXT_X, 118, "THEN OPEN");
+        ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 136, ui_provision_address(url));
+    }
 
     // The address of the portal, with the scheme, so it can be copied.
-    lv_obj_t *url = lv_label_create(ui_provisionOverlay);
-    lv_label_set_text(url, XTOUCH_PORTAL_URL);
-    lv_obj_set_style_text_color(url, lv_color_hex(UI_PROVISION_MUTED), LV_PART_MAIN);
-    lv_obj_set_style_text_font(url, &lv_font_montserrat_14, LV_PART_MAIN);
-    lv_obj_set_pos(url, 8, 189);
-    lv_label_set_long_mode(url, LV_LABEL_LONG_CLIP);
+    lv_obj_t *urlLabel = lv_label_create(ui_provisionOverlay);
+    lv_label_set_text(urlLabel, url);
+    lv_obj_set_style_text_color(urlLabel, lv_color_hex(UI_PROVISION_MUTED), LV_PART_MAIN);
+    lv_obj_set_style_text_font(urlLabel, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_set_pos(urlLabel, 8, 189);
+    lv_label_set_long_mode(urlLabel, LV_LABEL_LONG_CLIP);
 
     // The state of the portal.
     ui_provisionStatus = lv_label_create(ui_provisionOverlay);
@@ -407,7 +485,7 @@ void ui_provision_open(bool closable)
     lv_obj_add_flag(ui_provisionRetry, LV_OBJ_FLAG_HIDDEN);
 
     // The code goes on the screen last, so the room that is left is known.
-    ui_provision_draw_code(ssid, password);
+    ui_provision_draw_code(payload);
 
     ui_provision_update();
 }
@@ -443,6 +521,14 @@ void ui_provision_update(void)
             text = message;
             color = UI_PROVISION_WARNING;
         }
+    }
+
+    if (state == XTOUCH_PROVISION_RUNNING && xtouch_provision_on_network())
+    {
+        // The device is on the network of the user: the phone does not have
+        // to wait for the device, it only has to open the page.
+        text = "The page is open.";
+        color = UI_PROVISION_ACCENT;
     }
 
     if (text == NULL)
