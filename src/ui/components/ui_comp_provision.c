@@ -86,6 +86,14 @@ static lv_obj_t *ui_provisionOverlay = NULL;
 static lv_obj_t *ui_provisionStatus = NULL;
 static lv_obj_t *ui_provisionRetry = NULL;
 
+// What the screen was drawn with.
+//
+// The network of the device can change while the screen is on: the device
+// can reach the network of the user after the screen was drawn. The screen
+// has to follow it, so it remembers what it was drawn with.
+static bool ui_provisionDrawnOnNetwork = false;
+static char ui_provisionDrawnUrl[48] = "";
+
 // True when the user opened the screen, so it can be closed again.
 static bool ui_provisionClosable = false;
 
@@ -369,8 +377,12 @@ void ui_provision_open(bool closable)
     // The portal is then on the address of the device there, and the phone
     // does not have to join the network of the device first.
     bool onNetwork = xtouch_provision_on_network();
-    const char *network = xtouch_provision_network();
-    const char *url = xtouch_provision_url();
+
+    char network[64] = "";
+    char url[48] = "";
+
+    xtouch_provision_network(network, sizeof(network));
+    xtouch_provision_url(url, sizeof(url));
 
     // The code on the screen. It joins the network of the device when the
     // device has no other network, and it opens the page of the portal when
@@ -403,6 +415,11 @@ void ui_provision_open(bool closable)
     {
         return;
     }
+
+    // The screen remembers what it is drawn with, so it can tell when the
+    // network of the device has changed.
+    ui_provisionDrawnOnNetwork = onNetwork;
+    snprintf(ui_provisionDrawnUrl, sizeof(ui_provisionDrawnUrl), "%s", url);
 
     ui_provisionOverlay = lv_obj_create(lv_layer_top());
     ui_provisionClosable = closable;
@@ -506,6 +523,37 @@ void ui_provision_update(void)
     if (ui_provisionStatus == NULL)
     {
         return;
+    }
+
+    // The screen is drawn again when the network of the device has changed.
+    //
+    // The device can reach the network of the user after the screen was
+    // drawn: the code on the screen has to become the address of the page,
+    // and the password of the network of the user has to go away.
+    {
+        char url[48] = "";
+        xtouch_provision_url(url, sizeof(url));
+
+        bool onNetwork = xtouch_provision_on_network();
+
+        bool changed = (onNetwork != ui_provisionDrawnOnNetwork) ||
+                       (onNetwork && strcmp(url, ui_provisionDrawnUrl) != 0);
+
+        if (changed)
+        {
+            // The screen is only drawn again when there is room for it.
+            // Without room the screen that is on stays on: it is not right
+            // any more, but it is something.
+            if (ui_provision_room() < UI_PROVISION_MIN_ROOM)
+            {
+                return;
+            }
+
+            bool closable = ui_provisionClosable;
+            ui_provision_close();
+            ui_provision_open(closable);
+            return;
+        }
     }
 
     XTouchProvisionState state = xtouch_provision_state();

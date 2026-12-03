@@ -38,6 +38,13 @@ struct XTouchTlsTransport
     void *context;
 };
 
+// The number that says the session is in use.
+//
+// A session that was never used has no number in it, so a caller that
+// forgot to clear it cannot make the module read the memory of a
+// certificate that is not there.
+#define XTOUCH_TLS_MAGIC 0x584C5448
+
 struct XTouchTlsSession
 {
     mbedtls_ssl_context ssl;
@@ -47,8 +54,32 @@ struct XTouchTlsSession
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context random;
     XTouchTlsTransport transport;
-    bool ready;
+    // The server side of the portal: the certificate of the device, its
+    // key, the random and the settings of TLS. It is made once and kept
+    // for the life of the portal.
+    bool serverReady;
+    // The connection of one browser: it is made when a browser comes and
+    // given back when the browser is gone.
+    bool connected;
+    // The context of the connection is made for the first browser and
+    // used again for every browser after that.
+    bool contextReady;
+    uint32_t magic;
 };
+
+// True when the session holds something that has to be given back.
+static bool xtouch_tls_live(XTouchTlsSession *session)
+{
+    return (session != NULL && session->magic == XTOUCH_TLS_MAGIC);
+}
+
+// Gives the connection of the browser back. The server side of the portal
+// stays, so the next browser does not have to wait for the certificate
+// again.
+static void xtouch_tls_disconnect(XTouchTlsSession *session);
+
+// Frees everything the session holds.
+static void xtouch_tls_end(XTouchTlsSession *session);
 
 static int xtouch_tls_bio_read(void *context, unsigned char *buffer, size_t length)
 {
@@ -74,19 +105,32 @@ static int xtouch_tls_bio_write(void *context, const unsigned char *buffer, size
     return session->transport.write(session->transport.context, buffer, length);
 }
 
-// Prepares a session with the certificate and the key of the device.
+// Prepares the server side of a session.
+//
+// The server side holds the certificate of the device, its key, the random
+// and the settings of TLS. It is made once for the life of the portal:
+// reading the key out of the memory of the chip and doing the maths of it
+// is a lot of work for a small chip, and a browser that comes would have
+// to wait for it every time.
+//
 // Returns 0 on success and a negative mbedTLS error code otherwise.
-static int xtouch_tls_begin(XTouchTlsSession *session,
+static int xtouch_tls_server(XTouchTlsSession *session,
                              const char *certPem,
-                             const char *keyPem,
-                             XTouchTlsTransport transport)
+                             const char *keyPem)
 {
     if (session == NULL || certPem == NULL || keyPem == NULL)
     {
         return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
     }
 
+    // The memory of an old session goes back to the chip before the new
+    // one is made. Without this every browser would leave the memory of
+    // the certificate and the key behind, and the portal would run out of
+    // memory after a few visitors.
+    xtouch_tls_end(session);
+
     memset(session, 0, sizeof(*session));
+    session->magic = XTOUCH_TLS_MAGIC;
 
     mbedtls_ssl_init(&session->ssl);
     mbedtls_ssl_config_init(&session->config);
@@ -94,8 +138,6 @@ static int xtouch_tls_begin(XTouchTlsSession *session,
     mbedtls_pk_init(&session->key);
     mbedtls_entropy_init(&session->entropy);
     mbedtls_ctr_drbg_init(&session->random);
-
-    session->transport = transport;
 
     int ret = mbedtls_ctr_drbg_seed(&session->random, mbedtls_entropy_func, &session->entropy,
                                     (const unsigned char *)"xtouch portal", 12);
@@ -136,13 +178,8 @@ static int xtouch_tls_begin(XTouchTlsSession *session,
 
     if (ret == 0)
     {
-        ret = mbedtls_ssl_setup(&session->ssl, &session->config);
-    }
-
-    if (ret == 0)
-    {
         mbedtls_ssl_set_bio(&session->ssl, session, xtouch_tls_bio_write, xtouch_tls_bio_read, NULL);
-        session->ready = true;
+        session->serverReady = true;
     }
     else
     {
@@ -152,6 +189,72 @@ static int xtouch_tls_begin(XTouchTlsSession *session,
         mbedtls_x509_crt_free(&session->certificate);
         mbedtls_ssl_config_free(&session->config);
         mbedtls_ssl_free(&session->ssl);
+        memset(session, 0, sizeof(*session));
+    }
+
+    return ret;
+}
+
+// Starts the connection of one browser over a transport.
+//
+// The context of the connection is made for the first browser and used
+// again for every browser after that. The handshake of the last browser is
+// thrown away, but the memory it took stays: the memory of the chip is
+// small and a portal that makes 42 KB of room for every visitor cannot
+// keep its page open.
+//
+// Returns 0 on success and a negative mbedTLS error code otherwise.
+static int xtouch_tls_connect(XTouchTlsSession *session, XTouchTlsTransport transport)
+{
+    if (!xtouch_tls_live(session) || !session->serverReady)
+    {
+        return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+    }
+
+    session->transport = transport;
+
+    int ret;
+
+    if (session->contextReady)
+    {
+        // The context is reset for the new browser. Everything of the last
+        // handshake is thrown away; the memory of the context stays.
+        ret = mbedtls_ssl_session_reset(&session->ssl);
+    }
+    else
+    {
+        // The first browser: the context of the connection is made here.
+        // It is made now and not when the portal starts, because the chip
+        // has more room for it when the device has settled down.
+        ret = mbedtls_ssl_setup(&session->ssl, &session->config);
+        session->contextReady = (ret == 0);
+    }
+
+    if (ret == 0)
+    {
+        mbedtls_ssl_set_bio(&session->ssl, session, xtouch_tls_bio_write, xtouch_tls_bio_read, NULL);
+        session->connected = true;
+    }
+
+    return ret;
+}
+
+// Prepares a session with the certificate and the key of the device.
+//
+// The session and the connection are made in one go. It is what a caller
+// that serves one browser wants.
+//
+// Returns 0 on success and a negative mbedTLS error code otherwise.
+static int xtouch_tls_begin(XTouchTlsSession *session,
+                             const char *certPem,
+                             const char *keyPem,
+                             XTouchTlsTransport transport)
+{
+    int ret = xtouch_tls_server(session, certPem, keyPem);
+
+    if (ret == 0)
+    {
+        ret = xtouch_tls_connect(session, transport);
     }
 
     return ret;
@@ -162,7 +265,7 @@ static int xtouch_tls_begin(XTouchTlsSession *session,
 // has to come back later and another negative number on an error.
 static int xtouch_tls_handshake(XTouchTlsSession *session)
 {
-    if (session == NULL || !session->ready)
+    if (!xtouch_tls_live(session) || !session->connected)
     {
         return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
     }
@@ -174,7 +277,7 @@ static int xtouch_tls_handshake(XTouchTlsSession *session)
 // connection is closed and a negative number on an error.
 static int xtouch_tls_read(XTouchTlsSession *session, unsigned char *buffer, size_t length)
 {
-    if (session == NULL || !session->ready)
+    if (!xtouch_tls_live(session) || !session->connected)
     {
         return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
     }
@@ -186,7 +289,7 @@ static int xtouch_tls_read(XTouchTlsSession *session, unsigned char *buffer, siz
 // negative number on an error.
 static int xtouch_tls_write(XTouchTlsSession *session, const unsigned char *buffer, size_t length)
 {
-    if (session == NULL || !session->ready)
+    if (!xtouch_tls_live(session) || !session->connected)
     {
         return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
     }
@@ -197,7 +300,7 @@ static int xtouch_tls_write(XTouchTlsSession *session, const unsigned char *buff
 // The name of the cipher suite that was agreed on, or an empty string.
 static const char *xtouch_tls_cipher(XTouchTlsSession *session)
 {
-    if (session == NULL || !session->ready)
+    if (!xtouch_tls_live(session) || !session->connected)
     {
         return "";
     }
@@ -210,7 +313,7 @@ static const char *xtouch_tls_cipher(XTouchTlsSession *session)
 // The version of TLS that was agreed on, or an empty string.
 static const char *xtouch_tls_version(XTouchTlsSession *session)
 {
-    if (session == NULL || !session->ready)
+    if (!xtouch_tls_live(session) || !session->connected)
     {
         return "";
     }
@@ -220,18 +323,30 @@ static const char *xtouch_tls_version(XTouchTlsSession *session)
     return (name != NULL) ? name : "";
 }
 
-// Frees everything the session holds.
-static void xtouch_tls_end(XTouchTlsSession *session)
+// Gives the connection of the browser back. The server side of the portal
+// stays, so the next browser does not have to wait for the certificate
+// again and does not need the memory of a new handshake.
+static void xtouch_tls_disconnect(XTouchTlsSession *session)
 {
-    if (session == NULL)
+    if (!xtouch_tls_live(session) || !session->connected)
     {
         return;
     }
 
-    if (session->ready)
+    mbedtls_ssl_close_notify(&session->ssl);
+
+    session->connected = false;
+}
+
+// Frees everything the session holds.
+static void xtouch_tls_end(XTouchTlsSession *session)
+{
+    if (!xtouch_tls_live(session))
     {
-        mbedtls_ssl_close_notify(&session->ssl);
+        return;
     }
+
+    xtouch_tls_disconnect(session);
 
     mbedtls_ssl_free(&session->ssl);
     mbedtls_ssl_config_free(&session->config);

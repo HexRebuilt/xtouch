@@ -6,6 +6,7 @@
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 #include "ui/ui_msgs.h"
+#include "ui/ui_loaders.h"
 #include "types.h"
 #include "autogrowstream.h"
 #include "bbl-certs.h"
@@ -30,9 +31,17 @@ String xtouch_mqtt_report_topic;
 
 /* ---------------------------------------------- */
 bool xtouch_mqtt_firstConnectionDone = false;
-int xtouch_mqtt_connection_timeout_count = 5;
-int xtouch_mqtt_connection_fail_count = 5;
 unsigned long long xtouch_mqtt_lastPushStatus = 0;
+
+// How long the device waits before it tries the printer again.
+//
+// The device does not give up on the printer and does not restart itself
+// when the printer does not answer: the page of the setup has to stay
+// reachable, and a printer that is switched off comes back on its own.
+#define XTOUCH_MQTT_RETRY 10000
+
+// When the next try at the printer may be made.
+static uint32_t xtouch_mqtt_nextTry = 0;
 
 // The client is only set up when the device is on a network. A device that
 // waits for a phone in its own access point has no printer to talk to, and
@@ -770,20 +779,45 @@ void xtouch_mqtt_onMqttReady()
 {
     if (!xtouch_mqtt_firstConnectionDone)
     {
-        loadScreen(0);
-        xtouch_screen_startScreenTimer();
+        // The device comes up as soon as it is set up. The printer may be
+        // away: the device waits for it in the background, and the screen
+        // that is showing stays as it is.
+        if (introScreenIsAlive())
+        {
+            loadScreen(0);
+            xtouch_screen_startScreenTimer();
+        }
     }
     xtouch_mqtt_firstConnectionDone = true;
 }
 
-void xtouch_mqtt_connect()
+// Makes one try at the printer.
+//
+// The device does not wait for the printer here: a printer that is switched
+// off must not stop the rest of the device. The page of the setup has to
+// stay reachable while the printer is away, so the try is short and the
+// next one comes later.
+//
+// Returns true when the printer answered.
+bool xtouch_mqtt_connect()
 {
-
     ConsoleInfo.println(F("[XTouch][MQTT] Connecting"));
 
     if (!xtouch_mqtt_firstConnectionDone)
     {
-        lv_label_set_text(introScreenCaption, LV_SYMBOL_CHARGE " Connecting to Cloud MQTT");
+        // The device says what it is connecting to. The printer is on the
+        // network of the user, and only the cloud of Bambu is somewhere
+        // else: the text of the upstream firmware was wrong for every
+        // printer that is watched over the network.
+        if (xtouch_datasource_mode() == XTOUCH_DATASOURCE_BAMBU_CLOUD)
+        {
+            introCaptionSet(LV_SYMBOL_CHARGE " Connecting to the Bambu Cloud");
+        }
+        else
+        {
+            introCaptionSet(LV_SYMBOL_CHARGE " Connecting to the printer");
+        }
+
         lv_timer_handler();
         lv_task_handler();
         delay(32);
@@ -791,92 +825,59 @@ void xtouch_mqtt_connect()
 
     xtouch_mqtt_firstConnectionDone = false;
 
-    while (!xtouch_pubSubClient.connected())
+    String clientId = "XTOUCH-CLIENT-" + String(xtouch_mqtt_generateRandomKey(16));
+
+    if (xtouch_pubSubClient.connect(clientId.c_str(), "bblp", xTouchConfig.xTouchAccessCode))
     {
-        String clientId = "XTOUCH-CLIENT-" + String(xtouch_mqtt_generateRandomKey(16));
-        if (xtouch_pubSubClient.connect(clientId.c_str(), "bblp", xTouchConfig.xTouchAccessCode))
+        ConsoleInfo.println(F("[XTouch][MQTT] ---- CONNECTED ----"));
+
+        // With an external status source the printer connection only
+        // carries commands, so the report topic is left alone.
+        if (!xtouch_datasource_is_external())
         {
-            ConsoleInfo.println(F("[XTouch][MQTT] ---- CONNECTED ----"));
-
-            // With an external status source the printer connection only
-            // carries commands, so the report topic is left alone.
-            if (!xtouch_datasource_is_external())
-            {
-                xtouch_pubSubClient.subscribe(xtouch_mqtt_report_topic.c_str());
-            }
-
-            xtouch_device_pushall();
-            xtouch_device_get_version();
-            xtouch_mqtt_onMqttReady();
-            xtouch_mqtt_lastPushStatus = millis();
-            break;
+            xtouch_pubSubClient.subscribe(xtouch_mqtt_report_topic.c_str());
         }
-        else
-        {
-            ConsoleError.printf("[XTouch][MQTT] ---- CONNECTION FAIL ----: %d\n", xtouch_pubSubClient.state());
 
-            switch (xtouch_pubSubClient.state())
-            {
+        xtouch_device_pushall();
+        xtouch_device_get_version();
+        xtouch_mqtt_onMqttReady();
+        xtouch_mqtt_lastPushStatus = millis();
 
-            case -4: // MQTT_CONNECTION_TIMEOUT
-                xtouch_mqtt_connection_timeout_count--;
-                if (xtouch_mqtt_connection_timeout_count == 0)
-                {
-                    ESP.restart();
-                }
-                break;
-            case -2: // MQTT_CONNECT_FAILED
-
-                if (!xtouch_mqtt_firstConnectionDone)
-                {
-                    xtouch_mqtt_connection_fail_count--;
-                    if (xtouch_mqtt_connection_fail_count == 0)
-                    {
-                        if (!xtouch_mqtt_firstConnectionDone)
-                        {
-                            lv_label_set_text(introScreenCaption, LV_SYMBOL_WARNING " MQTT ERROR");
-                            lv_timer_handler();
-                            lv_task_handler();
-                            delay(3000);
-                            lv_label_set_text(introScreenCaption, LV_SYMBOL_REFRESH " REBOOTING");
-                            lv_timer_handler();
-                            lv_task_handler();
-                        }
-                        ESP.restart();
-                    }
-                }
-                break;
-            case -3: // MQTT_CONNECTION_LOST
-            case -1: // MQTT_DISCONNECTED
-
-                break;
-            case 1: // MQTT BAD_PROTOCOL
-            case 2: // MQTT BAD_CLIENT_ID
-            case 3: // MQTT UNAVAILABLE
-            case 4: // MQTT BAD_CREDENTIALS
-            case 5: // MQTT UNAUTHORIZED
-                if (!xtouch_mqtt_firstConnectionDone)
-                {
-                    lv_label_set_text(introScreenCaption, LV_SYMBOL_WARNING " MQTT ERROR");
-                    lv_timer_handler();
-                    lv_task_handler();
-                    delay(3000);
-                    lv_label_set_text(introScreenCaption, LV_SYMBOL_REFRESH " REBOOTING");
-                    lv_timer_handler();
-                    lv_task_handler();
-                }
-                // cloud.clearDeviceList();
-                // cloud.clearPairList();
-                // cloud.clearTokens();
-                ESP.restart();
-
-                break;
-            };
-        }
-        lv_timer_handler();
-        lv_task_handler();
-        delay(32);
+        return true;
     }
+
+    ConsoleError.printf("[XTouch][MQTT] ---- CONNECTION FAIL ----: %d\n", xtouch_pubSubClient.state());
+
+    switch (xtouch_pubSubClient.state())
+    {
+
+    case -4: // MQTT_CONNECTION_TIMEOUT
+    case -2: // MQTT_CONNECT_FAILED
+    case -3: // MQTT_CONNECTION_LOST
+    case -1: // MQTT_DISCONNECTED
+        // The printer is not there. The device waits and tries again: it
+        // does not restart itself, because the page of the setup would go
+        // away with it.
+        break;
+
+    case 1: // MQTT BAD_PROTOCOL
+    case 2: // MQTT BAD_CLIENT_ID
+    case 3: // MQTT UNAVAILABLE
+    case 4: // MQTT BAD_CREDENTIALS
+    case 5: // MQTT UNAUTHORIZED
+        // The printer says no. A restart does not make it say yes, and the
+        // user has to be able to reach the page of the setup to give the
+        // right code.
+        if (!xtouch_mqtt_firstConnectionDone)
+        {
+            introCaptionSet(LV_SYMBOL_WARNING " MQTT ERROR");
+            lv_timer_handler();
+            lv_task_handler();
+        }
+        break;
+    };
+
+    return false;
 }
 
 void xtouch_mqtt_setup()
@@ -892,6 +893,14 @@ void xtouch_mqtt_setup()
     xtouch_wiFiClientSecure.stop();
 
     xtouch_wiFiClientSecure.setInsecure();
+
+    // The try at the printer does not wait long.
+    //
+    // A printer that is switched off must not hold the device up: the
+    // screen has to keep running and the page of the setup has to stay
+    // reachable. Five seconds is long enough for a printer that is there.
+    xtouch_wiFiClientSecure.setHandshakeTimeout(5);
+    xtouch_pubSubClient.setSocketTimeout(5);
 
     xtouch_pubSubClient.setServer(xtouch_mqtt_printer_host(), 8883);
     xtouch_pubSubClient.setBufferSize(2048); // 2KB for mqtt message JWT output
@@ -942,12 +951,27 @@ void xtouch_mqtt_loop()
     }
 
     xtouch_pubSubClient.loop();
+
     if (!xtouch_pubSubClient.connected())
     {
-        Serial.println("π-----DISCONNECTED-----");
+        // The printer is away. The device waits a moment and tries again,
+        // so the rest of the device keeps working in the meantime: the
+        // screen, the page of the setup and the other sources of the
+        // status.
+        uint32_t now = millis();
+
+        if ((int32_t)(now - xtouch_mqtt_nextTry) < 0)
+        {
+            delay(10);
+            return;
+        }
+
+        xtouch_mqtt_nextTry = now + XTOUCH_MQTT_RETRY;
+
         xtouch_mqtt_connect();
         return;
     }
+
     delay(10);
 }
 

@@ -33,8 +33,7 @@
 
 void xtouch_intro_show(void)
 {
-  ui_introScreen_screen_init();
-  lv_disp_load_scr(introScreen);
+  loadScreen(-1);
   lv_timer_handler();
 }
 
@@ -68,13 +67,24 @@ void setup()
 
   if (xtouch_wifi_setup())
   {
+    // The portal is always there.
+    //
+    // The page of the setup has to be there when the user needs it: the
+    // printer is away, the network changed, or the user simply wants to
+    // change something. The address on the screen has to work every time,
+    // so the portal does not wait for a printer to be missing.
+    //
+    // It comes first: the account of the cloud and the check for an update
+    // both talk to the internet, and neither of them may hold the page up.
+    xtouch_provision_start();
+
     // The account of the user, when there is one, gives the device the
     // printer it watches and the filaments of the account. It is asked
     // before anything else, so the rest of the device already knows the
     // printer it works with.
     if (xTouchConfig.xTouchCloudEmail[0] != '\0')
     {
-      lv_label_set_text(introScreenCaption, LV_SYMBOL_CHARGE " Connecting to the Bambu Cloud");
+      introCaptionSet(LV_SYMBOL_CHARGE " Connecting to the Bambu Cloud");
       lv_timer_handler();
       lv_task_handler();
       delay(32);
@@ -95,16 +105,38 @@ void setup()
       xtouch_mqtt_setup();
       xtouch_datasource_setup();
       xtouch_chamber_timer_init();
+
+      // The device is set up, so the system comes up.
+      //
+      // The printer does not have to answer for that: a printer that is
+      // switched off must not keep the device on the screen of the start.
+      // The device waits for the printer in the background and the status
+      // comes in as soon as the printer says something.
+      loadScreen(0);
+      xtouch_screen_startScreenTimer();
+
     }
     else
     {
-      ConsoleInfo.println(F("[XTouch] There is no printer to watch yet"));
+      // The device needs the address of the printer, its serial number and
+      // its code before it can talk to it. The page of the portal asks for
+      // all three.
+      ConsoleInfo.printf("[XTouch] There is no printer to watch yet (the address is \"%s\", the serial is %s, the code is %s)\n",
+                         xtouch_mqtt_printer_host(),
+                         xTouchConfig.xTouchSerialNumber[0] != '\0' ? "known" : "missing",
+                         xTouchConfig.xTouchAccessCode[0] != '\0' ? "known" : "missing");
 
-      lv_label_set_text(introScreenCaption, LV_SYMBOL_WARNING " No printer");
-      lv_obj_set_style_text_color(introScreenCaption, lv_color_hex(0xFF9500), LV_PART_MAIN | LV_STATE_DEFAULT);
+      introCaptionSet(LV_SYMBOL_WARNING " No printer");
+
+      if (introScreenIsAlive())
+      {
+        lv_obj_set_style_text_color(introScreenCaption, lv_color_hex(0xFF9500), LV_PART_MAIN | LV_STATE_DEFAULT);
+      }
+
       lv_timer_handler();
 
-      xtouch_provision_start();
+      // The screen of the setup comes up, because there is nothing else to
+      // show: the device has no printer and no system to run.
       ui_provision_open(true);
     }
   }
@@ -127,6 +159,16 @@ void loop()
   xtouch_mqtt_loop();
   xtouch_datasource_loop();
   ui_provision_update();
+
+  static const char *lastState = NULL;
+
+  const char *state = xtouch_provision_task_state();
+
+  if (state != lastState)
+  {
+    lastState = state;
+    ConsoleInfo.printf("[XTouch] The portal task: %s\n", state);
+  }
 
   if (xtouch_provision_saved())
   {

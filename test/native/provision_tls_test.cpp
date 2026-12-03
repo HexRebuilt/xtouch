@@ -84,16 +84,14 @@ static const char *serverResponse = "HTTP/1.1 200 OK\r\n"
                                     "\r\n"
                                     "hello";
 
-// Runs the server in a child process. It answers one request and stops.
-static void runServer(const char *certPem, const char *keyPem, int listener)
+// Answers one request of a browser and gives the connection back.
+//
+// The portal serves one browser after the other with the same server side:
+// the certificate and the key of the device are read out of the memory of
+// the chip once. The browser that comes second has to be served as well,
+// and the memory of the session has to stay the same.
+static void serveOne(XTouchTlsSession *session, int client)
 {
-    int client = accept(listener, NULL, NULL);
-
-    if (client < 0)
-    {
-        _exit(10);
-    }
-
     struct timeval timeout;
     timeout.tv_sec = 10;
     timeout.tv_usec = 0;
@@ -105,12 +103,11 @@ static void runServer(const char *certPem, const char *keyPem, int listener)
     transport.write = socketWrite;
     transport.context = &client;
 
-    XTouchTlsSession session;
-    int ret = xtouch_tls_begin(&session, certPem, keyPem, transport);
+    int ret = xtouch_tls_connect(session, transport);
 
     if (ret != 0)
     {
-        fprintf(stderr, "the session could not be prepared: %d\n", ret);
+        fprintf(stderr, "the connection could not be started: %d\n", ret);
         _exit(11);
     }
 
@@ -118,7 +115,7 @@ static void runServer(const char *certPem, const char *keyPem, int listener)
     // transport has nothing to offer.
     for (int attempt = 0; attempt < 100; attempt++)
     {
-        ret = xtouch_tls_handshake(&session);
+        ret = xtouch_tls_handshake(session);
         if (ret == 0)
         {
             break;
@@ -136,7 +133,7 @@ static void runServer(const char *certPem, const char *keyPem, int listener)
     }
 
     unsigned char request[1024];
-    int got = xtouch_tls_read(&session, request, sizeof(request) - 1);
+    int got = xtouch_tls_read(session, request, sizeof(request) - 1);
 
     if (got <= 0)
     {
@@ -156,7 +153,7 @@ static void runServer(const char *certPem, const char *keyPem, int listener)
     FILE *info = fopen("test/native/out-tls-info.txt", "w");
     if (info != NULL)
     {
-        fprintf(info, "%s\n%s\n", xtouch_tls_version(&session), xtouch_tls_cipher(&session));
+        fprintf(info, "%s\n%s\n", xtouch_tls_version(session), xtouch_tls_cipher(session));
         fclose(info);
     }
 
@@ -165,7 +162,7 @@ static void runServer(const char *certPem, const char *keyPem, int listener)
 
     while (written < length)
     {
-        int step = xtouch_tls_write(&session, (const unsigned char *)serverResponse + written, length - written);
+        int step = xtouch_tls_write(session, (const unsigned char *)serverResponse + written, length - written);
         if (step <= 0)
         {
             _exit(16);
@@ -173,8 +170,39 @@ static void runServer(const char *certPem, const char *keyPem, int listener)
         written += (size_t)step;
     }
 
+    // The connection is given back, but the server side of the portal
+    // stays for the next browser.
+    xtouch_tls_disconnect(session);
+}
+
+// Runs the server in a child process. It answers two requests and stops.
+static void runServer(const char *certPem, const char *keyPem, int listener)
+{
+    XTouchTlsSession session;
+    memset(&session, 0, sizeof(session));
+
+    int ret = xtouch_tls_server(&session, certPem, keyPem);
+
+    if (ret != 0)
+    {
+        fprintf(stderr, "the session could not be prepared: %d\n", ret);
+        _exit(11);
+    }
+
+    for (int round = 0; round < 2; round++)
+    {
+        int client = accept(listener, NULL, NULL);
+
+        if (client < 0)
+        {
+            _exit(10);
+        }
+
+        serveOne(&session, client);
+        close(client);
+    }
+
     xtouch_tls_end(&session);
-    close(client);
     _exit(0);
 }
 
@@ -282,24 +310,45 @@ int main(void)
               "\r\n");
 
     char command[512];
-    snprintf(command, sizeof(command),
-             "openssl s_client -quiet -connect 127.0.0.1:%d "
-             "-CAfile test/native/out-tls-cert.pem -verify_return_error "
-             "< test/native/out-request.txt > test/native/out-response.txt "
-             "2> test/native/out-sclient.txt",
-             port);
+    int status = 0;
 
-    int status = system(command);
+    // Two browsers come to the portal.
+    //
+    // The portal serves one browser after the other with the same server
+    // side, so the second one has to be served as well. Before, the
+    // session was made again for every browser and the memory of the old
+    // one was left behind: the portal ran out of memory after a few
+    // visitors and the page stopped opening.
+    for (int round = 1; round <= 2; round++)
+    {
+        snprintf(command, sizeof(command),
+                 "openssl s_client -quiet -connect 127.0.0.1:%d "
+                 "-CAfile test/native/out-tls-cert.pem -verify_return_error "
+                 "< test/native/out-request.txt > test/native/out-response-%d.txt "
+                 "2> test/native/out-sclient.txt",
+                 port, round);
+
+        status = system(command);
+
+        check(WEXITSTATUS(status) == 0, "OpenSSL accepted the certificate of the device");
+
+        char responsePath[64];
+        snprintf(responsePath, sizeof(responsePath), "test/native/out-response-%d.txt", round);
+
+        const char *response = readFile(responsePath);
+        check(response != NULL && strstr(response, "HTTP/1.1 200 OK") != NULL,
+              "the response reaches the browser");
+        check(response != NULL && strstr(response, "hello") != NULL,
+              "the body of the response reaches the browser");
+    }
 
     int serverStatus = 0;
     waitpid(child, &serverStatus, 0);
 
     check(WIFEXITED(serverStatus) && WEXITSTATUS(serverStatus) == 0,
-          "the server answered without an error");
+          "the server answered both browsers without an error");
 
     // OpenSSL has to accept the certificate of the device.
-    check(WEXITSTATUS(status) == 0, "OpenSSL accepted the certificate of the device");
-
     const char *clientLog = readFile("test/native/out-sclient.txt");
     check(clientLog != NULL && strstr(clientLog, "verify return:1") != NULL,
           "the certificate was verified");
@@ -307,12 +356,6 @@ int main(void)
     const char *info = readFile("test/native/out-tls-info.txt");
     check(info != NULL && strstr(info, "TLSv1.2") != NULL, "the connection speaks TLS 1.2");
     check(info != NULL && strstr(info, "ECDHE-ECDSA") != NULL, "the connection uses a cipher with forward secrecy");
-
-    const char *response = readFile("test/native/out-response.txt");
-    check(response != NULL && strstr(response, "HTTP/1.1 200 OK") != NULL,
-          "the response reaches the browser");
-    check(response != NULL && strstr(response, "hello") != NULL,
-          "the body of the response reaches the browser");
 
     close(listener);
 

@@ -6,6 +6,8 @@
 #include <Update.h>
 #include <stdio.h>
 
+#include "ui/ui_loaders.h"
+
 struct SemVer
 {
     int major;
@@ -79,7 +81,7 @@ bool xtouch_firmware_semverNeedsUpdate(const char *compare)
 
 void xtouch_firmware_onProgress(int progress)
 {
-    lv_label_set_text_fmt(introScreenCaption, LV_SYMBOL_CHARGE " Updating %d%%", progress);
+    introCaptionSetFmt(LV_SYMBOL_CHARGE " Updating %d%%", progress);
     lv_timer_handler();
     lv_task_handler();
 }
@@ -98,7 +100,7 @@ void xtouch_firmware_checkOnlineFirmwareUpdate(void)
         return;
     }
 
-    lv_label_set_text(introScreenCaption, LV_SYMBOL_CHARGE " Checking for OTA Update");
+    introCaptionSet(LV_SYMBOL_CHARGE " Checking for OTA Update");
     lv_timer_handler();
     lv_task_handler();
 
@@ -113,7 +115,7 @@ void xtouch_firmware_checkOnlineFirmwareUpdate(void)
 
     if (!xtouch_net_get_string(otaUrl, otaJson))
     {
-        lv_label_set_text(introScreenCaption, LV_SYMBOL_WARNING " Failed to download update");
+        introCaptionSet(LV_SYMBOL_WARNING " Failed to download update");
         lv_timer_handler();
         lv_task_handler();
         delay(3000);
@@ -123,7 +125,7 @@ void xtouch_firmware_checkOnlineFirmwareUpdate(void)
     DynamicJsonDocument doc(1024);
     if (deserializeJson(doc, otaJson) != DeserializationError::Ok)
     {
-        lv_label_set_text(introScreenCaption, LV_SYMBOL_WARNING " Invalid OTA manifest");
+        introCaptionSet(LV_SYMBOL_WARNING " Invalid OTA manifest");
         lv_timer_handler();
         lv_task_handler();
         delay(3000);
@@ -136,7 +138,7 @@ void xtouch_firmware_checkOnlineFirmwareUpdate(void)
         return;
     }
 
-    lv_label_set_text_fmt(introScreenCaption, LV_SYMBOL_CHARGE " Downloading Update %d%%", 0);
+    introCaptionSetFmt(LV_SYMBOL_CHARGE " Downloading Update %d%%", 0);
     lv_timer_handler();
     lv_task_handler();
 
@@ -146,7 +148,7 @@ void xtouch_firmware_checkOnlineFirmwareUpdate(void)
 
     if (result == 0)
     {
-        lv_label_set_text(introScreenCaption, LV_SYMBOL_OK " Update installed, rebooting");
+        introCaptionSet(LV_SYMBOL_OK " Update installed, rebooting");
         lv_timer_handler();
         lv_task_handler();
         delay(2000);
@@ -154,7 +156,7 @@ void xtouch_firmware_checkOnlineFirmwareUpdate(void)
         return;
     }
 
-    lv_label_set_text_fmt(introScreenCaption, LV_SYMBOL_WARNING " Failed to install update. Retry (%d/%d)",
+    introCaptionSetFmt(LV_SYMBOL_WARNING " Failed to install update. Retry (%d/%d)",
                           xtouch_firmware_updateDownloadRetries + 1, XTOUCH_FIRMWARE_DOWNLOAD_RETRIES);
     lv_timer_handler();
     lv_task_handler();
@@ -166,7 +168,7 @@ void xtouch_firmware_checkOnlineFirmwareUpdate(void)
         // Repeated failures: disable OTA so the device can always boot.
         xTouchConfig.xTouchOTAEnabled = false;
         xtouch_settings_save();
-        lv_label_set_text(introScreenCaption, LV_SYMBOL_WARNING " OTA disabled after repeated failures");
+        introCaptionSet(LV_SYMBOL_WARNING " OTA disabled after repeated failures");
         lv_timer_handler();
         lv_task_handler();
         delay(3000);

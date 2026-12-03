@@ -1028,6 +1028,119 @@ static void test_the_screen_on_the_network_of_the_user(void)
     ui_provision_open(false);
 }
 
+// The screen has to follow the network of the device.
+//
+// The device draws the screen of the setup as soon as the portal starts. The
+// network of the device can be known a moment later than that: the radio can
+// reach the network of the user while the screen is already on.
+//
+// When that happens the screen has to change with it: the code on the screen
+// becomes the address of the page, and the name and the password of the
+// network of the device go away. This is what the user sees when the device
+// comes up on the network of the user: the screen that was drawn first is
+// the wrong one.
+static void test_the_screen_follows_the_network(void)
+{
+    printf("the screen follows the network of the device\n");
+
+    ui_provision_close();
+
+    const char *savedUrl = harnessProvisionUrl;
+    const char *savedNetwork = harnessProvisionNetwork;
+    bool savedOnNetwork = harnessProvisionOnNetwork;
+
+    // The device has no network of the user yet: the screen shows the
+    // network of the device and the code that joins it.
+    harnessProvisionUrl = "https://192.168.4.1/";
+    harnessProvisionNetwork = "XTouch-C2D3E4F5";
+    harnessProvisionOnNetwork = false;
+
+    harnessProvisionState = XTOUCH_PROVISION_RUNNING;
+    ui_provision_open(false);
+
+    check(ui_provision_is_open(), "the screen opens");
+    check(harness_find_text(lv_layer_top(), "THEN OPEN") != NULL,
+          "the screen asks the phone to join a network first");
+    check(harness_find_text(lv_layer_top(), "PASSWORD") != NULL,
+          "the screen shows the password of the network of the device");
+
+    // The device reaches the network of the user.
+    harnessProvisionUrl = "https://192.168.0.83/";
+    harnessProvisionNetwork = "HexRebuilt-WiFi";
+    harnessProvisionOnNetwork = true;
+
+    ui_provision_update();
+    lv_timer_handler();
+
+    lv_obj_t *overlay = lv_layer_top();
+
+    // The screen is the one of the network of the user now.
+    check(harness_find_text(overlay, "PAGE") != NULL,
+          "the screen names the page when the device is on the network of the user");
+    check(harness_find_text(overlay, "192.168.0.83") != NULL,
+          "the screen shows the address of the page");
+    check(harness_find_text(overlay, "https://192.168.0.83/") != NULL,
+          "the screen shows the address with the scheme");
+    check(harness_find_text(overlay, "CONFIGURE") != NULL,
+          "the screen says what to configure");
+    check(harness_find_text(overlay, "HexRebuilt-WiFi") != NULL,
+          "the screen shows the network the device is on");
+
+    // The password of the network of the device is not on the screen any
+    // more, and the phone does not have to join a network first.
+    check(harness_find_text(overlay, "PASSWORD") == NULL,
+          "the screen does not ask for a password any more");
+    check(harness_find_text(overlay, "K7M2P9QR") == NULL,
+          "the password of the network of the device is gone");
+    check(harness_find_text(overlay, "THEN OPEN") == NULL,
+          "the screen does not ask the phone to join a network any more");
+
+    // The code on the screen opens the page.
+    lv_obj_t *code = findByClass(overlay, &lv_canvas_class);
+    check(code != NULL, "the screen carries the code of the page");
+
+    ExpectedCode expected;
+    expected.code = NULL;
+
+    check(expectedCodeFor("https://192.168.0.83/", &expected),
+          "the address of the page fits in a code");
+
+    if (code != NULL && expected.code != NULL)
+    {
+        lv_area_t area;
+        areaOf(code, &area);
+
+        compareCode(code, &expected, area.x1, area.y1);
+    }
+
+    // The screen has to be drawn before the picture of it is taken, so the
+    // picture shows what the user would see.
+    lv_timer_handler();
+    lv_refr_now(lv_disp_get_default());
+
+    harness_save("test/host/ui/out/provision-follows-network.ppm");
+
+    // The screen stays as it is when the network does not change.
+    lv_obj_t *before = findByClass(overlay, &lv_canvas_class);
+
+    ui_provision_update();
+    lv_timer_handler();
+
+    check(findByClass(lv_layer_top(), &lv_canvas_class) == before,
+          "the screen stays as it is when the network does not change");
+
+    ui_provision_close();
+
+    harnessProvisionUrl = savedUrl;
+    harnessProvisionNetwork = savedNetwork;
+    harnessProvisionOnNetwork = savedOnNetwork;
+
+    // The screen is opened again in the state it was in before, so the
+    // tests that come after find the screen they expect.
+    harnessProvisionState = XTOUCH_PROVISION_RUNNING;
+    ui_provision_open(false);
+}
+
 static void test_the_states(void)
 {
     printf("the states of the portal\n");
@@ -1548,6 +1661,21 @@ static void test_closing(void)
     size_t twice = harness_memory_used();
 
     check(twice <= once + 64, "opening the screen again does not pile up memory");
+
+    ui_provision_close();
+
+    // The user closes the screen with the mark in the corner.
+    ui_provision_open(true);
+    check(ui_provision_is_open(), "the screen opens with a mark to close it");
+
+    lv_obj_t *mark = harness_find_text(lv_layer_top(), "X");
+    check(mark != NULL, "there is a mark to close the screen");
+
+    if (mark != NULL)
+    {
+        lv_event_send(mark, LV_EVENT_CLICKED, NULL);
+        check(!ui_provision_is_open(), "the mark closes the screen");
+    }
 
     ui_provision_close();
 }
@@ -2361,6 +2489,7 @@ int main(int argc, char **argv)
     test_the_screen();
     test_the_states();
     test_the_screen_on_the_network_of_the_user();
+    test_the_screen_follows_the_network();
     test_over_the_settings_screen();
     test_the_cloud_of_the_device();
     test_the_choice_of_the_source();

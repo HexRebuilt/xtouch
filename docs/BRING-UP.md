@@ -191,6 +191,14 @@ Fill in the network and the printer and press save.
 **What to look for.** The device restarts itself after the save and comes
 up on the network. The screen of the home shows the printer.
 
+The device needs three things to talk to the printer: its address, its
+serial number and its code. The page of the portal asks for all three, and
+the log says what is missing when the device cannot watch a printer yet:
+
+```
+[XTouch] There is no printer to watch yet (the address is "192.168.0.205", the serial is missing, the code is missing)
+```
+
 **What to look for in the log** (115200 baud):
 
 ```
@@ -469,6 +477,7 @@ update itself; the other one (`xtouch28-full`) is flashed over USB.
 | The screen stays on the introduction | The device did not reach the network. It opens its own access point after the time of the configuration; join it and set the network up again. |
 | The portal does not open | The address of the portal is on the screen under `THEN OPEN` (or under `PAGE` when the device is on the network of the user). The certificate of the device is its own: the browser warns about it. |
 | The list of the networks is empty | The device has not found any yet. Wait a moment and open the page again, or type the name of the network by hand. |
+| The screen still shows the network of the device | The device has not reached the network of the user yet. The screen follows the device: it changes by itself when the address of the page is known. |
 | The reader of the pictures does nothing | The phone has no internet. The reader is a program of the internet; the fields can be typed by hand. |
 | The device forgets the network | Set it up again through the portal. Do **not** erase the flash: that throws the secrets of the device away as well. |
 | The device is on the wrong printer | Choose the printer in the portal, or fill the code of the printer in by hand. |

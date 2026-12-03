@@ -1,4 +1,7 @@
 
+#include <stdarg.h>
+#include <stdio.h>
+
 #include "ui.h"
 #include "ui_msgs.h"
 
@@ -41,9 +44,62 @@ void fillScreenData(int screen)
     }
 }
 
+// True while the intro screen is still on the device.
+//
+// The screen is taken away when the device comes up, and the text of a
+// screen that is not there any more is a crash.
+static bool introScreenAlive = false;
+
+bool introScreenIsAlive(void)
+{
+    return introScreenAlive;
+}
+
+void introCaptionSet(const char *text)
+{
+    if (!introScreenAlive || introScreenCaption == NULL || text == NULL)
+    {
+        return;
+    }
+
+    lv_label_set_text(introScreenCaption, text);
+}
+
+void introCaptionSetFmt(const char *format, ...)
+{
+    if (!introScreenAlive || introScreenCaption == NULL || format == NULL)
+    {
+        return;
+    }
+
+    char text[96];
+    va_list args;
+
+    va_start(args, format);
+    vsnprintf(text, sizeof(text), format, args);
+    va_end(args);
+
+    lv_label_set_text(introScreenCaption, text);
+}
+
 void loadScreen(int screen)
 {
     xTouchConfig.currentScreenIndex = screen;
+
+    // The intro screen is put on top of the screen that is showing.
+    //
+    // The screen of the display has to be there all the time, so it is not
+    // taken away: the intro screen comes back over it when it is needed.
+    if (screen == -1)
+    {
+        introScreenAlive = true;
+        ui_introScreen_screen_init();
+        lv_disp_load_scr(introScreen);
+        return;
+    }
+
+    introScreenAlive = false;
+
     lv_obj_t *current = lv_scr_act();
     if (current != NULL)
     {
@@ -53,10 +109,6 @@ void loadScreen(int screen)
 
     switch (screen)
     {
-    case -1:
-        ui_introScreen_screen_init();
-        lv_disp_load_scr(introScreen);
-        break;
     case 0:
         ui_homeScreen_screen_init();
         lv_disp_load_scr(ui_homeScreen);

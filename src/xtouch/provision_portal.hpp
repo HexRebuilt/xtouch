@@ -33,7 +33,13 @@
 // The buffer lives in the heap of the chip and not in the memory of the
 // program: the page is only needed while a device is being set up, and the
 // memory of the program is small.
-#define XTOUCH_PORTAL_PAGE_MAX (14 * 1024)
+//
+// The choices of the page are a list and not a closed box, so every choice
+// carries its own mark and its own line. That takes more room than a box
+// with the names in it, and the page has to have room for the worst case:
+// many networks, long names, printers of the account and every field of
+// every source.
+#define XTOUCH_PORTAL_PAGE_MAX (18 * 1024)
 
 // The list of the printers of the account. It is a part of the page, so it
 // has a room of its own.
@@ -274,12 +280,28 @@ static void xtouch_portal_head(XTouchPortalPage *page, const char *title)
                       "input,select{width:100%;margin-top:5px;padding:12px;font-size:16px;"
                       "border:1px solid #d2d2d7;border-radius:10px;background:#fff;color:#1d1d1f}\n"
                       "input:focus,select:focus{outline:2px solid #0071e3}\n"
+                      ".field{display:block;margin-bottom:12px;font-size:14px;color:#6e6e73}\n"
+                      ".caption{display:block;margin-bottom:0}\n"
+                      // The choices are a list and not a closed box: every
+                      // choice stands on its own line with the mark that
+                      // picks it.
+                      ".choices{margin-top:6px;border:1px solid #d2d2d7;border-radius:10px;"
+                      "background:#fff;overflow:hidden}\n"
+                      ".choice{display:flex;align-items:center;gap:10px;padding:11px 12px;"
+                      "font-size:16px;color:#1d1d1f;border-bottom:1px solid #f0f0f5;cursor:pointer}\n"
+                      ".choice:last-child{border-bottom:0}\n"
+                      ".choice input{width:20px;height:20px;margin:0;padding:0;flex:0 0 auto;"
+                      "accent-color:#0071e3}\n"
+                      ".choice span{flex:1 1 auto}\n"
+                      ".choice .signal{flex:0 0 auto;color:#86868b;font-size:14px}\n"
                       "button{width:100%;padding:14px;font-size:17px;font-weight:600;color:#fff;"
                       "background:#0071e3;border:0;border-radius:12px}\n"
                       "button.secondary{color:#0071e3;background:#fff;border:1px solid #d2d2d7}\n"
                       "code{font-family:Menlo,Consolas,monospace;background:#f0f0f5;"
                       "padding:2px 6px;border-radius:6px}\n"
                       ".note{font-size:14px;color:#6e6e73}\n"
+                      "a.again{display:inline-block;font-size:14px;color:#0071e3;"
+                      "text-decoration:none;padding:8px 0}\n"
                       ".steps{list-style:none;display:flex;gap:6px;padding:0;margin:14px 0}\n"
                       ".steps li{flex:1;text-align:center;font-size:12px;color:#86868b;"
                       "border-top:3px solid #d2d2d7;padding-top:6px}\n"
@@ -348,43 +370,48 @@ static void xtouch_portal_ssid_field(XTouchPortalPage *page, const char *value)
 }
 
 // The list of the networks around the device, with a search above it.
+//
+// The device does not look around all the time: the radio cannot receive
+// anything while it is looking, and the page would not open in the wrong
+// moment. The user asks for a new list with the link under it.
+//
+// The networks are a list of choices and not a closed box: every network
+// stands on its own line with the mark that picks it, so the user sees
+// what there is without opening anything.
 static void xtouch_portal_networks(XTouchPortalPage *page,
                                    const XTouchPortalNetwork *networks, int networkCount)
 {
+    xtouch_portal_add(page,
+                      "<div class=\"field\">\n"
+                      "<span class=\"caption\">Networks around the device</span>\n"
+                      "<input id=\"wifiSearch\" type=\"search\" placeholder=\"Search for a network\" "
+                      "autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\">\n"
+                      "<div class=\"choices\" id=\"wifiList\">\n");
+
     if (networks == NULL || networkCount <= 0)
     {
         xtouch_portal_add(page,
                           "<p class=\"note\">No network was found around the device yet. The name of "
                           "the network can be typed in the field above.</p>\n");
-        return;
     }
-
-    xtouch_portal_add(page,
-                      "<label>Networks around the device\n"
-                      "<input id=\"wifiSearch\" type=\"search\" placeholder=\"Search for a network\" "
-                      "autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\">\n"
-                      "<select id=\"wifiList\">\n");
-
-    int shown = 0;
-
-    for (int i = 0; i < networkCount && i < XTOUCH_PORTAL_NETWORKS_MAX; i++)
+    else
     {
-        xtouch_portal_add(page, "<option value=\"");
-        xtouch_portal_add_escaped(page, networks[i].name);
-        xtouch_portal_addf(page, "\">");
-        xtouch_portal_add_escaped(page, networks[i].name);
-        xtouch_portal_addf(page, " (%d%%)</option>\n", networks[i].signal);
-        shown++;
-    }
+        for (int i = 0; i < networkCount && i < XTOUCH_PORTAL_NETWORKS_MAX; i++)
+        {
+            xtouch_portal_add(page, "<label class=\"choice\"><input type=\"radio\" value=\"");
+            xtouch_portal_add_escaped(page, networks[i].name);
+            xtouch_portal_add(page, "\"><span>");
+            xtouch_portal_add_escaped(page, networks[i].name);
+            xtouch_portal_addf(page, "</span><span class=\"signal\">%d%%</span></label>\n", networks[i].signal);
+        }
 
-    xtouch_portal_add(page, "</select></label>\n");
-
-    if (shown > 0)
-    {
         xtouch_portal_add(page,
                           "<p class=\"note\">Choosing a network puts its name in the field above. A "
                           "network that is not in the list can be typed there.</p>\n");
     }
+
+    xtouch_portal_add(page, "</div>\n</div>\n");
+    xtouch_portal_add(page, "<p><a class=\"again\" href=\"/scan\">Look for the networks again</a></p>\n");
 }
 
 // The printers of the account of the user.
@@ -400,33 +427,35 @@ static void xtouch_portal_printers(XTouchPortalPage *page,
         return;
     }
 
-    xtouch_portal_add(page, "<label>The printer of the account<select name=\"");
-    xtouch_portal_add(page, XTOUCH_FORM_CLOUD_PRINTER);
-    xtouch_portal_add(page, "\">\n");
+    xtouch_portal_add(page, "<div class=\"field\">\n"
+                            "<span class=\"caption\">The printer of the account</span>\n"
+                            "<div class=\"choices\">\n");
 
     for (int i = 0; i < printerCount && i < XTOUCH_PORTAL_PRINTERS_MAX; i++)
     {
         bool selected = (pairedId != NULL && pairedId[0] != '\0' &&
                          strcmp(printers[i].id, pairedId) == 0);
 
-        xtouch_portal_add(page, "<option value=\"");
+        xtouch_portal_add(page, "<label class=\"choice\"><input type=\"radio\" name=\"");
+        xtouch_portal_add(page, XTOUCH_FORM_CLOUD_PRINTER);
+        xtouch_portal_add(page, "\" value=\"");
         xtouch_portal_add_escaped(page, printers[i].id);
         xtouch_portal_add(page, "\"");
 
         if (selected)
         {
-            xtouch_portal_add(page, " selected");
+            xtouch_portal_add(page, " checked");
         }
 
-        xtouch_portal_add(page, ">");
+        xtouch_portal_add(page, "><span>");
         xtouch_portal_add_escaped(page, printers[i].name);
         xtouch_portal_add(page, " (");
         xtouch_portal_add_escaped(page, printers[i].model);
-        xtouch_portal_add(page, ")</option>\n");
+        xtouch_portal_add(page, ")</span></label>\n");
     }
 
+    xtouch_portal_add(page, "</div>\n</div>\n");
     xtouch_portal_add(page,
-                      "</select></label>\n"
                       "<p class=\"note\">The device watches this printer. The filaments of the account "
                       "are offered in the material picker of the device.</p>\n");
 }
@@ -508,18 +537,20 @@ static void xtouch_portal_scripts(XTouchPortalPage *page)
                       "var l=document.getElementById('wifiList');\n"
                       "var f=document.getElementById('ssid');\n"
                       "if(s&&l&&f){\n"
-                      "var all=[];\n"
-                      "for(var i=0;i<l.options.length;i++){all.push([l.options[i].value,l.options[i].text]);}\n"
+                      "var rows=l.querySelectorAll('.choice');\n"
                       "s.oninput=function(){\n"
                       "var q=s.value.toLowerCase();\n"
-                      "while(l.firstChild){l.removeChild(l.firstChild);}\n"
-                      "for(var i=0;i<all.length;i++){\n"
-                      "if(all[i][1].toLowerCase().indexOf(q)<0){continue;}\n"
-                      "var o=document.createElement('option');\n"
-                      "o.value=all[i][0];o.text=all[i][1];l.appendChild(o);\n"
+                      "for(var i=0;i<rows.length;i++){\n"
+                      "var name=rows[i].querySelector('input').value.toLowerCase();\n"
+                      "rows[i].style.display=(name.indexOf(q)<0)?'none':'';\n"
                       "}\n"
                       "};\n"
-                      "l.onchange=function(){f.value=l.value;};\n"
+                      "for(var i=0;i<rows.length;i++){\n"
+                      "(function(row){\n"
+                      "var pick=row.querySelector('input');\n"
+                      "row.onclick=function(){pick.checked=true;f.value=pick.value;};\n"
+                      "})(rows[i]);\n"
+                      "}\n"
                       "}\n"
                       // The printer read from a picture.
                       "var pick=document.getElementById('photo');\n"
@@ -630,12 +661,16 @@ static size_t xtouch_portal_page(char *out, size_t outLen,
     xtouch_portal_add_escaped(&page, deviceName);
     xtouch_portal_add(&page, "</p>\n");
 
-    xtouch_portal_add(&page, "<div class=\"card\">\n");
-
+    // The way in is only told when the phone has to join the network of the
+    // device first.
+    //
+    // When the device is on the network of the user, the phone is most
+    // likely on it too, and the page does not have to tell anybody what to
+    // do: the address is on the screen of the device and the phone opens
+    // it. Instructions that the user does not need are only noise.
     if (password != NULL && password[0] != '\0')
     {
-        // The device has no network of the user: the phone has to join the
-        // network of the device first.
+        xtouch_portal_add(&page, "<div class=\"card\">\n");
         xtouch_portal_add(&page, "<p><b>1.</b> Join the network <code>");
         xtouch_portal_add_escaped(&page, network);
         xtouch_portal_add(&page, "</code> with the password <code>");
@@ -644,23 +679,11 @@ static size_t xtouch_portal_page(char *out, size_t outLen,
         xtouch_portal_add(&page, "<p><b>2.</b> Open <code>");
         xtouch_portal_add_escaped(&page, url);
         xtouch_portal_add(&page, "</code> in the browser.</p>\n");
+        xtouch_portal_add(&page,
+                          "<p class=\"note\">The certificate of the device is new, so the browser asks "
+                          "whether to trust it. That is expected.</p>\n"
+                          "</div>\n");
     }
-    else
-    {
-        // The device is on the network of the user: the portal is on the
-        // address of the device there.
-        xtouch_portal_add(&page, "<p><b>1.</b> The device is on the network <code>");
-        xtouch_portal_add_escaped(&page, network);
-        xtouch_portal_add(&page, "</code>.</p>\n");
-        xtouch_portal_add(&page, "<p><b>2.</b> Open <code>");
-        xtouch_portal_add_escaped(&page, url);
-        xtouch_portal_add(&page, "</code> in the browser of the phone.</p>\n");
-    }
-
-    xtouch_portal_add(&page,
-                      "<p class=\"note\">The certificate of the device is new, so the browser asks "
-                      "whether to trust it. That is expected.</p>\n"
-                      "</div>\n");
 
     xtouch_portal_steps(&page);
 
@@ -700,9 +723,9 @@ static size_t xtouch_portal_page(char *out, size_t outLen,
     // The third step: where the status comes from.
     xtouch_portal_add(&page, "<div class=\"card step\">\n<h2>3. Where the status comes from</h2>\n");
 
-    xtouch_portal_add(&page, "<label>Source of the status<select name=\"");
-    xtouch_portal_add(&page, XTOUCH_FORM_DATA_SOURCE);
-    xtouch_portal_add(&page, "\">\n");
+    xtouch_portal_add(&page, "<div class=\"field\">\n"
+                              "<span class=\"caption\">Source of the status</span>\n"
+                              "<div class=\"choices\">\n");
 
     struct
     {
@@ -718,22 +741,24 @@ static size_t xtouch_portal_page(char *out, size_t outLen,
 
     for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++)
     {
-        xtouch_portal_add(&page, "<option value=\"");
+        xtouch_portal_add(&page, "<label class=\"choice\"><input type=\"radio\" name=\"");
+        xtouch_portal_add(&page, XTOUCH_FORM_DATA_SOURCE);
+        xtouch_portal_add(&page, "\" value=\"");
         xtouch_portal_add(&page, sources[i].value);
         xtouch_portal_add(&page, "\"");
 
         if (strcmp(fields.dataSource, sources[i].value) == 0 ||
             (fields.dataSource[0] == '\0' && strcmp(sources[i].value, XTOUCH_SOURCE_PRINTER) == 0))
         {
-            xtouch_portal_add(&page, " selected");
+            xtouch_portal_add(&page, " checked");
         }
 
-        xtouch_portal_add(&page, ">");
+        xtouch_portal_add(&page, "><span>");
         xtouch_portal_add(&page, sources[i].label);
-        xtouch_portal_add(&page, "</option>\n");
+        xtouch_portal_add(&page, "</span></label>\n");
     }
 
-    xtouch_portal_add(&page, "</select></label>\n");
+    xtouch_portal_add(&page, "</div>\n</div>\n");
 
     xtouch_portal_field(&page, "Address of BambuBuddy", "bambuddyUrl", XTOUCH_FORM_BAMBUDDY_URL,
                         fields.bambuddyUrl, "text", "For instance http://bambuddy.local:8000");
@@ -759,13 +784,20 @@ static size_t xtouch_portal_page(char *out, size_t outLen,
                       "<p class=\"note\">With an account the device finds the printers of the account "
                       "and the filaments of the account. The device asks for the account by itself.</p>\n");
 
-    xtouch_portal_add(&page, "<label>Region<select name=\"");
+    xtouch_portal_add(&page, "<div class=\"field\">\n"
+                              "<span class=\"caption\">Region</span>\n"
+                              "<div class=\"choices\">\n"
+                              "<label class=\"choice\"><input type=\"radio\" name=\"");
     xtouch_portal_add(&page, XTOUCH_FORM_CLOUD_REGION);
-    xtouch_portal_add(&page, "\">\n<option value=\"world\"");
-    xtouch_portal_add(&page, strcmp(fields.cloudRegion, "china") == 0 ? "" : " selected");
-    xtouch_portal_add(&page, ">World</option>\n<option value=\"china\"");
-    xtouch_portal_add(&page, strcmp(fields.cloudRegion, "china") == 0 ? " selected" : "");
-    xtouch_portal_add(&page, ">China</option>\n</select></label>\n");
+    xtouch_portal_add(&page, "\" value=\"world\"");
+    xtouch_portal_add(&page, strcmp(fields.cloudRegion, "china") == 0 ? "" : " checked");
+    xtouch_portal_add(&page, "><span>World</span></label>\n"
+                              "<label class=\"choice\"><input type=\"radio\" name=\"");
+    xtouch_portal_add(&page, XTOUCH_FORM_CLOUD_REGION);
+    xtouch_portal_add(&page, "\" value=\"china\"");
+    xtouch_portal_add(&page, strcmp(fields.cloudRegion, "china") == 0 ? " checked" : "");
+    xtouch_portal_add(&page, "><span>China</span></label>\n"
+                              "</div>\n</div>\n");
 
     xtouch_portal_field(&page, "Email of the account", "cloudEmail", XTOUCH_FORM_CLOUD_EMAIL,
                         fields.cloudEmail, "text", NULL);

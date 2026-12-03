@@ -17,6 +17,7 @@
 #include <freertos/task.h>
 #include <freertos/semphr.h>
 #include <new>
+#include <sys/socket.h>
 
 #include "xtouch/provisioning.h"
 #include "xtouch/provision_net.hpp"
@@ -62,7 +63,17 @@
 #define XTOUCH_PROVISION_REQUEST_MAX 2048
 
 // How long the portal waits for the browser to say something.
+//
+// The browser is on the network of the user: the handshake takes a couple of
+// seconds because the device has to make a lot of maths for it, and a
+// browser that went away must not hold the portal for ever.
 #define XTOUCH_PROVISION_TIMEOUT 8000
+
+// The time the socket of the browser gets.
+//
+// The socket is given a time of its own, so a write to a browser that went
+// away does not wait for ever.
+#define XTOUCH_PROVISION_SOCKET_TIMEOUT 3
 
 static XTouchProvisionState provisionState = XTOUCH_PROVISION_IDLE;
 static char provisionMessage[96] = "";
@@ -79,6 +90,30 @@ static char provisionUrl[48] = "";
 static char provisionNetwork[XTOUCH_AP_SSID_MAX + 1] = "";
 static bool provisionOnNetwork = false;
 
+// The lock of the state of the portal.
+//
+// The task of the portal writes the address and the name of the network,
+// and the screen of the device reads them. The lock keeps the two apart.
+static SemaphoreHandle_t provisionStateMutex = NULL;
+
+// Takes the lock of the state of the portal.
+static void provision_state_lock(void)
+{
+    if (provisionStateMutex != NULL)
+    {
+        xSemaphoreTake(provisionStateMutex, portMAX_DELAY);
+    }
+}
+
+// Gives the lock of the state of the portal back.
+static void provision_state_unlock(void)
+{
+    if (provisionStateMutex != NULL)
+    {
+        xSemaphoreGive(provisionStateMutex);
+    }
+}
+
 static volatile bool provisionRunning = false;
 static volatile bool provisionSaved = false;
 
@@ -94,8 +129,20 @@ static int provisionNetworkCount = 0;
 // writes it while the portal reads it.
 static SemaphoreHandle_t provisionNetworksMutex = NULL;
 
-// How long the device waits between two looks for the networks.
-#define XTOUCH_PROVISION_SCAN_INTERVAL 15000
+// The scan of the networks.
+//
+// The device scans when it starts and when the user asks for it. The radio
+// cannot receive anything while it is scanning, so a scan that happens all
+// the time keeps the page of the portal from opening.
+static volatile bool provisionScanWanted = false;
+static volatile bool provisionScanRunning = false;
+
+// The number of scans that are done, so a caller can wait for the one it
+// asked for.
+static volatile uint32_t provisionScanCount = 0;
+
+// How long the device waits for a scan that was asked for.
+#define XTOUCH_PROVISION_SCAN_TIMEOUT 8000
 
 static TaskHandle_t provisionTask = NULL;
 
@@ -328,6 +375,14 @@ static bool provision_write_response(XTouchTlsSession *session, int code,
 
     while (written < headerLen)
     {
+        // The time is up: the browser is not reading, so the connection is
+        // given up. Without this the portal waits for a browser that went
+        // away, and nobody can open the page any more.
+        if ((int32_t)(millis() - deadline) >= 0)
+        {
+            return false;
+        }
+
         int step = xtouch_tls_write(session, (const unsigned char *)header + written, headerLen - written);
 
         if (step == MBEDTLS_ERR_SSL_WANT_READ || step == MBEDTLS_ERR_SSL_WANT_WRITE)
@@ -348,6 +403,11 @@ static bool provision_write_response(XTouchTlsSession *session, int code,
 
     while (written < bodyLen)
     {
+        if ((int32_t)(millis() - deadline) >= 0)
+        {
+            return false;
+        }
+
         int step = xtouch_tls_write(session, (const unsigned char *)body + written, bodyLen - written);
 
         if (step == MBEDTLS_ERR_SSL_WANT_READ || step == MBEDTLS_ERR_SSL_WANT_WRITE)
@@ -706,40 +766,109 @@ static int provision_networks_collect(void)
 // The task that looks for the networks around the device.
 //
 // The scan takes a few seconds: the radio has to be on every channel of the
-// band. The task keeps the portal free, so the page of the portal is served
-// while the device is looking around.
+// band, and it cannot receive anything while it is there. A device that
+// scans every few seconds is deaf every few seconds, and the page of the
+// portal does not open when the phone tries in the wrong moment.
+//
+// So the device scans when it starts and when the user asks for it. The
+// list of the networks does not change from one minute to the next, and the
+// user can ask for a new one with the button on the page.
 static void provision_networks_task(void *parameter)
 {
     (void)parameter;
 
     while (provisionRunning)
     {
-        // The first scan is done right away: the page of the portal should
-        // offer the networks as soon as it is opened.
+        if (!provisionScanWanted)
+        {
+            vTaskDelay(200 / portTICK_PERIOD_MS);
+            continue;
+        }
+
+        provisionScanWanted = false;
+        provisionScanRunning = true;
+
         provision_networks_collect();
+
+        provisionScanRunning = false;
+        provisionScanCount++;
 
         if (!provisionRunning)
         {
             break;
         }
-
-        vTaskDelay(XTOUCH_PROVISION_SCAN_INTERVAL / portTICK_PERIOD_MS);
     }
 
     vTaskDelete(NULL);
 }
 
+// Waits for the list of the networks to be ready.
+//
+// The page is served with the list that is there. When the user asks for a
+// new list, the page waits for the scan that was asked for, so the list on
+// the page is the new one.
+static void provision_scan_wait(void)
+{
+    uint32_t deadline = millis() + (XTOUCH_PROVISION_SCAN_TIMEOUT + 2000);
+
+    while (provisionScanRunning && (int32_t)(millis() - deadline) < 0)
+    {
+        vTaskDelay(50 / portTICK_PERIOD_MS);
+    }
+}
+
+// Asks for the networks around the device to be looked for, and waits for
+// the list that comes with it.
+static void provision_scan_ask(void)
+{
+    uint32_t count = provisionScanCount;
+
+    provisionScanWanted = true;
+
+    uint32_t deadline = millis() + (XTOUCH_PROVISION_SCAN_TIMEOUT + 2000);
+
+    while (provisionScanCount == count && (int32_t)(millis() - deadline) < 0)
+    {
+        vTaskDelay(50 / portTICK_PERIOD_MS);
+    }
+}
+
+// Waits for the first look for the networks, so the page has a list of them
+// when it is opened.
+static void provision_scan_wait_first(void)
+{
+    uint32_t deadline = millis() + (XTOUCH_PROVISION_SCAN_TIMEOUT + 2000);
+
+    while (provisionScanCount == 0 && (int32_t)(millis() - deadline) < 0)
+    {
+        vTaskDelay(50 / portTICK_PERIOD_MS);
+    }
+}
+
 // Serves one request of the browser.
 static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
 {
+    // The socket gets a time of its own.
+    //
+    // A browser that goes away in the middle of the page leaves a socket
+    // that is not read any more. Without a time on the socket, the write of
+    // the page waits for it for ever and the portal is closed for everybody.
+    client.setTimeout(XTOUCH_PROVISION_SOCKET_TIMEOUT);
+
     XTouchTlsTransport transport;
     transport.read = provision_client_read;
     transport.write = provision_client_write;
     transport.context = &client;
 
-    if (xtouch_tls_begin(&context->session, context->certificate, context->privateKey, transport) != 0)
+    // The server side of the portal is already there: the certificate of
+    // the device and its key were read out of the memory of the chip when
+    // the portal started. Only the connection of this browser is new, and
+    // it is given back when the browser is gone.
+    int started = xtouch_tls_connect(&context->session, transport);
+
+    if (started != 0)
     {
-        ConsoleError.println(F("[XTouch][Provision] The secure connection could not be prepared"));
+        ConsoleError.printf("[XTouch][Provision] The secure connection could not be started: %d\n", started);
         return;
     }
 
@@ -757,8 +886,8 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
 
         if (result != MBEDTLS_ERR_SSL_WANT_READ && result != MBEDTLS_ERR_SSL_WANT_WRITE)
         {
-            ConsoleError.println(F("[XTouch][Provision] The secure connection failed"));
-            xtouch_tls_end(&context->session);
+            ConsoleError.printf("[XTouch][Provision] The secure connection failed: %d\n", result);
+            xtouch_tls_disconnect(&context->session);
             return;
         }
 
@@ -767,16 +896,19 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
 
     if (result != 0)
     {
-        xtouch_tls_end(&context->session);
+        ConsoleError.println(F("[XTouch][Provision] The secure connection was not made in time"));
+        xtouch_tls_disconnect(&context->session);
         return;
     }
+
+    ConsoleInfo.println(F("[XTouch][Provision] The browser is there"));
 
     char request[XTOUCH_PROVISION_REQUEST_MAX];
     size_t requestLen = 0;
 
     if (!provision_read_request(&context->session, request, sizeof(request), &requestLen))
     {
-        xtouch_tls_end(&context->session);
+        xtouch_tls_disconnect(&context->session);
         return;
     }
 
@@ -786,15 +918,30 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
     if (parse != XTOUCH_HTTP_READY)
     {
         provision_write_response(&context->session, 400, "text/plain", "Bad request", 11);
-        xtouch_tls_end(&context->session);
+        xtouch_tls_disconnect(&context->session);
         return;
     }
 
     const char *body = request + parsed.headerLen;
     size_t bodyLen = parsed.bodyLen;
 
-    if (parsed.method == XTOUCH_HTTP_GET && strcmp(parsed.path, "/") == 0)
+    if (parsed.method == XTOUCH_HTTP_GET &&
+        (strcmp(parsed.path, "/") == 0 || strcmp(parsed.path, "/scan") == 0))
     {
+        if (strcmp(parsed.path, "/scan") == 0)
+        {
+            // The user asks for the networks around the device to be looked
+            // for again. The radio cannot receive anything while it is
+            // looking, so the page waits for the list.
+            provision_scan_ask();
+        }
+        else
+        {
+            // The first look is waited for, so the page has a list of the
+            // networks when it is opened.
+            provision_scan_wait_first();
+        }
+
         XTouchFormFields current;
         provision_current_fields(current);
 
@@ -807,7 +954,15 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
         // phone has to join that network first. When the device is on the
         // network of the user, the phone is most likely on it too, and the
         // password is not shown at all.
-        const char *password = provisionOnNetwork ? "" : provisionPassword;
+        const char *password = xtouch_provision_on_network() ? "" : provisionPassword;
+
+        // The address of the portal and the name of the network the device
+        // is on.
+        char url[48] = "";
+        char network[XTOUCH_AP_SSID_MAX + 1] = "";
+
+        xtouch_provision_url(url, sizeof(url));
+        xtouch_provision_network(network, sizeof(network));
 
         // The list of the networks is read while the lock is held, so the
         // page never shows half of a list.
@@ -817,8 +972,8 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
         }
 
         size_t pageLen = xtouch_portal_page(context->page, sizeof(context->page),
-                                            provisionSsid, xtouch_provision_network(), password,
-                                            xtouch_provision_url(), &current,
+                                            provisionSsid, network, password,
+                                            url, &current,
                                             printers, printerCount, xtouch_cloud_paired_id(),
                                             provisionNetworks, provisionNetworkCount);
 
@@ -939,7 +1094,31 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
         provision_write_response(&context->session, 404, "text/plain", "Not found", 9);
     }
 
-    xtouch_tls_end(&context->session);
+    xtouch_tls_disconnect(&context->session);
+}
+
+// True when the browser has gone away.
+//
+// The network stack of the device cannot tell an empty socket from a closed
+// one: both of them have nothing to read. The socket itself can: a read
+// that gives zero bytes while there is nothing to read is the end of the
+// connection.
+//
+// Without this the portal waits for a browser that went away, and nobody
+// can open the page any more.
+static bool provision_client_gone(WiFiClient *client)
+{
+    int fd = client->fd();
+
+    if (fd < 0)
+    {
+        return true;
+    }
+
+    uint8_t dummy;
+    int got = recv(fd, &dummy, 1, MSG_DONTWAIT | MSG_PEEK);
+
+    return (got == 0);
 }
 
 // Reads from the socket of the browser.
@@ -949,6 +1128,12 @@ static int provision_client_read(void *context, unsigned char *buffer, size_t le
 
     if (client->available() == 0)
     {
+        if (provision_client_gone(client))
+        {
+            ConsoleError.println(F("[XTouch][Provision] The browser went away before the page was open"));
+            return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+        }
+
         return MBEDTLS_ERR_SSL_WANT_READ;
     }
 
@@ -956,6 +1141,7 @@ static int provision_client_read(void *context, unsigned char *buffer, size_t le
 
     if (got < 0)
     {
+        ConsoleError.println(F("[XTouch][Provision] The browser could not be read"));
         return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
     }
 
@@ -974,6 +1160,44 @@ static int provision_client_write(void *context, const unsigned char *buffer, si
     }
 
     return (int)sent;
+}
+
+// Works out the network the device is on.
+//
+// The screen of the setup is drawn as soon as the portal starts, so the
+// state of the network has to be known before the task of the portal runs:
+// the code on the screen is the address of the page when the device is on
+// the network of the user, and the code that joins the network of the
+// device when it is not.
+//
+// The radio already knows, so this does not have to wait for anything.
+static void provision_read_network_state(void)
+{
+    bool onNetwork = (WiFi.status() == WL_CONNECTED);
+
+    char url[48] = "";
+    char network[XTOUCH_AP_SSID_MAX + 1] = "";
+
+    if (onNetwork)
+    {
+        String address = WiFi.localIP().toString();
+        snprintf(url, sizeof(url), "https://%s/", address.c_str());
+
+        String name = WiFi.SSID();
+        snprintf(network, sizeof(network), "%s", name.c_str());
+    }
+    else
+    {
+        snprintf(network, sizeof(network), "%s", provisionSsid);
+    }
+
+    provision_state_lock();
+
+    provisionOnNetwork = onNetwork;
+    snprintf(provisionUrl, sizeof(provisionUrl), "%s", url);
+    snprintf(provisionNetwork, sizeof(provisionNetwork), "%s", network);
+
+    provision_state_unlock();
 }
 
 // The task of the portal.
@@ -1002,6 +1226,24 @@ static void provision_task(void *parameter)
     {
         delete context;
         provision_set_state(XTOUCH_PROVISION_FAILED, "The certificate could not be made.");
+        vTaskDelete(NULL);
+        return;
+    }
+
+    // The server side of the portal is made once, here.
+    //
+    // The certificate of the device and its key are read out of the memory
+    // of the chip and the maths of the key is a lot of work for a small
+    // chip. Every browser that comes uses the same server side, so the
+    // page opens fast and the memory of the portal stays the same.
+    int prepared = xtouch_tls_server(&context->session, context->certificate, context->privateKey);
+
+    if (prepared != 0)
+    {
+        ConsoleError.printf("[XTouch][Provision] The secure connection could not be prepared: %d\n", prepared);
+        xtouch_tls_end(&context->session);
+        delete context;
+        provision_set_state(XTOUCH_PROVISION_FAILED, "The secure connection could not be prepared.");
         vTaskDelete(NULL);
         return;
     }
@@ -1043,29 +1285,23 @@ static void provision_task(void *parameter)
     // The device is on the network of the user when it was set up already.
     // The portal is then on the address of the device there, and the phone
     // does not have to join the network of the device first.
-    provisionOnNetwork = (WiFi.status() == WL_CONNECTED);
-
-    if (provisionOnNetwork)
-    {
-        String address = WiFi.localIP().toString();
-        snprintf(provisionUrl, sizeof(provisionUrl), "https://%s/", address.c_str());
-
-        String network = WiFi.SSID();
-        snprintf(provisionNetwork, sizeof(provisionNetwork), "%s", network.c_str());
-    }
-    else
-    {
-        provisionUrl[0] = '\0';
-        snprintf(provisionNetwork, sizeof(provisionNetwork), "%s", provisionSsid);
-    }
+    //
+    // The state is worked out again here, because the device can reach the
+    // network of the user between the start of the portal and this moment.
+    provision_read_network_state();
 
     provisionRunning = true;
     provision_set_state(XTOUCH_PROVISION_RUNNING, NULL);
 
-    ConsoleInfo.print(F("[XTouch][Provision] The portal is ready at "));
-    ConsoleInfo.println(xtouch_provision_url());
+    {
+        char url[48] = "";
+        xtouch_provision_url(url, sizeof(url));
 
-    if (provisionOnNetwork)
+        ConsoleInfo.print(F("[XTouch][Provision] The portal is ready at "));
+        ConsoleInfo.println(url);
+    }
+
+    if (xtouch_provision_on_network())
     {
         ConsoleInfo.print(F("[XTouch][Provision] The portal is also on the network of the device: "));
         ConsoleInfo.println(XTOUCH_PORTAL_URL);
@@ -1079,10 +1315,16 @@ static void provision_task(void *parameter)
     }
 
     // The networks around the device are looked for while the portal waits,
-    // so the page can offer them without a delay.
+    // so the page can offer them without a delay. The device does not look
+    // again and again: the radio cannot receive anything while it is
+    // looking, and the page would not open in the wrong moment.
     if (xTaskCreate(provision_networks_task, "provision_networks", 4096, NULL, 1, NULL) != pdPASS)
     {
         ConsoleError.println(F("[XTouch][Provision] The networks cannot be looked for"));
+    }
+    else
+    {
+        provisionScanWanted = true;
     }
 
     while (provisionRunning)
@@ -1091,18 +1333,58 @@ static void provision_task(void *parameter)
 
         if (!client)
         {
-            vTaskDelay(20 / portTICK_PERIOD_MS);
+            // The network of the device can change while the portal waits:
+            // the address of the portal and the name of the network have to
+            // follow it.
+            provision_read_network_state();
+
+            static uint32_t lastBeat = 0;
+
+            if ((int32_t)(millis() - lastBeat) > 0)
+            {
+                lastBeat = millis() + 10000;
+                ConsoleInfo.printf("[XTouch][Provision] The portal waits, %d bytes of memory left\n",
+                                   (int)ESP.getFreeHeap());
+            }
+
+            vTaskDelay(200 / portTICK_PERIOD_MS);
             continue;
         }
 
+        ConsoleInfo.println(F("[XTouch][Provision] A browser came"));
+
         provision_serve(context, client);
+
+        // The socket is emptied before it is closed.
+        //
+        // A socket that is closed with something in it sends a reset to
+        // the browser, and the browser sees an error instead of the page
+        // it asked for.
+        uint8_t scratch[64];
+
+        while (client.available() > 0)
+        {
+            if (client.read(scratch, sizeof(scratch)) <= 0)
+            {
+                break;
+            }
+        }
+
         client.stop();
+
+        // The memory of the portal has to stay the same, however many
+        // browsers come: a leak here would close the page for good.
+        ConsoleInfo.printf("[XTouch][Provision] The browser is gone, %d bytes of memory left\n",
+                           (int)ESP.getFreeHeap());
     }
 
     server->stop();
     delete server;
 
     WiFi.softAPdisconnect(true);
+
+    xtouch_tls_end(&context->session);
+
     delete context;
 
     provision_set_state(XTOUCH_PROVISION_IDLE, NULL);
@@ -1153,31 +1435,61 @@ const char *xtouch_provision_password(void)
     return provisionPassword;
 }
 
-const char *xtouch_provision_url(void)
+bool xtouch_provision_url(char *out, size_t len)
 {
+    if (out == NULL || len == 0)
+    {
+        return false;
+    }
+
+    provision_state_lock();
+
     if (provisionUrl[0] != '\0')
     {
-        return provisionUrl;
+        snprintf(out, len, "%s", provisionUrl);
+    }
+    else
+    {
+        // The device has no network of the user: the portal is on the
+        // network of the device itself.
+        snprintf(out, len, "%s", XTOUCH_PORTAL_URL);
     }
 
-    // The device has no network of the user: the portal is on the network of
-    // the device itself.
-    return XTOUCH_PORTAL_URL;
+    provision_state_unlock();
+
+    return true;
 }
 
-const char *xtouch_provision_network(void)
+bool xtouch_provision_network(char *out, size_t len)
 {
-    if (provisionNetwork[0] != '\0')
+    if (out == NULL || len == 0)
     {
-        return provisionNetwork;
+        return false;
     }
 
-    return provisionSsid;
+    provision_state_lock();
+
+    if (provisionNetwork[0] != '\0')
+    {
+        snprintf(out, len, "%s", provisionNetwork);
+    }
+    else
+    {
+        snprintf(out, len, "%s", provisionSsid);
+    }
+
+    provision_state_unlock();
+
+    return true;
 }
 
 bool xtouch_provision_on_network(void)
 {
-    return provisionOnNetwork;
+    provision_state_lock();
+    bool onNetwork = provisionOnNetwork;
+    provision_state_unlock();
+
+    return onNetwork;
 }
 
 bool xtouch_provision_start(void)
@@ -1195,6 +1507,26 @@ bool xtouch_provision_start(void)
 
     provisionSaved = false;
     provision_set_state(XTOUCH_PROVISION_STARTING, NULL);
+
+    // The lock of the state of the portal is made before the state is
+    // written, so the screen of the device can read it from the start.
+    if (provisionStateMutex == NULL)
+    {
+        provisionStateMutex = xSemaphoreCreateMutex();
+    }
+
+    // The screen of the setup is drawn right after this, so the network of
+    // the device has to be known now. The task of the portal works it out
+    // again, but the screen cannot wait for a task.
+    provision_read_network_state();
+
+    ConsoleInfo.print(F("[XTouch][Provision] The screen of the setup shows the page "));
+
+    {
+        char url[48] = "";
+        xtouch_provision_url(url, sizeof(url));
+        ConsoleInfo.println(url);
+    }
 
     if (provisionTask != NULL)
     {
@@ -1226,6 +1558,44 @@ void xtouch_provision_stop(void)
 XTouchProvisionState xtouch_provision_state(void)
 {
     return provisionState;
+}
+
+// The state of the task of the portal.
+//
+// It is a way to see what the portal is doing when the page does not
+// open: the state tells whether the task is waiting, running or gone.
+const char *xtouch_provision_task_state(void)
+{
+    static const char *state = "the portal is not there";
+
+    if (provisionTask == NULL)
+    {
+        return state;
+    }
+
+    switch (eTaskGetState(provisionTask))
+    {
+    case eRunning:
+        state = "running";
+        break;
+    case eReady:
+        state = "ready";
+        break;
+    case eBlocked:
+        state = "waiting";
+        break;
+    case eSuspended:
+        state = "held";
+        break;
+    case eDeleted:
+        state = "gone";
+        break;
+    default:
+        state = "unknown";
+        break;
+    }
+
+    return state;
 }
 
 const char *xtouch_provision_message(void)

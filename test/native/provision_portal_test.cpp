@@ -140,15 +140,16 @@ static void test_the_sources_of_the_status(void)
                                          NULL, 0, NULL, NULL, 0);
     check(written > 0, "the page with the source of the status is built");
 
-    // Every source is offered.
-    check(strstr(page, "<option value=\"printer\"") != NULL, "the printer itself is a source");
-    check(strstr(page, "<option value=\"bambuddy\"") != NULL, "BambuBuddy over MQTT is a source");
-    check(strstr(page, "<option value=\"bambuddyRest\"") != NULL, "BambuBuddy over its web address is a source");
-    check(strstr(page, "<option value=\"ha\"") != NULL, "Home Assistant is a source");
-    check(strstr(page, "<option value=\"cloud\"") != NULL, "the Bambu Cloud is a source");
+    // Every source is offered, every one on its own line with the mark
+    // that picks it.
+    check(strstr(page, "name=\"dataSource\" value=\"printer\"") != NULL, "the printer itself is a source");
+    check(strstr(page, "name=\"dataSource\" value=\"bambuddy\"") != NULL, "BambuBuddy over MQTT is a source");
+    check(strstr(page, "name=\"dataSource\" value=\"bambuddyRest\"") != NULL, "BambuBuddy over its web address is a source");
+    check(strstr(page, "name=\"dataSource\" value=\"ha\"") != NULL, "Home Assistant is a source");
+    check(strstr(page, "name=\"dataSource\" value=\"cloud\"") != NULL, "the Bambu Cloud is a source");
 
     // The source the device knows is the one that is chosen.
-    check(strstr(page, "<option value=\"ha\" selected>") != NULL,
+    check(strstr(page, "name=\"dataSource\" value=\"ha\" checked") != NULL,
           "the source of the device is chosen in the list");
 
     // The fields of the sources are on the page.
@@ -222,9 +223,9 @@ static void test_the_size_of_the_page(void)
     printf("  the biggest page is %d bytes of the %d bytes of the buffer\n",
            (int)written, (int)XTOUCH_PORTAL_PAGE_MAX);
 
-    // The buffer of the device is 14 KB: the page has to be smaller than
+    // The buffer of the device is 18 KB: the page has to be smaller than
     // that, with room to spare.
-    check(XTOUCH_PORTAL_PAGE_MAX == 14 * 1024, "the buffer of the page is 14 KB");
+    check(XTOUCH_PORTAL_PAGE_MAX == 18 * 1024, "the buffer of the page is 18 KB");
     check(written < XTOUCH_PORTAL_PAGE_MAX - 512, "the page has room to grow in the buffer");
 }
 
@@ -248,7 +249,7 @@ static void test_the_values_the_device_knows(void)
 
     // The region is chosen in a list, so the region of the device is the
     // one that is chosen.
-    check(strstr(page, "<option value=\"china\" selected>") != NULL,
+    check(strstr(page, "name=\"cloudRegion\" value=\"china\" checked") != NULL,
           "the region of the device is chosen in the list");
 
     // The password of the account is never shown. An empty field keeps the
@@ -306,8 +307,8 @@ static void test_the_printers_of_the_account(void)
     check(written > 0, "the page with the printers is built");
 
     check(strstr(page, "name=\"cloudPrinter\"") != NULL, "the form asks for the printer");
-    check(strstr(page, "<option value=\"01P00A000000001\"") != NULL, "the first printer is offered");
-    check(strstr(page, "<option value=\"01P00A000000002\" selected>") != NULL,
+    check(strstr(page, "name=\"cloudPrinter\" value=\"01P00A000000001\"") != NULL, "the first printer is offered");
+    check(strstr(page, "name=\"cloudPrinter\" value=\"01P00A000000002\" checked") != NULL,
           "the printer the device watches is chosen");
 
     // The way out of the cloud: the user can forget the printer.
@@ -358,12 +359,15 @@ static void test_the_networks_around_the_device(void)
     // The search and the list.
     check(strstr(page, "id=\"wifiSearch\"") != NULL, "the page has a search");
     check(strstr(page, "id=\"wifiList\"") != NULL, "the page has a list of the networks");
-    check(strstr(page, "<select id=\"wifiList\">") != NULL, "the list is a list");
+    check(strstr(page, "<div class=\"choices\" id=\"wifiList\">") != NULL, "the list is a list");
 
-    // The networks of the device are in the list.
-    check(strstr(page, "<option value=\"Home\">Home (72%)</option>") != NULL,
+    // The networks of the device are in the list, every one on its own line
+    // with the mark that picks it.
+    check(strstr(page, "type=\"radio\" value=\"Home\"") != NULL,
           "the network is in the list with the strength of its signal");
-    check(strstr(page, "<option value=\"Open Guest\">Open Guest (15%)</option>") != NULL,
+    check(strstr(page, "<span>Home</span><span class=\"signal\">72%</span>") != NULL,
+          "the strength of the signal is shown with the network");
+    check(strstr(page, "type=\"radio\" value=\"Open Guest\"") != NULL,
           "the second network is in the list");
 
     // The name of a network is put in the page, so it has to be escaped.
@@ -385,7 +389,7 @@ static void test_the_networks_around_the_device(void)
     written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5",
                                  "ABCD2345", "https://192.168.4.1/", NULL, NULL, 0, NULL, NULL, 0);
     check(written > 0, "the page without networks is built");
-    check(strstr(page, "<select id=\"wifiList\">") == NULL, "there is no empty list of networks");
+    check(strstr(page, "type=\"radio\" value=\"Home\"") == NULL, "there is no empty list of networks");
     check(strstr(page, "No network was found") != NULL, "the page says that there is no network yet");
 }
 

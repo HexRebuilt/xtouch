@@ -371,14 +371,26 @@ const char *xtouch_provision_password(void)
     return harnessProvisionPassword;
 }
 
-const char *xtouch_provision_url(void)
+bool xtouch_provision_url(char *out, size_t len)
 {
-    return harnessProvisionUrl;
+    if (out == NULL || len == 0)
+    {
+        return false;
+    }
+
+    snprintf(out, len, "%s", harnessProvisionUrl);
+    return true;
 }
 
-const char *xtouch_provision_network(void)
+bool xtouch_provision_network(char *out, size_t len)
 {
-    return harnessProvisionNetwork;
+    if (out == NULL || len == 0)
+    {
+        return false;
+    }
+
+    snprintf(out, len, "%s", harnessProvisionNetwork);
+    return true;
 }
 
 bool xtouch_provision_on_network(void)

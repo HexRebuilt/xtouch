@@ -14,9 +14,18 @@
 static void xtouch_net_begin_pinned(HTTPClient &http, WiFiClientSecure &client, const char *url, String &normalizedUrl)
 {
     client.setCACert(xperiments_in);
+
+    // The device does not wait for ever.
+    //
+    // A place that does not answer must not hold the device up: the page of
+    // the setup has to be there and the screen has to keep running. Ten
+    // seconds is long enough for a place that is there.
+    client.setHandshakeTimeout(5);
+
     normalizedUrl = url;
     normalizedUrl.replace("http://", "https://");
     http.begin(client, normalizedUrl);
+    http.setTimeout(10000);
 }
 
 // Fetch a small text resource (e.g. ota.json) into a String.
