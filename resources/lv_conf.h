@@ -49,7 +49,34 @@
 #define LV_MEM_CUSTOM 0
 #if LV_MEM_CUSTOM == 0
     /*Size of the memory available for `lv_mem_alloc()` in bytes (>= 2kB)*/
-    #define LV_MEM_SIZE (48U * 1024U)          /*[bytes]*/
+    /*The pool of the screen and the memory of the chip are the same memory.
+     *
+     *The static memory of the firmware and the heap of the chip share one
+     *piece of RAM: what the pool of the screen takes is not there for the
+     *connection of the printer. The connection wants its room in one piece,
+     *and so does the shadow of the screen that the browser of the portal
+     *watches: seventeen kilobytes for the handshake of the printer and
+     *thirteen and a half for the shadow. Measured on the device with the
+     *printer connected and the portal ready: thirty-four and a half
+     *kilobytes in one piece. That is the room there is, and the pool of the
+     *screen has to leave it.
+     *
+     *So the pool is forty-four kilobytes, and the screens of the device are
+     *made to fit in it. The panels of the top layer take six and a half
+     *kilobytes, the biggest screen takes twenty-seven, and the editor of
+     *the filament throws the screen under it away and builds itself in the
+     *room that comes free. Every page of the editor has to fit in what is
+     *left, with four kilobytes to spare for the framework while it draws;
+     *the tests of the host say how much every page takes.
+     *
+     *The pool cannot be bigger: the linker gives the static memory of the
+     *firmware one region of a hundred and twenty-four kilobytes, and the
+     *firmware needs the rest of it for the stack of the portal, the library
+     *of the materials and the tables of the framework. A bigger pool does
+     *not give the screen more room: it takes the room of the connection of
+     *the printer, and the printer then cannot be talked to while the
+     *browser watches the screen.*/
+    #define LV_MEM_SIZE (44U * 1024U)          /*[bytes]*/
 
     /*Set an address for the memory pool instead of allocating it as a normal array. Can be in external SRAM too.*/
     #define LV_MEM_ADR 0     /*0: unused*/

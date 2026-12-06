@@ -2,6 +2,7 @@
 #define _XLCD_SCREEN
 
 #include <TFT_eSPI.h>
+#include <esp_heap_caps.h>
 
 #define SD_SCK 18
 #define SD_MISO 19
@@ -23,13 +24,58 @@ static const uint16_t screenWidth = 240;
 static const uint16_t screenHeight = 320;
 
 static lv_disp_draw_buf_t draw_buf;
-static lv_color_t buf[4096];
+
+// The buffer of the drawing is taken from the memory of the chip, not from
+// the static memory of the firmware.
+//
+// The static memory of the firmware and the heap of the chip share one
+// piece of RAM, and the linker gives the static memory one region of a
+// hundred and twenty-four kilobytes. The pool of the screen of the
+// framework lives there, and so does everything else the device keeps
+// while it is on. The buffer of the drawing is eight kilobytes that are
+// only needed while the screen is being drawn, and the heap of the chip
+// has that room in one piece at the start of the device, before the
+// network of the user and the printer have taken theirs.
+//
+// When the memory of the chip does not have eight kilobytes in one piece,
+// a smaller buffer is taken: the screen is then drawn in more pieces, which
+// is slower but works.
+static lv_color_t *buf = NULL;
+static const uint32_t XTOUCH_SCREEN_DRAW_LINES = 2048;
+
+// The room behind the buffer of the drawing.
+//
+// The buffer of the drawing is taken from the memory of the chip, and
+// something that writes behind it takes the memory of the chip with it.
+// The room behind the buffer is filled with a known sign, so the trace can
+// say how far behind the buffer the writing went.
+static const uint32_t XTOUCH_SCREEN_DRAW_GUARD = 1024;
+static uint8_t *drawAllocation = NULL;
+static uint32_t drawLines = 0;
+
+// True when the room the chip gave is memory that can be read.
+//
+// The chip has a heap of its own for the memory of the code, and that heap
+// takes the room that is asked for with MALLOC_CAP_INTERNAL before the
+// memory of the chip is looked at. A buffer of pixels that lands there is a
+// buffer that cannot be read: the writes go nowhere and the first read stops
+// the device.
+//
+// The memory of the chip is the memory between 0x3FF00000 and 0x3FFF0000.
+// The memory of the code is above 0x40000000.
+static bool xtouch_screen_draw_room_can_be_read(void *pointer)
+{
+    uintptr_t address = (uintptr_t)pointer;
+
+    return address >= 0x3FF00000UL && address < 0x3FFF0000UL;
+}
 
 TFT_eSPI tft = TFT_eSPI(screenWidth, screenHeight); /* TFT instance */
 
 #include "ui/ui.h"
 #include "touch.h"
 #include "xtouch/globals.h"
+#include "xtouch/mirror.h"
 
 bool xtouch_screen_touchFromPowerOff = false;
 
@@ -139,6 +185,13 @@ void xtouch_screen_dispFlush(lv_disp_drv_t *disp, const lv_area_t *area, lv_colo
     tft.pushColors((uint16_t *)&color_p->full, w * h, true);
     tft.endWrite();
 
+    // The shadow of the screen follows the screen, so the browser of the
+    // portal can show what the device shows.
+    //
+    // The copy is made after the piece went to the panel, so the panel is
+    // never held up by the browser that is watching.
+    xtouch_mirror_paint(area->x1, area->y1, (int)w, (int)h, (const uint16_t *)&color_p->full);
+
     lv_disp_flush_ready(disp);
 }
 
@@ -172,7 +225,6 @@ void xtouch_screen_touchRead(lv_indev_drv_t *indev_driver, lv_indev_data_t *data
 
 void xtouch_screen_setup()
 {
-
     ConsoleInfo.println("[XTouch][SCREEN] Setup");
     pinMode(XPT2046_CS, OUTPUT);
     pinMode(TFT_CS, OUTPUT);
@@ -198,7 +250,55 @@ void xtouch_screen_setup()
 
     xtouch_screen_setBrightness(255);
 
-    lv_disp_draw_buf_init(&draw_buf, buf, NULL, 4096);
+    // The buffer of the drawing comes from the memory of the chip.
+    //
+    // It is taken before the network of the user and the printer have taken
+    // their room, so it comes out of the one big piece of memory that is
+    // there at the start of the device.
+    uint32_t lines = XTOUCH_SCREEN_DRAW_LINES;
+
+    while (lines >= 256)
+    {
+        // The size comes first and the wish comes second.
+        //
+        // The other way round the chip gives the room of the code, which is
+        // a piece of memory that cannot be read, and the device stops with
+        // it. The room is asked for with the ability to be read and written
+        // as a byte, which is the memory of the chip and not the memory of
+        // the code.
+        drawAllocation = (uint8_t *)heap_caps_malloc(lines * sizeof(lv_color_t) + XTOUCH_SCREEN_DRAW_GUARD,
+                                                     MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+
+        if (drawAllocation != NULL && !xtouch_screen_draw_room_can_be_read(drawAllocation))
+        {
+            // The room is not memory that can be read, so it is given back
+            // and a smaller piece is asked for.
+            free(drawAllocation);
+            drawAllocation = NULL;
+        }
+
+        if (drawAllocation != NULL)
+        {
+            buf = (lv_color_t *)drawAllocation;
+            drawLines = lines;
+            memset(drawAllocation + lines * sizeof(lv_color_t), 0xA5, XTOUCH_SCREEN_DRAW_GUARD);
+            break;
+        }
+
+        lines /= 2;
+    }
+
+    if (buf == NULL)
+    {
+        // There is no room at all: the screen cannot be drawn, but the
+        // device may still be talked to over the network.
+        ConsoleError.println("[XTouch][SCREEN] There is no memory for the drawing");
+        return;
+    }
+
+    ConsoleInfo.printf("[XTouch][SCREEN] The buffer of the drawing is %d lines\n", (int)lines);
+
+    lv_disp_draw_buf_init(&draw_buf, buf, NULL, lines);
 
     /*Initialize the display*/
     static lv_disp_drv_t disp_drv;
@@ -224,6 +324,31 @@ void xtouch_screen_setup()
     lv_disp_set_theme(dispp, theme);
 
     initTopLayer();
+}
+
+// How much of the room behind the buffer of the drawing has been written.
+//
+// The answer is the number of bytes that are not the sign they were filled
+// with. Zero means that nothing went behind the buffer.
+int xtouch_screen_draw_guard_damage(void)
+{
+    if (drawAllocation == NULL || drawLines == 0 || !xtouch_screen_draw_room_can_be_read(drawAllocation))
+    {
+        return 0;
+    }
+
+    uint8_t *guard = drawAllocation + drawLines * sizeof(lv_color_t);
+    int damage = 0;
+
+    for (uint32_t i = 0; i < XTOUCH_SCREEN_DRAW_GUARD; i++)
+    {
+        if (guard[i] != 0xA5)
+        {
+            damage++;
+        }
+    }
+
+    return damage;
 }
 
 #endif
