@@ -58,6 +58,19 @@ static void test_get_with_query(void)
     XTouchHttpRequest request;
     check(xtouch_http_parse(raw, strlen(raw), request) == XTOUCH_HTTP_READY, "a GET with a query is ready");
     checkString(request.path, "/save", "the query is not part of the path");
+    checkString(request.query, "ssid=Net&pwd=Secret", "the query is read");
+}
+
+static void test_get_without_query(void)
+{
+    const char *raw = "GET /ams HTTP/1.1\r\n"
+                      "Host: 192.168.4.1\r\n"
+                      "\r\n";
+
+    XTouchHttpRequest request;
+    check(xtouch_http_parse(raw, strlen(raw), request) == XTOUCH_HTTP_READY, "a GET without a query is ready");
+    checkString(request.path, "/ams", "the path is read");
+    checkString(request.query, "", "there is no query");
 }
 
 static void test_post_request(void)
@@ -177,6 +190,7 @@ int main(void)
     printf("provision http\n");
     test_get_request();
     test_get_with_query();
+    test_get_without_query();
     test_post_request();
     test_incomplete_request();
     test_invalid_request();

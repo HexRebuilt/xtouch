@@ -40,14 +40,22 @@ extern "C"
 #define UI_COMP_SETTINGSCOMPONENT_OTA 28
 #define UI_COMP_SETTINGSCOMPONENT_OTA_LABEL 29
 #define UI_COMP_SETTINGSCOMPONENT_OTA_SWITCH 30
-#define UI_COMP_SETTINGSCOMPONENT_RESETDEVICEBUTTON 31
-#define UI_COMP_SETTINGSCOMPONENT_NETWORKBUTTON 32
-#define UI_COMP_SETTINGSCOMPONENT_CLOUDBUTTON 33
-#define _UI_COMP_SETTINGSCOMPONENT_NUM 34
+#define UI_COMP_SETTINGSCOMPONENT_LIGHT 31
+#define UI_COMP_SETTINGSCOMPONENT_LIGHT_LABEL 32
+#define UI_COMP_SETTINGSCOMPONENT_LIGHT_ICON 33
+#define UI_COMP_SETTINGSCOMPONENT_RESETDEVICEBUTTON 34
+#define UI_COMP_SETTINGSCOMPONENT_NETWORKBUTTON 35
+#define UI_COMP_SETTINGSCOMPONENT_CLOUDBUTTON 36
+#define _UI_COMP_SETTINGSCOMPONENT_NUM 37
     lv_obj_t *ui_settingsComponent_create(lv_obj_t *comp_parent);
     void ui_event_comp_settingsComponent_tftInvertInput(lv_event_t *e);
     void ui_event_comp_settingsComponent_resetTouchButton(lv_event_t *e);
     void ui_event_comp_settingsComponent_resetSettingsButton(lv_event_t *e);
+
+    // The light of the chamber.
+    void ui_event_comp_settingsComponent_lightButton(lv_event_t *e);
+    void onXTouchSettingsLightMessage(lv_event_t *e);
+    void onXTouchSettingsPrinterAway(lv_event_t *e);
 
 #ifdef __cplusplus
 } /*extern "C"*/

@@ -20,7 +20,6 @@ extern "C"
     void onHomeControllerPlayPause(lv_event_t *e);
     void onHomeControllerStop(lv_event_t *e);
     void onHomeSpeedSelection(lv_event_t *e);
-    void onHomeLight(lv_event_t *e);
     void onHomeBedTemp(lv_event_t *e);
     void onHomeNozzleTemp(lv_event_t *e, int backToScreen);
 

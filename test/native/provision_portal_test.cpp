@@ -85,11 +85,48 @@ static void test_page(void)
     check(strstr(page, "id=\"back\"") != NULL, "the page has a back button");
     check(strstr(page, "id=\"save\"") != NULL, "the page has a save button");
 
-    // The wizard has four steps, in the order the user walks through them.
+    // The wizard has seven steps, in the order the user walks through them.
     check(strstr(page, "1. The network of the device") != NULL, "the first step is the network");
     check(strstr(page, "2. The printer") != NULL, "the second step is the printer");
     check(strstr(page, "3. Where the status comes from") != NULL, "the third step is the source of the status");
-    check(strstr(page, "4. The updates of the device") != NULL, "the fourth step is the updates");
+    check(strstr(page, "4. The filament of the slots") != NULL, "the fourth step is the filament");
+    check(strstr(page, "5. The screen of the device") != NULL, "the fifth step is the screen");
+    check(strstr(page, "6. The light of the chamber") != NULL, "the sixth step is the light of the chamber");
+    check(strstr(page, "7. The updates of the device") != NULL, "the seventh step is the updates");
+
+    // The light of the chamber is a command for the printer and not a setting
+    // of the device, so the button that sends it has an address of its own.
+    check(strstr(page, "name=\"light\"") != NULL, "the page asks for the light of the chamber");
+    check(strstr(page, "formaction=\"/light\"") != NULL, "the light goes to the right place");
+    check(strstr(page, "value=\"on\"") != NULL, "the light can be turned on");
+    check(strstr(page, "value=\"off\"") != NULL, "the light can be turned off");
+
+    // The light is a step of the wizard and not a card beside it: it is not
+    // on every page of the setup.
+    const char *light = strstr(page, "6. The light of the chamber");
+    const char *updates = strstr(page, "7. The updates of the device");
+    check(light != NULL && updates != NULL && light < updates,
+          "the light comes before the updates");
+
+    // The step of the light is a step of the wizard.
+    const char *lightStep = strstr(page, "<div class=\"card step\">\n<h2>6. The light of the chamber</h2>");
+    check(lightStep != NULL, "the light is a step of the wizard and not a card beside it");
+
+    // The filament of the slots has a page of its own: the choice of a
+    // filament is written to the printer as soon as it is made.
+    check(strstr(page, "href=\"/ams\"") != NULL, "the page has a way to the filament of the slots");
+
+    // The step of the light is inside the form of the settings, so the
+    // button that sends it can walk to the address of the light.
+    const char *form = strstr(page, "<form method=\"POST\" action=\"/save\">");
+    check(form != NULL && lightStep != NULL && form < lightStep,
+          "the light stands inside the form of the wizard");
+
+    // The screen of the device is shown on a canvas that is filled from the
+    // stream of the device.
+    check(strstr(page, "<canvas id=\"screen\"") != NULL, "the page has a canvas for the screen");
+    check(strstr(page, "fetch('/screen'") != NULL, "the canvas is filled from the device");
+    check(strstr(page, "id=\"screenStep\"") != NULL, "the screen has a step of its own");
 
     // The page must not fetch anything by itself: the phone has no internet
     // while it is on the network of the device.
@@ -223,9 +260,9 @@ static void test_the_size_of_the_page(void)
     printf("  the biggest page is %d bytes of the %d bytes of the buffer\n",
            (int)written, (int)XTOUCH_PORTAL_PAGE_MAX);
 
-    // The buffer of the device is 18 KB: the page has to be smaller than
+    // The buffer of the device is 24 KB: the page has to be smaller than
     // that, with room to spare.
-    check(XTOUCH_PORTAL_PAGE_MAX == 18 * 1024, "the buffer of the page is 18 KB");
+    check(XTOUCH_PORTAL_PAGE_MAX == 24 * 1024, "the buffer of the page is 24 KB");
     check(written < XTOUCH_PORTAL_PAGE_MAX - 512, "the page has room to grow in the buffer");
 }
 
@@ -432,6 +469,94 @@ static void test_other_pages(void){
     check(strstr(page, "href=\"/\"") != NULL, "the page offers a way back");
 }
 
+// The page of the portal is written to the browser as it is built, so the
+// page does not need a piece of the memory of the chip.
+//
+// The page that comes out of the sink has to be the very same page that the
+// buffer holds, or the browser sees something else than the test.
+static char streamed[XTOUCH_PORTAL_PAGE_MAX];
+static size_t streamedLength = 0;
+
+static bool collect(void *context, const char *data, size_t length)
+{
+    (void)context;
+
+    if (streamedLength + length >= sizeof(streamed))
+    {
+        return false;
+    }
+
+    memcpy(streamed + streamedLength, data, length);
+    streamedLength += length;
+    streamed[streamedLength] = '\0';
+
+    return true;
+}
+
+static void test_the_page_that_is_written_as_it_is_built(void)
+{
+    char page[XTOUCH_PORTAL_PAGE_MAX];
+
+    XTouchFormFields fields = known_values();
+
+    XTouchPortalNetwork networks[2];
+    memset(networks, 0, sizeof(networks));
+    strcpy(networks[0].name, "Home");
+    networks[0].signal = 72;
+    strcpy(networks[1].name, "Cafe & Co");
+    networks[1].signal = 41;
+
+    XTouchPortalPrinter printers[1];
+    memset(printers, 0, sizeof(printers));
+    strcpy(printers[0].id, "01P00A000000001");
+    strcpy(printers[0].name, "Prusa & Co");
+    strcpy(printers[0].model, "C12");
+
+    size_t written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5",
+                                         "ABCD2345", "https://192.168.4.1/", &fields,
+                                         printers, 1, "01P00A000000001", networks, 2);
+    check(written > 0, "the page in the buffer is built");
+
+    memset(streamed, 0, sizeof(streamed));
+    streamedLength = 0;
+
+    bool ok = xtouch_portal_page_to(collect, NULL, "XTouch-E4F5", "XTouch-E4F5",
+                                    "ABCD2345", "https://192.168.4.1/", &fields,
+                                    printers, 1, "01P00A000000001", networks, 2);
+    check(ok, "the page is written to the browser");
+    check(streamedLength == written, "the page that is written is as long as the page in the buffer");
+    check(memcmp(streamed, page, written) == 0, "the page that is written is the very same page");
+
+    // A sink that says no stops the page: the browser is gone.
+    memset(streamed, 0, sizeof(streamed));
+    streamedLength = 0;
+
+    ok = xtouch_portal_page_to(NULL, NULL, "XTouch-E4F5", "XTouch-E4F5",
+                               "ABCD2345", "https://192.168.4.1/", &fields,
+                               printers, 1, "01P00A000000001", networks, 2);
+    check(!ok, "the page stops when the browser is gone");
+}
+
+// The answer about the light of the chamber.
+//
+// The light is a command for the printer: the answer says whether the
+// command went out, so the user is not left wondering.
+static void test_the_answer_about_the_light(void)
+{
+    char page[2048];
+
+    size_t written = xtouch_portal_light(page, sizeof(page), true, true);
+    check(written > 0, "the answer about the light is built");
+    check(strstr(page, "Sent") != NULL, "the answer says the command went out");
+    check(strstr(page, "turn the light of the chamber on") != NULL,
+          "the answer says what was asked for");
+    check(strstr(page, "href=\"/\"") != NULL, "the answer offers a way back");
+
+    written = xtouch_portal_light(page, sizeof(page), false, false);
+    check(written > 0, "the answer about a light that did not go out is built");
+    check(strstr(page, "Not sent") != NULL, "the answer says the command did not go out");
+}
+
 int main(void)
 {
     printf("provision portal\n");
@@ -444,6 +569,8 @@ int main(void)
     test_the_networks_around_the_device();
     test_a_page_with_many_networks();
     test_other_pages();
+    test_the_page_that_is_written_as_it_is_built();
+    test_the_answer_about_the_light();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

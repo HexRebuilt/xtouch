@@ -79,6 +79,15 @@ void onSidebarControl(lv_event_t *e) { (void)e; }
 void onSidebarNozzle(lv_event_t *e) { (void)e; }
 void onSidebarSettings(lv_event_t *e) { (void)e; }
 
+// The buttons of the screen of the controls.
+void onControlUp(lv_event_t *e) { (void)e; }
+void onControlDown(lv_event_t *e) { (void)e; }
+void onControlLeft(lv_event_t *e) { (void)e; }
+void onControlRight(lv_event_t *e) { (void)e; }
+void onControlHome(lv_event_t *e) { (void)e; }
+void onControlAxis(lv_event_t *e) { (void)e; }
+void onControlRange(lv_event_t *e) { (void)e; }
+
 // The nozzle of the home screen.
 void onHomeNozzleTemp(lv_event_t *e) { (void)e; }
 void onNozzleUp(lv_event_t *e) { (void)e; }
@@ -86,7 +95,6 @@ void onNozzleDown(lv_event_t *e) { (void)e; }
 void onHomeBedTemp(lv_event_t *e) { (void)e; }
 void onHomeControllerPlayPause(lv_event_t *e) { (void)e; }
 void onHomeControllerStop(lv_event_t *e) { (void)e; }
-void onHomeLight(lv_event_t *e) { (void)e; }
 void onHomeSpeedSelection(lv_event_t *e) { (void)e; }
 
 // The time the print is going to take.
@@ -196,4 +204,18 @@ char harnessCloudName[64] = "";
 bool xtouch_cloud_paired(void) { return harnessCloudPaired; }
 const char *xtouch_cloud_paired_name(void) { return harnessCloudName; }
 
+} // extern "C"
+
+// The screens of the device.
+//
+// The device throws the screen away and builds the next one in its place.
+// The harness does the same, so the memory a screen needs is measured the
+// way the device measures it.
+//
+// The screen of the home is the one the device shows most of the time. The
+// screens of the temperature and of the control are built by the device
+// itself, so the harness builds them itself too: every screen of the
+// device has to fit in the pool of the screen, so every screen of the
+// device is measured.
+extern "C" {
 } // extern "C"

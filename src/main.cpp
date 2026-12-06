@@ -1,12 +1,15 @@
 #include <driver/i2s.h>
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <esp_heap_caps.h>
+#include <freertos/task.h>
 #include "xtouch/debug.h"
 #include "xtouch/paths.h"
 #include "xtouch/eeprom.h"
 #include "xtouch/types.h"
 #include "xtouch/bblp.h"
 #include "xtouch/globals.h"
+#include "xtouch/loop_state.h"
 #include "xtouch/filesystem.h"
 #include "ui/ui.h"
 #include "xtouch/storage.h"
@@ -30,19 +33,40 @@
 #include "xtouch/datasource.h"
 #include "xtouch/datasource_bambuddy.hpp"
 #include "xtouch/provisioning.h"
+#include "xtouch/mirror.h"
+#include "xtouch/heap.h"
+
+// The diagnosis of the memory of the device.
+//
+// The memory of the chip is checked, the room behind the buffer of the
+// drawing is looked at, and the room that is left in the stack of the task
+// is told. The three of them say where the memory of the device was hurt.
+static void xtouch_diagnose(const char *when)
+{
+  Serial.printf("[TRACE] %s: %d bytes written behind the buffer of the drawing, the stack of the task has %d bytes left\n",
+                when,
+                xtouch_screen_draw_guard_damage(),
+                (int)uxTaskGetStackHighWaterMark(NULL));
+
+  xtouch_heap_check(when);
+}
 
 void xtouch_intro_show(void)
 {
   loadScreen(-1);
+  xtouch_diagnose("the intro screen is built");
   lv_timer_handler();
+  xtouch_diagnose("the intro screen is drawn");
 }
-
 void setup()
 {
 
 #if XTOUCH_USE_SERIAL == true || XTOUCH_DEBUG_ERROR == true || XTOUCH_DEBUG_DEBUG == true || XTOUCH_DEBUG_INFO == true
   Serial.begin(115200);
 #endif
+
+  xtouch_heap_trace("the device starts");
+  xtouch_heap_check("the device starts");
 
   xtouch_eeprom_setup();
   xtouch_globals_init();
@@ -51,12 +75,35 @@ void setup()
   while (!xtouch_storage_setup())
     ;
 
+  xtouch_heap_check("the files are mounted");
+
   xtouch_screen_setup();
+  xtouch_heap_check("the screen is set up");
+
   xtouch_intro_show();
 
   xtouch_coldboot_check();
 
   xtouch_settings_loadSettings();
+
+  // The reader of the message of the printer takes its room before the page
+  // of the setup takes its own.
+  //
+  // Both need a big piece of the memory of the chip, and the memory is in
+  // one piece only here, at the start of the device.
+  xtouch_mqtt_prepare();
+
+  // The secure side of the page of the setup is made here, before the
+  // network of the user is up.
+  //
+  // The certificate of the device and its key are read out of the memory of
+  // the chip here, while the memory is still in one piece, and the shadow of
+  // the screen is taken. The two pieces of sixteen kilobytes of the
+  // handshake are not taken here: they are taken when a browser comes, from
+  // the room of the printer, and given back when the browser is gone.
+  xtouch_provision_prepare();
+
+  xtouch_heap_trace("after the reader and the secure side");
 
   // Material library: the built-in generic presets plus the catalogue cached
   // from the remote source (Bambuddy / Bambu Cloud).
@@ -67,6 +114,7 @@ void setup()
 
   if (xtouch_wifi_setup())
   {
+    xtouch_heap_trace("after the network");
     // The portal is always there.
     //
     // The page of the setup has to be there when the user needs it: the
@@ -152,18 +200,90 @@ void setup()
   }
 }
 
+// The place the device is at, and the number of times it has been there.
+//
+// The numbers are here so the trace can say where the device was when the
+// connection of the printer was being made: the handshake of TLS takes
+// seconds, and the screen has to go on being drawn all that time.
+volatile uint32_t xtouch_loop_stage = 0;
+volatile uint32_t xtouch_loop_beats = 0;
 void loop()
 {
+  xtouch_loop_beats++;
+
+  xtouch_loop_stage = 1;
   lv_timer_handler();
+  xtouch_loop_stage = 2;
   lv_task_handler();
+  xtouch_loop_stage = 3;
   xtouch_mqtt_loop();
+  xtouch_loop_stage = 4;
   xtouch_datasource_loop();
+  xtouch_loop_stage = 5;
   ui_provision_update();
+  xtouch_loop_stage = 0;
+
+  // The portal asked for the screen to be drawn again, so the shadow of the
+  // screen that the portal sends to the browser is filled from the top.
+  //
+  // The screen is drawn here and not in the task of the portal: the
+  // framework of the screen belongs to this task alone.
+  if (xtouch_mirror_capture_wanted())
+  {
+    lv_obj_invalidate(lv_scr_act());
+    lv_obj_invalidate(lv_layer_top());
+    lv_refr_now(lv_disp_get_default());
+    xtouch_mirror_capture_done();
+  }
 
   // The colours of the slots in the top bar follow the status of the
   // printer. They are painted here, so the colours are right whichever
   // source the status comes from.
   ui_home_update_ams();
+
+#ifdef XTOUCH_TOUCH_TRACE
+  // The state of the finger on the screen.
+  //
+  // The line of the touch controller says when a finger is on the screen,
+  // and the controller itself says how hard it is pressed and where it is.
+  // The two are told apart here, because the device once had a screen that
+  // could be seen but not touched.
+  {
+    static uint32_t lastTrace = 0;
+
+    if ((int32_t)(millis() - lastTrace) > 500)
+    {
+      lastTrace = millis();
+
+      TS_Point p = x_touch_touchScreen.getPoint();
+
+      ConsoleError.printf("[TRACE] touch: line=%d wake=%d z=%d x=%d y=%d\n",
+                          (int)digitalRead(XPT2046_IRQ),
+                          (int)x_touch_touchScreen.tirqTouched(),
+                          (int)p.z, (int)p.x, (int)p.y);
+    }
+  }
+#endif
+
+  // The portal chose a filament for a slot. The command goes to the printer
+  // from here, because the portal runs in its own task and cannot talk to
+  // the framework of the screen itself.
+  if (xtouch_provision_filament_ready)
+  {
+    xTouchAmsFilamentSetting = xtouch_provision_filament;
+    xtouch_provision_filament_ready = false;
+    lv_msg_send(XTOUCH_COMMAND_AMS_SET_FILAMENT, NULL);
+  }
+
+  // The page of the setup asked for the light of the chamber. The command
+  // goes to the printer from here, for the same reason as the filament.
+  if (xtouch_provision_light_ready)
+  {
+    XTOUCH_MESSAGE_DATA lightData;
+    lightData.data = xtouch_provision_light_on ? 1 : 0;
+    xtouch_provision_light_ready = false;
+    lv_msg_send(XTOUCH_COMMAND_LIGHT_SET, &lightData);
+  }
 
   // The number of the AMS units is remembered, so the editor of the AMS is
   // not empty when the printer stops talking. The file is written only when
@@ -174,18 +294,14 @@ void loop()
     xtouch_settings_save();
   }
 
-  static const char *lastState = NULL;
+  // The state of the task of the portal is not said here.
+  //
+  // The task goes from "running" to "waiting" and back many times a
+  // second, and every word of it on the wire is a word the device does not
+  // need: the wire of the device is narrow, and the words of the trace have
+  // to get through it.
 
-  const char *state = xtouch_provision_task_state();
-
-  if (state != lastState)
-  {
-    lastState = state;
-    ConsoleInfo.printf("[XTouch] The portal task: %s\n", state);
-  }
-
-  if (xtouch_provision_saved())
-  {
+  if (xtouch_provision_saved())  {
     // The settings were stored over the air: the device restarts with them.
     ConsoleInfo.println(F("[XTouch] The settings were stored, restarting"));
     delay(500);

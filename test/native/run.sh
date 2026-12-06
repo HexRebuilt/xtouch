@@ -129,6 +129,36 @@ g++ -std=c++14 -O1 -Wall \
 
 "$OUT/provision_portal_test"
 
+# The shadow of the screen: the copy of the screen that the portal sends to
+# the browser.
+cc -std=c99 -O1 -Wall \
+    -I"$ROOT/src" \
+    -c "$ROOT/src/xtouch/mirror.c" \
+    -o "$OUT/mirror.o"
+
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    "$ROOT/test/native/mirror_test.cpp" \
+    "$OUT/mirror.o" \
+    -o "$OUT/mirror_test"
+
+"$OUT/mirror_test"
+
+# The page of the portal that holds the filament of the slots. It reads the
+# state of the printer and the catalogue of the materials.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$ARDUINO_JSON" \
+    -DARDUINOJSON_ENABLE_STD_STRING=0 \
+    -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 \
+    "$ROOT/test/native/provision_ams_test.cpp" \
+    "$ROOT/src/xtouch/types.cpp" \
+    "$OUT/materials.o" \
+    "$OUT/materials_catalogue.o" \
+    -o "$OUT/provision_ams_test"
+
+"$OUT/provision_ams_test"
+
 g++ -std=c++14 -O1 -Wall \
     -I"$ROOT/src" \
     -I"$MBEDTLS/include" \

@@ -1,5 +1,7 @@
 #include "../ui.h"
 
+#include <math.h>
+
 lv_obj_t *ui_temperatureComponent_input_target;
 bool ui_temperatureComponent_backOrCancel = true;
 int ui_temperatureComponent_backToScreen = -1;

@@ -20,6 +20,42 @@
 #include "xtouch/datasource.h"
 #include "xtouch/materials.h"
 
+// The way the device makes the panels of the top layer and the way it
+// changes the screen.
+//
+// The declaration is written out here instead of including the header of the
+// device, because that header brings in the whole of the user interface and
+// the test would then have a second copy of every screen of the device.
+extern "C" {
+void initTopLayer(void);
+void loadScreen(int screen);
+}
+
+// The way the device throws a screen away.
+#include "ui/ui_screen.h"
+
+// Throws the screen that is showing away.
+//
+// The device throws the screen away when it builds the next one. The harness
+// does the same, so the memory a screen needs is the memory it takes on the
+// device.
+//
+// An empty screen takes the place of the screen that is showing: the
+// framework cannot draw without a screen, and the screen that is showing
+// cannot be thrown away while it is showing.
+//
+// The empty screen is given back, so the caller can throw it away when the
+// next screen is on the screen.
+static lv_obj_t *throwTheScreenAway(void)
+{
+    lv_obj_t *screen = lv_scr_act();
+    lv_obj_t *empty = ui_screen_empty_takes_the_place();
+
+    ui_screen_throw_away(screen);
+
+    return empty;
+}
+
 
 // The code of the network is made by the same library the device uses, so
 // the test can work out what the code has to look like and compare it with
@@ -57,27 +93,31 @@ static void check(bool condition, const char *what)
     }
 }
 
-// The screen that is shown when the harness throws another one away.
-static lv_obj_t *harnessBlankScreen = NULL;
-
 // Throws a screen away, so the memory of the device is free again.
 //
 // The screen of the harness is shown first, because the framework does not
 // like the screen that is shown to be thrown away.
+//
+// The empty screen that takes the place stays as the screen that is showing.
+// The next screen that is built throws it away, the way the device does.
 static void forgetScreen(lv_obj_t **screen)
 {
-    if (harnessBlankScreen == NULL)
-    {
-        harnessBlankScreen = lv_obj_create(NULL);
-    }
+    lv_obj_t *showing = lv_scr_act();
+    lv_obj_t *empty = ui_screen_empty_takes_the_place();
 
-    lv_disp_load_scr(harnessBlankScreen);
+    ui_screen_throw_away(showing);
 
     if (*screen != NULL)
     {
-        lv_obj_del(*screen);
+        // The device throws a screen away in one way only, and that way
+        // takes the notes of the framework with it. The harness does the
+        // same, so the framework never walks over the memory of a screen
+        // that is not there any more.
+        ui_screen_throw_away(*screen);
         *screen = NULL;
     }
+
+    (void)empty;
 
     lv_timer_handler();
 }
@@ -106,6 +146,16 @@ static int collectLabels(lv_obj_t *parent, LabelEntry *labels, int count)
     for (uint32_t i = 0; i < children; i++)
     {
         lv_obj_t *child = lv_obj_get_child(parent, i);
+
+        // A hidden object is not on the screen. Its texts are not drawn, so
+        // they cannot lie on top of the texts that are.
+        //
+        // The panels of the top layer of the device are hidden most of the
+        // time, and they carry texts of their own.
+        if (lv_obj_has_flag(child, LV_OBJ_FLAG_HIDDEN))
+        {
+            continue;
+        }
 
         if (lv_obj_check_type(child, &lv_label_class))
         {
@@ -1198,9 +1248,12 @@ static void test_the_states(void)
     harnessProvisionMessage = "";
 }
 
-// The worst case: the user opens the portal from the settings screen, so
-// the screen of the portal lies over the settings screen and both of them
-// have to fit in the memory of the device.
+// The worst case: the user opens the portal from the settings screen.
+//
+// The portal takes the place of the screen it covers. The screen under it is
+// not seen while the portal is there, and the memory of the device is small:
+// the two of them do not fit in it together. The screen is therefore thrown
+// away when the portal comes and built again when the portal goes.
 static void test_over_the_settings_screen(void)
 {
     printf("the portal over the settings screen\n");
@@ -1210,17 +1263,13 @@ static void test_over_the_settings_screen(void)
     // The device throws the screen the user came from away and builds the
     // next one in its place. The harness does the same, so the screen is
     // built the way the device builds it.
-    ui_homeScreen = lv_obj_create(NULL);
-    lv_obj_del(ui_homeScreen);
-
-    ui_settingsScreen_screen_init();
+    loadScreen(4);
 
     // The side bar belongs to the screen it is shown on. When it does not,
     // it hangs in the memory of a screen that is gone.
     check(lv_obj_get_parent(ui_sidebarComponent) == ui_settingsScreen,
           "the side bar belongs to the settings screen");
 
-    lv_disp_load_scr(ui_settingsScreen);
     lv_timer_handler();
 
     size_t settings = harness_memory_used();
@@ -1255,13 +1304,16 @@ static void test_over_the_settings_screen(void)
 
     check(ui_provision_is_open(), "the portal opens over the settings screen");
 
+    // The portal takes the place of the screen it covers.
+    check(ui_settingsScreen == NULL, "the settings screen makes way for the portal");
+
     size_t total = harness_memory_used();
 
-    printf("  both together use %u bytes of the %u bytes of memory\n",
+    printf("  the portal uses %u bytes of the %u bytes of memory\n",
            (unsigned int)total, (unsigned int)uiMemory());
 
     check(total < uiMemory(),
-          "the portal and the settings screen fit in the memory of the device");
+          "the portal fits in the memory of the device");
 
     // There has to be room left for the rest of the device to work.
     check(uiMemory() - total > 4096,
@@ -1290,8 +1342,10 @@ static void test_over_the_settings_screen(void)
 
     ui_provision_close();
 
-    // The settings screen is still whole.
-    check(ui_settingsScreen != NULL, "the settings screen is still there");
+    // The settings screen is built again, the way the user left it.
+    check(ui_settingsScreen != NULL, "the settings screen is there again");
+    check(findByText(ui_settingsScreen, "Set up the network") != NULL,
+          "the settings screen is whole again");
 
     // It is thrown away, so the next part of the test starts with a clean
     // memory.
@@ -1312,13 +1366,16 @@ static void test_the_memory_of_the_device(void)
 {
     printf("the memory of the device\n");
 
-    // What the framework itself takes before anything is shown.
-    size_t baseline = harness_memory_used();
-
-    printf("  the framework itself uses %u bytes\n", (unsigned int)baseline);
+    harness_memory_report("the device starts");
 
     // The panels of the top layer. They are built when the device starts
     // and stay there until it is switched off.
+    //
+    // The harness has them already, so a second set is built here and
+    // thrown away again. The size of a set is the same either way, and the
+    // numbers below are the numbers of the device.
+    size_t withPanels = harness_memory_used();
+
     lv_obj_t *confirm = ui_confirmPanel_create(lv_layer_top());
     lv_obj_add_flag(confirm, LV_OBJ_FLAG_HIDDEN);
 
@@ -1327,7 +1384,18 @@ static void test_the_memory_of_the_device(void)
 
     lv_timer_handler();
 
-    size_t permanent = harness_memory_used() - baseline;
+    size_t permanent = harness_memory_used() - withPanels;
+
+    // The second set goes away again, so it does not take the room of the
+    // screens that are measured below.
+    lv_obj_del(confirm);
+    lv_obj_del(hms);
+    lv_timer_handler();
+
+    // What the framework itself takes before anything is shown.
+    size_t baseline = withPanels - permanent;
+
+    printf("  the framework itself uses %u bytes\n", (unsigned int)baseline);
 
     printf("  the panels of the top layer use %u bytes\n", (unsigned int)permanent);
 
@@ -1335,23 +1403,44 @@ static void test_the_memory_of_the_device(void)
 
     // The screen of the home. It is the screen the device shows most of the
     // time.
-    ui_homeScreen_screen_init();
-    lv_disp_load_scr(ui_homeScreen);
+    loadScreen(0);
     lv_timer_handler();
 
     size_t home = harness_memory_used() - baseline - permanent;
 
     printf("  the screen of the home uses %u bytes\n", (unsigned int)home);
 
+    harness_memory_report("the screen of the home");
+
     forgetScreen(&ui_homeScreen);
+
+    // The screen of the temperatures.
+    loadScreen(1);
+    lv_timer_handler();
+
+    size_t temperature = harness_memory_used() - baseline - permanent;
+
+    printf("  the screen of the temperatures uses %u bytes\n", (unsigned int)temperature);
+
+    harness_memory_report("the screen of the temperatures");
+
+    forgetScreen(&ui_temperatureScreen);
+
+    // The screen of the controls.
+    loadScreen(2);
+    lv_timer_handler();
+
+    size_t control = harness_memory_used() - baseline - permanent;
+
+    printf("  the screen of the controls uses %u bytes\n", (unsigned int)control);
+
+    harness_memory_report("the screen of the controls");
+
+    forgetScreen(&ui_controlScreen);
 
     // The screen of the filament with the editor of the AMS on top of it.
     // It is the biggest screen of the device.
-    ui_homeScreen = lv_obj_create(NULL);
-    lv_obj_del(ui_homeScreen);
-
-    ui_filamentScreen_screen_init();
-    lv_disp_load_scr(ui_filamentScreen);
+    loadScreen(3);
     lv_timer_handler();
 
     size_t filament = harness_memory_used() - baseline - permanent;
@@ -1400,11 +1489,7 @@ static void test_the_memory_of_the_device(void)
     // the settings and the screen of the portal at the same time.
     ui_provision_close();
 
-    ui_homeScreen = lv_obj_create(NULL);
-    lv_obj_del(ui_homeScreen);
-
-    ui_settingsScreen_screen_init();
-    lv_disp_load_scr(ui_settingsScreen);
+    loadScreen(4);
     lv_timer_handler();
 
     size_t settings = harness_memory_used() - baseline - permanent;
@@ -1439,10 +1524,6 @@ static void test_the_memory_of_the_device(void)
 
     ui_provision_close();
     forgetScreen(&ui_settingsScreen);
-
-    // The panels are taken away again, so the next test starts clean.
-    lv_obj_del(confirm);
-    lv_obj_del(hms);
 
     lv_timer_handler();
 }
@@ -1692,9 +1773,16 @@ static void test_the_portal_at_the_start_of_the_device(void)
 
     ui_provision_close();
 
-    ui_introScreen_screen_init();
-    lv_disp_load_scr(introScreen);
+    // The device shows the screen of the introduction when it wakes up. The
+    // screen it had before is gone: the device has just started.
+    lv_obj_t *empty = throwTheScreenAway();
+
+    loadScreen(-1);
     lv_timer_handler();
+
+    // The empty screen has done its work: the screen of the introduction is
+    // on the screen now.
+    ui_screen_throw_away(empty);
 
     size_t intro = harness_memory_used();
 
@@ -1704,6 +1792,10 @@ static void test_the_portal_at_the_start_of_the_device(void)
     ui_provision_open(false);
 
     check(ui_provision_is_open(), "the portal opens over the screen of the introduction");
+
+    // The screen of the introduction is not thrown away: the device is still
+    // waking up, and the text of that screen is still being written.
+    check(introScreen != NULL, "the screen of the introduction is still there");
 
     // The code is the whole point of the screen when the device starts.
     check(findByClass(lv_layer_top(), &lv_canvas_class) != NULL,
@@ -2033,11 +2125,7 @@ static void test_the_cloud_of_the_device(void)
     printf("the cloud of the device\n");
 
     // Without an account the row of the cloud is not on the screen.
-    ui_homeScreen = lv_obj_create(NULL);
-    lv_obj_del(ui_homeScreen);
-
-    ui_settingsScreen_screen_init();
-    lv_disp_load_scr(ui_settingsScreen);
+    loadScreen(4);
     lv_timer_handler();
 
     lv_obj_t *hidden = findByText(ui_settingsScreen, "No printer in the account");
@@ -2051,8 +2139,7 @@ static void test_the_cloud_of_the_device(void)
 
     forgetScreen(&ui_settingsScreen);
 
-    ui_settingsScreen_screen_init();
-    lv_disp_load_scr(ui_settingsScreen);
+    loadScreen(4);
     lv_timer_handler();
 
     lv_obj_t *paired = findByText(ui_settingsScreen, "Printer of the user");
@@ -2066,8 +2153,7 @@ static void test_the_cloud_of_the_device(void)
 
     forgetScreen(&ui_settingsScreen);
 
-    ui_settingsScreen_screen_init();
-    lv_disp_load_scr(ui_settingsScreen);
+    loadScreen(4);
     lv_timer_handler();
 
     lv_obj_t *longName = findByText(ui_settingsScreen, "A printer with a very long name indeed");
@@ -2111,11 +2197,7 @@ static void test_the_choice_of_the_source(void)
 {
     printf("the choice of the source of the status\n");
 
-    ui_homeScreen = lv_obj_create(NULL);
-    lv_obj_del(ui_homeScreen);
-
-    ui_filamentScreen_screen_init();
-    lv_disp_load_scr(ui_filamentScreen);
+    loadScreen(3);
     lv_timer_handler();
 
     ui_amsEditor_open();
@@ -2287,11 +2369,7 @@ static void test_the_choice_of_the_material(void)
     strcpy(external->tray_color, "FFFFFFFF");
     strcpy(external->tray_info_idx, "GFB99");
 
-    ui_homeScreen = lv_obj_create(NULL);
-    lv_obj_del(ui_homeScreen);
-
-    ui_filamentScreen_screen_init();
-    lv_disp_load_scr(ui_filamentScreen);
+    loadScreen(3);
     lv_timer_handler();
     memoryMark("the filament screen");
 
@@ -2353,7 +2431,7 @@ static void test_the_choice_of_the_material(void)
     memoryMark("the slot");
 
     // The list of the materials.
-    pressButton(lv_layer_top(), "CHOOSE MATERIAL");
+    pressButton(lv_layer_top(), "SET MATERIAL");
 
     printf("  the list of the materials uses %u bytes, %u are left\n",
            (unsigned int)harness_memory_used(), (unsigned int)harness_memory_free());
@@ -2366,8 +2444,8 @@ static void test_the_choice_of_the_material(void)
           "the list of the materials has the kind of the spool in the slot");
     check(findExactText(lv_layer_top(), "ABS") != NULL,
           "the list of the materials has a kind for every material");
-    check(findExactText(lv_layer_top(), "PETG HF") != NULL,
-          "the list of the materials has the kinds with a long name");
+    check(findExactText(lv_layer_top(), "MORE") != NULL,
+          "the list of the materials has a way into all the kinds");
 
     // The profiles of the kind of material are below the row.
     check(findExactText(lv_layer_top(), "PLA") != NULL,
@@ -2390,6 +2468,36 @@ static void test_the_choice_of_the_material(void)
           "the list of the materials only shows the kind that was chosen");
 
     checkTheLayout(lv_layer_top(), 0x1c1c1e, "the list of one kind of material");
+
+    // The list of all the kinds.
+    //
+    // The row of the kinds holds the kinds that are used most: a chip takes
+    // three hundred bytes of the memory of the device and there are more
+    // kinds than fit on the screen. The rest of them are a page at a time.
+    pressLabel(lv_layer_top(), "MORE");
+
+    check(findByText(lv_layer_top(), "KINDS OF MATERIAL") != NULL,
+          "the list of all the kinds has a title");
+    check(findByText(lv_layer_top(), "HIPS") != NULL,
+          "the list of all the kinds has the kinds of the first page");
+    check(findByText(lv_layer_top(), "PROFILES") != NULL,
+          "the list of all the kinds says how much there is to choose from");
+
+    // The list of the kinds is a page at a time, so the kinds with a long
+    // name are on a page of their own.
+    pressButton(lv_layer_top(), ">");
+
+    check(findByText(lv_layer_top(), "PETG HF") != NULL,
+          "the list of all the kinds has the kinds with a long name");
+
+    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the list of all the kinds");
+    memoryMark("the list of all the kinds");
+
+    // A kind of the list is chosen: the profiles of it are shown.
+    pressButton(lv_layer_top(), "< BACK");
+
+    check(findByText(lv_layer_top(), "COLOURS") != NULL,
+          "the way back from the list of all the kinds leads to the profiles");
 
     // A profile of the kind: the colours of it are shown.
     pressButton(lv_layer_top(), "ABS");
@@ -2436,7 +2544,7 @@ static void test_the_choice_of_the_material(void)
           "the device tells the printer the temperatures of the spool");
 
     // The manual entry: a material the library does not know.
-    pressButton(lv_layer_top(), "CHOOSE MATERIAL");
+    pressButton(lv_layer_top(), "SET MATERIAL");
     pressButton(lv_layer_top(), "CUSTOM");
 
     check(findByText(lv_layer_top(), "CUSTOM MATERIAL") != NULL,
@@ -2491,7 +2599,85 @@ static void test_the_choice_of_the_material(void)
 // The slots of the AMS stand in the top bar of the home screen, next to
 // the sign of the network and the camera. They are always there, so the
 // section of the filament does not move, and they carry the colours of the
-// filaments that are in the slots.
+// The light of the chamber.
+//
+// The button shows the light as the printer says it is. When the printer is
+// not there, the button says that instead of pretending that something
+// happened.
+//
+// The mark of the light is always the bulb: the font of the device has no
+// mark for a warning, so a bulb that is red says what a warning mark would
+// say. A mark that the font does not have is a hole on the screen.
+static void test_the_light_of_the_chamber(void)
+{
+    printf("the light of the chamber\n");
+
+    memset(&bambuStatus, 0, sizeof(bambuStatus));
+
+    // The light of the chamber belongs to the settings of the device. It is
+    // not on the screen of the home: the home is about the print, and the
+    // light is a setting of the printer.
+    loadScreen(4);
+    lv_timer_handler();
+
+    check(findByText(ui_settingsComponent, "Chamber light") != NULL,
+          "the settings of the device have the light of the chamber");
+
+    lv_obj_t *icon = findExactText(ui_settingsComponent, "w");
+
+    check(icon != NULL, "the settings of the device have the bulb of the light");
+
+    if (icon == NULL)
+    {
+        forgetScreen(&ui_settingsScreen);
+        return;
+    }
+
+    // The printer says the light is on.
+    XTOUCH_MESSAGE_DATA message;
+    message.data = 1;
+    lv_msg_send(XTOUCH_ON_LIGHT_REPORT, &message);
+    lv_timer_handler();
+
+    check(strcmp(lv_label_get_text(icon), "w") == 0, "the bulb is still the bulb when the light is on");
+
+    lv_color_t on = lv_obj_get_style_text_color(icon, LV_PART_MAIN);
+    check(on.full == lv_color_hex(0x2aff00).full, "the bulb is green when the light is on");
+
+    // The printer says the light is off.
+    message.data = 0;
+    lv_msg_send(XTOUCH_ON_LIGHT_REPORT, &message);
+    lv_timer_handler();
+
+    check(strcmp(lv_label_get_text(icon), "w") == 0, "the bulb is still the bulb when the light is off");
+
+    lv_color_t off = lv_obj_get_style_text_color(icon, LV_PART_MAIN);
+    check(off.full == lv_color_hex(0x888888).full, "the bulb is grey when the light is off");
+
+    // The printer is not there: the commands cannot go out.
+    lv_msg_send(XTOUCH_ON_PRINTER_AWAY, NULL);
+    lv_timer_handler();
+
+    check(strcmp(lv_label_get_text(icon), "w") == 0, "the bulb is still the bulb when the printer is away");
+
+    lv_color_t away = lv_obj_get_style_text_color(icon, LV_PART_MAIN);
+    check(away.full == lv_color_hex(0xff3b30).full, "the bulb is red when the printer is away");
+
+    // Every mark the device shows has to be in the font of the device.
+    const char *marks[] = {"w", "x", "y", "p", "0", "1", "2", "3", "h", "f", "e", "g"};
+
+    for (unsigned int i = 0; i < sizeof(marks) / sizeof(marks[0]); i++)
+    {
+        lv_font_glyph_dsc_t glyph;
+
+        bool found = lv_font_get_glyph_dsc(&ui_font_xlcd, &glyph, marks[i][0], 0);
+        check(found, "the mark of the device is in the font of the device");
+    }
+
+    forgetScreen(&ui_settingsScreen);
+}
+
+// The filaments that are in the slots.
 static void test_the_slots_in_the_top_bar(void)
 {
     printf("the slots in the top bar\n");
@@ -2516,8 +2702,7 @@ static void test_the_slots_in_the_top_bar(void)
         strncpy(unit->trays[tray].tray_color, colours[tray], sizeof(unit->trays[tray].tray_color) - 1);
     }
 
-    ui_homeScreen_screen_init();
-    lv_disp_load_scr(ui_homeScreen);
+    loadScreen(0);
     lv_timer_handler();
 
     lv_obj_t *strip = ui_home_ams_strip();
@@ -2563,16 +2748,33 @@ static void test_the_slots_in_the_top_bar(void)
         }
     }
 
-    // A box is touched: the editor of the AMS opens on the slot.
+    // A box is touched: the list of the slots of the AMS opens. It is the
+    // same page that the button "AMS SLOTS" of the filament screen opens,
+    // so the user has one place to go to from everywhere on the device.
     lv_obj_t *first = lv_obj_get_child(strip, 0);
     lv_event_send(first, LV_EVENT_CLICKED, NULL);
     lv_timer_handler();
 
-    check(findByText(lv_layer_top(), "AMS 1   SLOT 1") != NULL,
-          "the editor of the AMS opens on the slot that was touched");
+    check(findByText(lv_layer_top(), "AMS 1") != NULL,
+          "the editor of the AMS opens on the list of the slots");
+    check(findByText(lv_layer_top(), "AMS 1   SLOT 1") == NULL,
+          "the editor of the AMS does not open on a single slot");
 
     ui_amsEditor_close();
     lv_timer_handler();
+
+    // The home screen was thrown away while the editor was there: the editor
+    // covers the whole screen, and the memory of the device is better off
+    // without it. It is built again now, so the strip of the slots is a new
+    // one.
+    strip = ui_home_ams_strip();
+
+    check(strip != NULL, "the home screen is there again with its strip of the slots");
+
+    if (strip == NULL)
+    {
+        return;
+    }
 
     // The printer says nothing at all: the boxes are still there, so the
     // screen does not move.
@@ -2600,13 +2802,20 @@ static void test_the_slots_in_the_top_bar(void)
     check(shown.full == lv_color_hex(0x123456).full,
           "the first box carries the colour of the external spool");
 
-    // A box is touched without an AMS: the editor opens on the external
-    // spool.
+    // A box is touched without an AMS: the list of the slots opens, and the
+    // external spool is on it.
     lv_event_send(empty, LV_EVENT_CLICKED, NULL);
     lv_timer_handler();
 
+    check(findByText(lv_layer_top(), "AMS 1") != NULL,
+          "the editor of the AMS opens on the list of the slots without an AMS");
+
+    // The external spool has a page of its own, behind the units.
+    pressButton(lv_layer_top(), ">");
+    lv_timer_handler();
+
     check(findByText(lv_layer_top(), "EXTERNAL SPOOL") != NULL,
-          "the editor of the AMS opens on the external spool");
+          "the list of the slots has the external spool");
 
     ui_amsEditor_close();
     lv_timer_handler();
@@ -2670,6 +2879,68 @@ static void test_the_editor_without_a_printer(void)
     xTouchConfig.xTouchAmsUnits = 0;
 }
 
+// The screen of the filament.
+//
+// The spool of the filament stands between the buttons that load and unload
+// it. It has to have room of its own: a spool that stands on the buttons
+// around it is a spool the user cannot read.
+static void test_the_screen_of_the_filament(void)
+{
+    printf("the screen of the filament\n");
+
+    loadScreen(3);
+    lv_timer_handler();
+
+    LabelEntry labels[MAX_LABELS];
+    int count = collectLabels(ui_filamentScreen, labels, 0);
+
+    printf("  the screen of the filament carries %d texts\n", count);
+
+    for (int i = 0; i < count; i++)
+    {
+        printf("  the text \"%s\" is in %d,%d - %d,%d\n",
+               labels[i].text,
+               labels[i].area.x1, labels[i].area.y1,
+               labels[i].area.x2, labels[i].area.y2);
+    }
+
+    // The spool of the filament stands between the unload and the load. It
+    // may not stand on either of them.
+    //
+    // The texts are looked for in the part of the screen with the filament
+    // and not in the whole screen: the side bar has a mark of its own that
+    // is the same letter.
+    lv_obj_t *unload = findExactText(ui_filamentComponent, "UN\nLOAD");
+    lv_obj_t *spool = findExactText(ui_filamentComponent, "n");
+    lv_obj_t *load = findExactText(ui_filamentComponent, "LOAD");
+
+    check(unload != NULL, "the screen of the filament has an unload button");
+    check(spool != NULL, "the screen of the filament has the spool of the filament");
+    check(load != NULL, "the screen of the filament has a load button");
+
+    if (unload != NULL && spool != NULL && load != NULL)
+    {
+        lv_area_t unloadArea;
+        lv_area_t spoolArea;
+        lv_area_t loadArea;
+
+        areaOf(unload, &unloadArea);
+        areaOf(spool, &spoolArea);
+        areaOf(load, &loadArea);
+
+        // The spool is between the two buttons: it does not touch the one
+        // above it and it does not touch the one below it.
+        check(spoolArea.y1 >= unloadArea.y2, "the spool does not stand on the unload button");
+        check(spoolArea.y2 <= loadArea.y1, "the spool does not stand on the load button");
+    }
+
+    // The picture of the screen is taken while the screen is still there.
+    lv_timer_handler();
+    lv_refr_now(lv_disp_get_default());
+    harness_save("/tmp/xtouch-filament.ppm");
+
+    forgetScreen(&ui_filamentScreen);
+}
 int main(int argc, char **argv)
 {
     // The output has to appear at once, so a crash does not swallow it.
@@ -2682,6 +2953,11 @@ int main(int argc, char **argv)
     // The events of the user interface need their numbers before any screen
     // is built, the way the device does it.
     harness_register_events();
+
+    // The panels of the top layer of the device live for as long as the
+    // device is on. The harness makes them now, the way the device makes
+    // them when it starts.
+    initTopLayer();
 
     // The memory of the device can be measured on its own. The theme of the
     // framework grows with every kind of object it has seen, so the numbers
@@ -2706,6 +2982,8 @@ int main(int argc, char **argv)
     test_the_cloud_of_the_device();
     test_the_choice_of_the_source();
     test_the_choice_of_the_material();
+    test_the_screen_of_the_filament();
+    test_the_light_of_the_chamber();
     test_the_slots_in_the_top_bar();
     test_the_editor_without_a_printer();
     test_the_portal_at_the_start_of_the_device();

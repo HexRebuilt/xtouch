@@ -177,6 +177,13 @@ static inline void xtouch_materials_save_cache()
 // Restores the remote entries from the filesystem.
 static inline int xtouch_materials_load_cache()
 {
+    // A device that never had a remote source has no cache. The file is not
+    // read then, so the log does not call a missing file an error.
+    if (!xtouch_filesystem_exist(LittleFS, xtouch_paths_materials))
+    {
+        return 0;
+    }
+
     DynamicJsonDocument doc(4096);
     doc = xtouch_filesystem_readJson(LittleFS, xtouch_paths_materials, false, 4096);
 

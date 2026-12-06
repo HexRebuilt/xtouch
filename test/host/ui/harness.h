@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "lvgl.h"
+#include "ui/ui_msgs.h"
 #include "xtouch/provisioning.h"
 
 #ifdef __cplusplus
@@ -30,6 +31,8 @@ extern "C" {
     size_t harness_memory_used(void);
     size_t harness_memory_peak(void);
     size_t harness_memory_free(void);
+
+    void harness_memory_report(const char *what);
 
     // Takes memory away from the user interface, so it runs out of it.
     size_t harness_memory_squeeze(size_t bytes);
@@ -104,6 +107,11 @@ extern "C" {
     extern lv_obj_t *ui_sidebarComponent;
     extern lv_obj_t *ui_homeScreen;
     extern lv_obj_t *ui_filamentScreen;
+    extern lv_obj_t *ui_filamentComponent;
+
+    // The screen of the settings, with the light of the chamber in it.
+    extern lv_obj_t *ui_settingsScreen;
+    extern lv_obj_t *ui_settingsComponent;
 
     // The screen of the filament with the editor of the AMS on top of it.
     void ui_filamentScreen_screen_init(void);
@@ -113,6 +121,14 @@ extern "C" {
     // The screen of the home.
     void ui_homeScreen_screen_init(void);
     extern lv_obj_t *ui_homeComponent;
+
+    // The screen of the temperatures and the screen of the controls. Every
+    // screen of the device has to fit in the pool of the screen, so every
+    // screen of the device is measured.
+    void ui_temperatureScreen_screen_init(void);
+    extern lv_obj_t *ui_temperatureScreen;
+    void ui_controlScreen_screen_init(void);
+    extern lv_obj_t *ui_controlScreen;
 
     // The strip of the slots in the top bar of the home screen and the
     // colours of the filaments that are in them.
@@ -127,6 +143,10 @@ extern "C" {
     // The panels of the top layer of the device.
     lv_obj_t *ui_confirmPanel_create(lv_obj_t *parent);
     lv_obj_t *ui_hmsPanel_create(lv_obj_t *parent);
+
+    // The font of the marks of the device. The test looks at the marks, so
+    // it has to know which of them the font really has.
+    LV_FONT_DECLARE(ui_font_xlcd);
 
     // Gives the events of the user interface their numbers, the way the
     // device does when it starts.

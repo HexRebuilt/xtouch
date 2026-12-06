@@ -52,10 +52,31 @@ void xtouch_device_set_print_state(String state)
     lastPrintState = state;
 }
 
-void xtouch_device_publish(String request)
+// Sends a command to the printer.
+//
+// The answer is whether the command went out. A command that did not go
+// out is a command the printer never heard of, and the user has to know
+// that: a button that changes when nothing happened is a lie.
+bool xtouch_device_publish(String request)
 {
-    xtouch_pubSubClient.publish(xtouch_mqtt_request_topic.c_str(), request.c_str());
+    // The connection belongs to one task at a time.
+    //
+    // The task of the try may be in the middle of the handshake right now,
+    // and the handshake and the sending of a message both work on the same
+    // pieces of memory. So the command goes out only when the connection is
+    // free; when it is not, the command did not go out and the user is told
+    // so.
+    if (!xtouch_mqtt_client_try())
+    {
+        return false;
+    }
+
+    bool sent = xtouch_pubSubClient.publish(xtouch_mqtt_request_topic.c_str(), request.c_str());
+
+    xtouch_mqtt_client_give();
+
     delay(10);
+    return sent;
 }
 
 void xtouch_device_get_version()
@@ -169,14 +190,20 @@ void xtouch_device_move_axis(String axis, double value, int speed)
     xtouch_device_gcode_line(String(cmd));
 }
 
-void xtouch_device_onLightToggleCommand(lv_msg_t *m)
+// The light of the chamber is turned on or off.
+//
+// The state of the light is the one the printer says it is, so the button
+// on the screen follows the printer and not the press of the finger. When
+// the command cannot go out - the printer is not there - the screen is told
+// so, because a light that stays the way it is has to have a reason.
+static void xtouch_device_light_set(bool turnOn)
 {
-
     DynamicJsonDocument json(256);
     json["system"]["command"] = "ledctrl";
     json["system"]["led_node"] = "chamber_light";
     json["system"]["sequence_id"] = xtouch_device_next_sequence();
-    json["system"]["led_mode"] = bambuStatus.chamberLed ? "off" : "on";
+
+    json["system"]["led_mode"] = turnOn ? "on" : "off";
     json["system"]["led_on_time"] = 500;
     json["system"]["led_off_time"] = 500;
     json["system"]["loop_times"] = 0;
@@ -185,122 +212,164 @@ void xtouch_device_onLightToggleCommand(lv_msg_t *m)
 
     String result;
     serializeJson(json, result);
-    xtouch_device_publish(result);
-    delay(10);
+
+    if (!xtouch_device_publish(result))
+    {
+        // The printer is not there. The light stays the way it is.
+        XTOUCH_MESSAGE_DATA eventData;
+        eventData.data = 0;
+        lv_msg_send(XTOUCH_ON_PRINTER_AWAY, &eventData);
+        return;
+    }
+
+    // The command went out. The light is the way it was asked for, until the
+    // printer says otherwise.
+    //
+    // The state of the light is kept here as well, so a second press asks
+    // for the other way round even when the printer has not answered yet.
+    bambuStatus.chamberLed = turnOn;
+
+    XTOUCH_MESSAGE_DATA eventData;
+    eventData.data = turnOn ? 1 : 0;
+    lv_msg_send(XTOUCH_ON_LIGHT_REPORT, &eventData);
 }
 
-void xtouch_device_onHomeCommand(lv_msg_t *m)
+// The button of the screen: the light goes the other way round.
+void xtouch_device_onLightToggleCommand(void *s, lv_msg_t *m)
+{
+    (void)s;
+    (void)m;
+
+    xtouch_device_light_set(!bambuStatus.chamberLed);
+}
+
+// The page of the setup: the light goes the way the page asks for.
+void xtouch_device_onLightSetCommand(void *s, lv_msg_t *m)
+{
+    (void)s;
+
+    if (m == NULL || m->payload == NULL)
+    {
+        return;
+    }
+
+    XTOUCH_MESSAGE_DATA *wanted = (XTOUCH_MESSAGE_DATA *)m->payload;
+
+    xtouch_device_light_set(wanted->data != 0);
+}
+
+void xtouch_device_onHomeCommand(void *s, lv_msg_t *m)
 {
     xtouch_device_gcode_line("G28 \n");
 }
 
-void xtouch_device_onLeftCommand(lv_msg_t *m)
+void xtouch_device_onLeftCommand(void *s, lv_msg_t *m)
 {
     xtouch_device_move_axis("X", controlMode.inc == 10 ? -10 : -1, XTOUCH_DEVICE_CONTROL_MOVE_SPEED_XY);
 }
 
-void xtouch_device_onRightCommand(lv_msg_t *m)
+void xtouch_device_onRightCommand(void *s, lv_msg_t *m)
 {
     xtouch_device_move_axis("X", controlMode.inc == 10 ? 10 : 1, XTOUCH_DEVICE_CONTROL_MOVE_SPEED_XY);
 }
 
-void xtouch_device_onUpCommand(lv_msg_t *m)
+void xtouch_device_onUpCommand(void *s, lv_msg_t *m)
 {
     String axis = controlMode.axis == ControlAxisXY ? "Y" : "Z";
     int multiplier = axis == "Y" ? 1 : -1;
     xtouch_device_move_axis(axis, controlMode.inc == 10 ? 10 * multiplier : 1 * multiplier, axis == "Y" ? XTOUCH_DEVICE_CONTROL_MOVE_SPEED_XY : XTOUCH_DEVICE_CONTROL_MOVE_SPEED_Z);
 }
 
-void xtouch_device_onDownCommand(lv_msg_t *m)
+void xtouch_device_onDownCommand(void *s, lv_msg_t *m)
 {
     String axis = controlMode.axis == ControlAxisXY ? "Y" : "Z";
     int multiplier = axis == "Y" ? -1 : 1;
     xtouch_device_move_axis(axis, controlMode.inc == 10 ? 10 * multiplier : 1 * multiplier, axis == "Y" ? XTOUCH_DEVICE_CONTROL_MOVE_SPEED_XY : XTOUCH_DEVICE_CONTROL_MOVE_SPEED_Z);
 }
 
-void xtouch_device_onBedTargetTempCommand(lv_msg_t *m)
+void xtouch_device_onBedTargetTempCommand(void *s, lv_msg_t *m)
 {
     bambuStatus.bed_target_temper = controlMode.target_bed_temper;
     xtouch_device_gcode_line("M140 S" + String(controlMode.target_bed_temper) + "\n");
     xtouch_device_pushall();
 }
 
-void xtouch_device_onNozzleTargetCommand(lv_msg_t *m)
+void xtouch_device_onNozzleTargetCommand(void *s, lv_msg_t *m)
 {
     bambuStatus.nozzle_target_temper = controlMode.target_nozzle_temper;
     xtouch_device_gcode_line("M104 S" + String(controlMode.target_nozzle_temper) + "\n");
     xtouch_device_pushall();
 }
 
-void xtouch_device_onPartSpeedCommand(lv_msg_t *m)
+void xtouch_device_onPartSpeedCommand(void *s, lv_msg_t *m)
 {
     xtouch_device_gcode_line("M106 P1 S" + String(bambuStatus.cooling_fan_speed) + " \n");
     delay(10);
     xtouch_device_pushall();
 }
 
-void xtouch_device_onAuxSpeedCommand(lv_msg_t *m)
+void xtouch_device_onAuxSpeedCommand(void *s, lv_msg_t *m)
 {
     xtouch_device_gcode_line("M106 P2 S" + String(bambuStatus.big_fan1_speed) + "\n");
     delay(10);
     xtouch_device_pushall();
 }
 
-void xtouch_device_onChamberSpeedCommand(lv_msg_t *m)
+void xtouch_device_onChamberSpeedCommand(void *s, lv_msg_t *m)
 {
     xtouch_device_gcode_line("M106 P3 S" + String(bambuStatus.big_fan2_speed) + "\n");
     delay(10);
     xtouch_device_pushall();
 }
 
-void xtouch_device_onPrintSpeedCommand(lv_msg_t *m)
+void xtouch_device_onPrintSpeedCommand(void *s, lv_msg_t *m)
 {
     xtouch_device_set_printing_speed(bambuStatus.printing_speed_lvl);
     delay(10);
     xtouch_device_pushall();
 }
 
-void xtouch_device_onIncSwitchCommand(lv_msg_t *m)
+void xtouch_device_onIncSwitchCommand(void *s, lv_msg_t *m)
 {
     controlMode.inc = controlMode.inc == 1 ? 10 : 1;
 }
 
-void xtouch_device_onStopCommand(lv_msg_t *m)
+void xtouch_device_onStopCommand(void *s, lv_msg_t *m)
 {
     xtouch_device_publish(xtouch_device_print_action("stop"));
     delay(10);
     xtouch_device_pushall();
 }
 
-void xtouch_device_onPauseCommand(lv_msg_t *m)
+void xtouch_device_onPauseCommand(void *s, lv_msg_t *m)
 {
     xtouch_device_publish(xtouch_device_print_action("pause"));
     delay(10);
     xtouch_device_pushall();
 }
 
-void xtouch_device_onResumeCommand(lv_msg_t *m)
+void xtouch_device_onResumeCommand(void *s, lv_msg_t *m)
 {
     xtouch_device_publish(xtouch_device_print_action("resume"));
     delay(10);
     xtouch_device_pushall();
 }
 
-void xtouch_device_onNozzleUp(lv_msg_t *m)
+void xtouch_device_onNozzleUp(void *s, lv_msg_t *m)
 {
     xtouch_device_gcode_line("M83 \nG0 E-10.0 F900\n");
     delay(10);
     xtouch_device_pushall();
 }
 
-void xtouch_device_onNozzleDown(lv_msg_t *m)
+void xtouch_device_onNozzleDown(void *s, lv_msg_t *m)
 {
     xtouch_device_gcode_line("M83 \nG0 E10.0 F900\n");
     delay(10);
     xtouch_device_pushall();
 }
 
-void xtouch_device_onLoadFilament(lv_msg_t *m)
+void xtouch_device_onLoadFilament(void *s, lv_msg_t *m)
 {
     if (xtouch_can_load_filament())
     {
@@ -308,7 +377,7 @@ void xtouch_device_onLoadFilament(lv_msg_t *m)
     }
 }
 
-void xtouch_device_onUnloadFilament(lv_msg_t *m)
+void xtouch_device_onUnloadFilament(void *s, lv_msg_t *m)
 {
     if (xtouch_bblp_is_x1Series() && !bambuStatus.ams_support_virtual_tray)
     {

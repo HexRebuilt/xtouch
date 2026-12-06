@@ -18,6 +18,14 @@ test/host/site/out
 # The work of the device: the scripts that flash it and the logs it writes.
 .out
 
+# The list of the files of the program that the editor of the sources asks
+# for. It is made by the build, so it is not part of the sources.
+compile_commands.json
+
 # The library the host tests are built against. It is downloaded and built
 # by the script of the tests, so it is not part of the sources.
 test/host/.cache
+
+# The secure side of mbedTLS that is built for the chip. It is downloaded and
+# built by the script of the build, so it is not part of the sources.
+tools/mbedtls/.cache

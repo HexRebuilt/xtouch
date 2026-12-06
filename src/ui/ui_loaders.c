@@ -4,6 +4,8 @@
 
 #include "ui.h"
 #include "ui_msgs.h"
+#include "ui_screen.h"
+#include "ui_pool.h"
 
 void sendMqttMsg(int message, uint32_t data)
 {
@@ -84,14 +86,14 @@ void introCaptionSetFmt(const char *format, ...)
 
 void loadScreen(int screen)
 {
-    xTouchConfig.currentScreenIndex = screen;
-
     // The intro screen is put on top of the screen that is showing.
     //
     // The screen of the display has to be there all the time, so it is not
     // taken away: the intro screen comes back over it when it is needed.
     if (screen == -1)
     {
+        xTouchConfig.currentScreenIndex = screen;
+
         introScreenAlive = true;
         ui_introScreen_screen_init();
         lv_disp_load_scr(introScreen);
@@ -100,12 +102,24 @@ void loadScreen(int screen)
 
     introScreenAlive = false;
 
+    // The screen that is showing is thrown away and the new one is built in
+    // the memory it left.
+    //
+    // The empty screen takes the place of the old one while it is thrown
+    // away: the framework cannot draw without a screen, and the screen that
+    // is showing cannot be thrown away while it is showing.
     lv_obj_t *current = lv_scr_act();
-    if (current != NULL)
+    lv_obj_t *empty = ui_screen_empty_takes_the_place();
+
+    if (empty == NULL)
     {
-        lv_obj_clean(current);
-        lv_obj_del(current);
+        // There is no room for the empty screen, so the screen that is
+        // showing stays: a screen that is not what the user asked for is
+        // better than a device that falls over.
+        return;
     }
+
+    ui_screen_throw_away(current);
 
     switch (screen)
     {
@@ -131,12 +145,25 @@ void loadScreen(int screen)
         break;
     }
 
+    // The empty screen has done its work: the new screen is on the screen.
+    ui_screen_throw_away(empty);
+
+    xTouchConfig.currentScreenIndex = screen;
+
     fillScreenData(screen);
 
     if (screen >= 0 && screen < 5)
     {
         ui_sidebarComponent_set_active(screen);
     }
+
+    // How much of the pool of the screen is left after this screen.
+    //
+    // The device has one pool of memory for the screen, and every screen
+    // takes its part of it. The trace says how much is left, so a screen
+    // that does not fit is seen on the log of the device instead of being
+    // felt by the user as a screen that does not come.
+    xtouch_pool_trace("a screen is built");
 }
 
 void initTopLayer()

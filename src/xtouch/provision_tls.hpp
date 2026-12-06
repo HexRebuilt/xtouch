@@ -81,6 +81,35 @@ static void xtouch_tls_disconnect(XTouchTlsSession *session);
 // Frees everything the session holds.
 static void xtouch_tls_end(XTouchTlsSession *session);
 
+// Makes the context of the connection.
+//
+// The context holds the two pieces of sixteen kilobytes of the handshake.
+// They are wanted in one piece each, and the memory of the chip is only in
+// one piece at the start of the device: the network of the user breaks it
+// into bits. So the context is made at the start of the device and kept for
+// as long as the portal lives. Every browser after that uses it again, and
+// the room it takes is never given back.
+//
+// Returns 0 on success and a negative mbedTLS error code otherwise.
+static int xtouch_tls_open(XTouchTlsSession *session)
+{
+    if (!xtouch_tls_live(session) || !session->serverReady)
+    {
+        return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+    }
+
+    if (session->contextReady)
+    {
+        return 0;
+    }
+
+    int ret = mbedtls_ssl_setup(&session->ssl, &session->config);
+
+    session->contextReady = (ret == 0);
+
+    return ret;
+}
+
 static int xtouch_tls_bio_read(void *context, unsigned char *buffer, size_t length)
 {
     XTouchTlsSession *session = (XTouchTlsSession *)context;
@@ -197,11 +226,10 @@ static int xtouch_tls_server(XTouchTlsSession *session,
 
 // Starts the connection of one browser over a transport.
 //
-// The context of the connection is made for the first browser and used
-// again for every browser after that. The handshake of the last browser is
-// thrown away, but the memory it took stays: the memory of the chip is
-// small and a portal that makes 42 KB of room for every visitor cannot
-// keep its page open.
+// The context of the connection was made at the start of the device, while
+// the memory of the chip was still in one piece. It is reset here for the
+// browser that comes: everything of the last handshake is thrown away, but
+// the memory of the context stays.
 //
 // Returns 0 on success and a negative mbedTLS error code otherwise.
 static int xtouch_tls_connect(XTouchTlsSession *session, XTouchTlsTransport transport)
@@ -213,21 +241,16 @@ static int xtouch_tls_connect(XTouchTlsSession *session, XTouchTlsTransport tran
 
     session->transport = transport;
 
-    int ret;
+    // The context is made the first time and used again after that.
+    bool wasReady = session->contextReady;
 
-    if (session->contextReady)
+    int ret = xtouch_tls_open(session);
+
+    if (ret == 0 && wasReady)
     {
         // The context is reset for the new browser. Everything of the last
         // handshake is thrown away; the memory of the context stays.
         ret = mbedtls_ssl_session_reset(&session->ssl);
-    }
-    else
-    {
-        // The first browser: the context of the connection is made here.
-        // It is made now and not when the portal starts, because the chip
-        // has more room for it when the device has settled down.
-        ret = mbedtls_ssl_setup(&session->ssl, &session->config);
-        session->contextReady = (ret == 0);
     }
 
     if (ret == 0)

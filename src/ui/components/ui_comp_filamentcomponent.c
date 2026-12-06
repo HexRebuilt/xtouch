@@ -267,7 +267,13 @@ lv_obj_t *ui_filamentComponent_create(lv_obj_t *comp_parent)
     lv_obj_t *cui_filamentScreenFilamentIcon;
     cui_filamentScreenFilamentIcon = lv_label_create(cui_filamentScreenFilament);
     lv_obj_set_width(cui_filamentScreenFilamentIcon, lv_pct(100));
-    lv_obj_set_flex_grow(cui_filamentScreenFilamentIcon, 1);
+    // The spool of the filament has a row of its own.
+    //
+    // The row is as high as the picture needs and not one pixel more, so
+    // the picture cannot spill over the buttons that stand above and below
+    // it. The row does not grow, so the buttons around it keep their room.
+    lv_obj_set_height(cui_filamentScreenFilamentIcon, 34);
+    lv_obj_set_flex_grow(cui_filamentScreenFilamentIcon, 0);
     lv_obj_set_align(cui_filamentScreenFilamentIcon, LV_ALIGN_CENTER);
     lv_label_set_text(cui_filamentScreenFilamentIcon, "n");
     lv_obj_clear_flag(cui_filamentScreenFilamentIcon, LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SNAPPABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_CHAIN); /// Flags
@@ -280,7 +286,7 @@ lv_obj_t *ui_filamentComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_style_border_width(cui_filamentScreenFilamentIcon, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_left(cui_filamentScreenFilamentIcon, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_right(cui_filamentScreenFilamentIcon, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_top(cui_filamentScreenFilamentIcon, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_top(cui_filamentScreenFilamentIcon, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_bottom(cui_filamentScreenFilamentIcon, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_color(cui_filamentScreenFilamentIcon, lv_color_hex(0x777777), LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(cui_filamentScreenFilamentIcon, 255, LV_PART_MAIN | LV_STATE_PRESSED);

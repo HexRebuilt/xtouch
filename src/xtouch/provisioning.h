@@ -12,7 +12,10 @@
 // set up over the air and a device set up with a configuration file end up in
 // the same state.
 
+#include <stdbool.h>
 #include <stddef.h>
+
+#include "types.h"
 
 #ifdef __cplusplus
 extern "C"
@@ -73,6 +76,17 @@ extern "C"
     // Whether the device is on the network of the user.
     bool xtouch_provision_on_network(void);
 
+    // Prepares the secure side of the portal.
+    //
+    // The connection of the browser wants two pieces of sixteen kilobytes in
+    // one piece each, and the memory of the chip is only in one piece at the
+    // start of the device: the network of the user breaks it into bits. So
+    // this is called before the network is up, and the secure side is kept
+    // for as long as the portal lives.
+    //
+    // It is safe to call it more than once: the second call does nothing.
+    bool xtouch_provision_prepare(void);
+
     // Opens the access point and starts the portal. The state of the portal
     // tells how far it got: XTOUCH_PROVISION_RUNNING means it answers.
     bool xtouch_provision_start(void);
@@ -93,11 +107,46 @@ extern "C"
     // open: the state tells whether the task is waiting, running or gone.
     const char *xtouch_provision_task_state(void);
 
+    // True while the portal is serving a browser.
+    //
+    // The printer waits for this to be over before it makes a *new* try: the
+    // handshake of TLS wants room that the page is using at that moment. The
+    // connection that is already there is not touched: the page of the setup
+    // and the printer talk at the same time.
+    bool xtouch_provision_serving(void);
+
+    // Says that the printer was tried at, or that there is no printer to try
+    // at.
+    //
+    // The portal waits for this before it looks for the networks around the
+    // device: the look takes a piece of the memory of the chip, and the
+    // connection of the printer wants that piece more than the look does.
+    void xtouch_provision_printer_tried(void);
+
+    // Waits until the printer was tried at, or until the time is over.
+    void xtouch_provision_wait_for_printer(uint32_t timeoutMs);
+
     // True when the configuration was written and the device has to restart.
     bool xtouch_provision_saved(void);
 
     // Forgets that a configuration was written, so the device can try again.
     void xtouch_provision_reset(void);
+
+    // The filament the portal chose for a slot.
+    //
+    // The portal runs in its own task, so it cannot talk to the framework of
+    // the screen itself. It writes the filament here and says that it is
+    // ready; the main loop takes it and tells the printer about it.
+    extern XTouchAmsFilamentSetting xtouch_provision_filament;
+    extern volatile bool xtouch_provision_filament_ready;
+
+    // The light of the chamber, as the page of the setup asked for it.
+    //
+    // The portal runs in its own task, so it cannot talk to the framework of
+    // the screen itself. It writes the state of the light here and says that
+    // it is ready; the main loop takes it and tells the printer about it.
+    extern bool xtouch_provision_light_on;
+    extern volatile bool xtouch_provision_light_ready;
 
 #ifdef __cplusplus
 } /*extern "C"*/

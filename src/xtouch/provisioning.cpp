@@ -12,6 +12,7 @@
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <Preferences.h>
+#include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -26,6 +27,11 @@
 #include "xtouch/provision_http.hpp"
 #include "xtouch/provision_form.hpp"
 #include "xtouch/provision_portal.hpp"
+#include "xtouch/provision_ams.hpp"
+#include "xtouch/mirror.h"
+#include "xtouch/heap.h"
+#include "xtouch/heap.h"
+#include "xtouch/loop_state.h"
 #include "xtouch/cloud.h"
 #include "xtouch/datasource.h"
 #include "xtouch/filesystem.h"
@@ -55,9 +61,39 @@
 // send a password over a plain connection.
 #define XTOUCH_PROVISION_PORT 443
 
-// The stack of the task of the portal. It has to hold the certificate of the
-// device and the session of the connection.
+// The stack of the task of the portal.
+//
+// The task makes the handshake of the browser and writes the page of the
+// setup. The handshake of TLS is the deepest thing the task does, and it
+// wants more room than the page: four kilobytes were not enough and the
+// device said so with a stack that was too small.
+//
+// The stack does not come out of the memory of the chip: it is kept in the
+// memory that is always there. The memory of the chip is in one piece only
+// at the start of the device, and every kilobyte of the heap is a kilobyte
+// that the connection of the printer cannot have. The room for the stack
+// comes from the pool of the screen, which is twice as big as the small
+// screen of this device needs.
 #define XTOUCH_PROVISION_STACK 12288
+
+// The stack of the task of the portal, in the memory that is always there.
+static StaticTask_t provisionTaskControl;
+static StackType_t provisionTaskStack[XTOUCH_PROVISION_STACK / sizeof(StackType_t)];
+
+// The stack of the task that looks for the networks around the device.
+//
+// The stack of this task does not come out of the memory of the chip: it is
+// kept in the memory that is always there.
+//
+// The reason is the memory of the connection of the printer. The handshake
+// of TLS wants its memory in one piece, and the piece of the chip is only
+// big enough for one handshake at a time. The task of the scan was taking
+// four kilobytes out of that piece, and the handshake of the printer was
+// then a few hundred bytes short of what it needs. The scan is over in a
+// few seconds and the task goes away, but the four kilobytes it took do
+// not come back in one piece: the radio of the device has taken its own
+// share of the piece by then.
+#define XTOUCH_PROVISION_SCAN_STACK 2560
 
 // The largest request the portal reads. The form of the page is small.
 #define XTOUCH_PROVISION_REQUEST_MAX 2048
@@ -117,6 +153,29 @@ static void provision_state_unlock(void)
 static volatile bool provisionRunning = false;
 static volatile bool provisionSaved = false;
 
+// True while the portal is serving a browser.
+//
+// The printer waits for this to be over: the connection of the printer
+// wants two pieces of sixteen kilobytes in one piece each, and the memory
+// of the chip does not have them while the page of the setup is open.
+static volatile bool provisionServing = false;
+
+// The filament the portal chose for a slot.
+//
+// The portal runs in its own task, so it cannot talk to the framework of the
+// screen itself. It writes the filament here and says that it is ready; the
+// main loop takes it and tells the printer about it.
+XTouchAmsFilamentSetting xtouch_provision_filament;
+volatile bool xtouch_provision_filament_ready = false;
+
+// The light of the chamber, as the page of the setup asked for it.
+//
+// The portal runs in its own task, so it cannot talk to the framework of the
+// screen itself. It writes the state of the light here and says that it is
+// ready; the main loop takes it and tells the printer about it.
+bool xtouch_provision_light_on = false;
+volatile bool xtouch_provision_light_ready = false;
+
 // The networks around the device.
 //
 // The device looks for them in the background, so the page of the portal is
@@ -137,6 +196,19 @@ static SemaphoreHandle_t provisionNetworksMutex = NULL;
 static volatile bool provisionScanWanted = false;
 static volatile bool provisionScanRunning = false;
 
+// True while the task of the scan is there.
+//
+// The task goes away after every scan, so the memory of its stack is free
+// again for the connection of the printer.
+static volatile bool provisionScanTaskAlive = false;
+
+// True when the printer was tried at, or when there is no printer to try at.
+//
+// The portal waits for this before it looks for the networks around the
+// device: the look takes a piece of the memory of the chip, and the
+// connection of the printer wants that piece more than the look does.
+static volatile bool provisionPrinterTried = false;
+
 // The number of scans that are done, so a caller can wait for the one it
 // asked for.
 static volatile uint32_t provisionScanCount = 0;
@@ -146,18 +218,38 @@ static volatile uint32_t provisionScanCount = 0;
 
 static TaskHandle_t provisionTask = NULL;
 
+// The shadow of the screen of the device.
+//
+// The screen is drawn in pieces and the pieces are copied into the shadow,
+// so the shadow needs a room of its own. It is taken when a browser wants
+// to watch the screen and given back when that browser is gone: the room
+// of the printer is wanted more than the shadow is.
+#define XTOUCH_PROVISION_SHADOW_BYTES (XTOUCH_MIRROR_PIXELS * sizeof(uint16_t))
+
 // Everything the portal needs while it runs.
 //
 // It lives in the heap and not in the memory of the program, because the
 // static memory of the chip is small and the portal is only needed while a
 // device is being set up.
+//
+// The certificate and the key of the device are held only while the secure
+// side of the portal is made. After that the portal has them in the shapes
+// of mbedTLS, and the text of them is of no use to anybody: it goes back to
+// the chip, because the connection of the printer wants every byte that the
+// chip can give.
 struct XTouchProvisionContext
 {
-    char certificate[XTOUCH_CERT_PEM_MAX];
-    char privateKey[XTOUCH_CERT_KEY_PEM_MAX];
-    char page[XTOUCH_PORTAL_PAGE_MAX];
+    char *certificate;
+    char *privateKey;
     XTouchTlsSession session;
 };
+
+// The portal that is prepared.
+//
+// The secure side of the portal is made before the network of the user is
+// up, while the memory of the chip is still in one piece. The task of the
+// portal uses this one.
+static XTouchProvisionContext *provisionContext = NULL;
 
 // Sets the state of the portal and the reason it stopped.
 static void provision_set_state(XTouchProvisionState state, const char *message)
@@ -235,10 +327,30 @@ static bool provision_ap_material(unsigned char *material, size_t materialLen)
 // The certificate of the device and its private key, as PEM. They are made
 // the first time they are needed and kept afterwards, so the browser of the
 // phone only has to accept the certificate once.
+//
+// The text of the certificate and the key is taken from the chip only while
+// it is needed. The secure side of the portal keeps them in the shapes of
+// mbedTLS, so the text goes back to the chip as soon as that is done.
 static bool provision_certificate(XTouchProvisionContext *context)
 {
     if (context == NULL)
     {
+        return false;
+    }
+
+    context->certificate = new (std::nothrow) char[XTOUCH_CERT_PEM_MAX];
+    context->privateKey = new (std::nothrow) char[XTOUCH_CERT_KEY_PEM_MAX];
+
+    if (context->certificate == NULL || context->privateKey == NULL)
+    {
+        delete[] context->certificate;
+        delete[] context->privateKey;
+
+        context->certificate = NULL;
+        context->privateKey = NULL;
+
+        ConsoleError.println(F("[XTouch][Provision] There is not enough memory for the certificate"));
+
         return false;
     }
 
@@ -250,13 +362,13 @@ static bool provision_certificate(XTouchProvisionContext *context)
     }
 
     size_t certificateLen = preferences.getBytes(XTOUCH_PROVISION_KEY_CERTIFICATE,
-                                                 context->certificate, sizeof(context->certificate));
+                                                 context->certificate, XTOUCH_CERT_PEM_MAX);
     size_t privateLen = preferences.getBytes(XTOUCH_PROVISION_KEY_PRIVATE,
-                                             context->privateKey, sizeof(context->privateKey));
+                                             context->privateKey, XTOUCH_CERT_KEY_PEM_MAX);
     preferences.end();
 
     if (certificateLen > 0 && privateLen > 0 &&
-        certificateLen < sizeof(context->certificate) && privateLen < sizeof(context->privateKey))
+        certificateLen < XTOUCH_CERT_PEM_MAX && privateLen < XTOUCH_CERT_KEY_PEM_MAX)
     {
         context->certificate[certificateLen] = '\0';
         context->privateKey[privateLen] = '\0';
@@ -273,8 +385,8 @@ static bool provision_certificate(XTouchProvisionContext *context)
     }
 
     if (xtouch_cert_self_signed(provisionSsid, XTOUCH_AP_IP, privateKey, sizeof(privateKey),
-                                 context->certificate, sizeof(context->certificate),
-                                 context->privateKey, sizeof(context->privateKey)) != 0)
+                                 context->certificate, XTOUCH_CERT_PEM_MAX,
+                                 context->privateKey, XTOUCH_CERT_KEY_PEM_MAX) != 0)
     {
         ConsoleError.println(F("[XTouch][Provision] The certificate could not be made"));
         return false;
@@ -292,6 +404,26 @@ static bool provision_certificate(XTouchProvisionContext *context)
     preferences.end();
 
     return storedCertificate == strlen(context->certificate) && storedPrivate == strlen(context->privateKey);
+}
+
+// Gives the text of the certificate and the key back to the chip.
+//
+// The secure side of the portal has them in the shapes of mbedTLS now, so
+// the text is of no use to anybody. The connection of the printer wants
+// every byte that the chip can give, and the memory of the chip is only in
+// one piece at the start of the device.
+static void provision_free_certificate_text(XTouchProvisionContext *context)
+{
+    if (context == NULL)
+    {
+        return;
+    }
+
+    delete[] context->certificate;
+    delete[] context->privateKey;
+
+    context->certificate = NULL;
+    context->privateKey = NULL;
 }
 
 // Reads the whole request of the browser. Returns false when the browser
@@ -349,6 +481,42 @@ static bool provision_read_request(XTouchTlsSession *session, char *buffer, size
     return false;
 }
 
+// Writes bytes to the browser.
+//
+// The time is up when the browser does not read: the connection is given up
+// then. Without this the portal waits for a browser that went away, and
+// nobody can open the page any more.
+static bool provision_write_bytes(XTouchTlsSession *session, const unsigned char *data, size_t len)
+{
+    uint32_t deadline = millis() + XTOUCH_PROVISION_TIMEOUT;
+    size_t written = 0;
+
+    while (written < len)
+    {
+        if ((int32_t)(millis() - deadline) >= 0)
+        {
+            return false;
+        }
+
+        int step = xtouch_tls_write(session, data + written, len - written);
+
+        if (step == MBEDTLS_ERR_SSL_WANT_READ || step == MBEDTLS_ERR_SSL_WANT_WRITE)
+        {
+            delay(5);
+            continue;
+        }
+
+        if (step <= 0)
+        {
+            return false;
+        }
+
+        written += (size_t)step;
+    }
+
+    return true;
+}
+
 // Sends a response to the browser. The header and the body are written one
 // after the other, so the body does not have to be copied into a buffer of
 // its own.
@@ -370,61 +538,72 @@ static bool provision_write_response(XTouchTlsSession *session, int code,
         return false;
     }
 
-    uint32_t deadline = millis() + XTOUCH_PROVISION_TIMEOUT;
-    size_t written = 0;
-
-    while (written < headerLen)
+    if (!provision_write_bytes(session, (const unsigned char *)header, headerLen))
     {
-        // The time is up: the browser is not reading, so the connection is
-        // given up. Without this the portal waits for a browser that went
-        // away, and nobody can open the page any more.
-        if ((int32_t)(millis() - deadline) >= 0)
-        {
-            return false;
-        }
+        return false;
+    }
 
-        int step = xtouch_tls_write(session, (const unsigned char *)header + written, headerLen - written);
+    return provision_write_bytes(session, (const unsigned char *)body, bodyLen);
+}
 
-        if (step == MBEDTLS_ERR_SSL_WANT_READ || step == MBEDTLS_ERR_SSL_WANT_WRITE)
+// Sends the screen of the device to the browser as a stream of pictures.
+//
+// The pictures follow each other as long as the browser is watching. The
+// portal serves one browser at a time, so the stream takes the portal for
+// itself while it lasts. The browser closes the stream when the user walks
+// away from it.
+static void provision_stream_screen(XTouchTlsSession *session, uint16_t *shadow)
+{
+    if (shadow == NULL)
+    {
+        provision_write_response(session, 500, "text/plain",
+                                 "The screen of the device cannot be shown.", 38);
+        return;
+    }
+
+    xtouch_mirror_attach(shadow);
+
+    ConsoleInfo.println(F("[XTouch][Provision] The browser is watching the screen"));
+
+    // The screen is drawn again, so the shadow is full from the first
+    // picture and not black.
+    xtouch_mirror_want_capture();
+
+    char header[160];
+    size_t headerLen = xtouch_http_write_stream_header(header, sizeof(header),
+                                                        "application/octet-stream");
+
+    bool alive = headerLen > 0 &&
+                 provision_write_bytes(session, (const unsigned char *)header, headerLen);
+
+    // The screen is drawn by the task of the user interface. The stream waits
+    // for the first picture of it, but not for ever: a screen that does not
+    // come is a screen of nothing, and the stream is better than no stream.
+    uint32_t captureDeadline = millis() + 2000;
+
+    while (alive)
+    {
+        if (!xtouch_mirror_captured())
         {
-            delay(5);
+            if ((int32_t)(millis() - captureDeadline) >= 0)
+            {
+                break;
+            }
+
+            vTaskDelay(20 / portTICK_PERIOD_MS);
             continue;
         }
 
-        if (step <= 0)
-        {
-            return false;
-        }
+        // The pictures follow each other. The pause between them keeps the
+        // network of the user free for the rest of the portal.
+        vTaskDelay(100 / portTICK_PERIOD_MS);
 
-        written += (size_t)step;
+        alive = provision_write_bytes(session, (const unsigned char *)shadow, XTOUCH_MIRROR_BYTES);
     }
 
-    written = 0;
+    xtouch_mirror_detach();
 
-    while (written < bodyLen)
-    {
-        if ((int32_t)(millis() - deadline) >= 0)
-        {
-            return false;
-        }
-
-        int step = xtouch_tls_write(session, (const unsigned char *)body + written, bodyLen - written);
-
-        if (step == MBEDTLS_ERR_SSL_WANT_READ || step == MBEDTLS_ERR_SSL_WANT_WRITE)
-        {
-            delay(5);
-            continue;
-        }
-
-        if (step <= 0)
-        {
-            return false;
-        }
-
-        written += (size_t)step;
-    }
-
-    return true;
+    ConsoleInfo.println(F("[XTouch][Provision] The browser stopped watching the screen"));
 }
 
 // The values the device knows, so the page of the portal can show them and
@@ -460,6 +639,11 @@ static void provision_current_fields(XTouchFormFields &fields)
     fields.cloudPassword[0] = '\0';
     fields.bambuddyKey[0] = '\0';
     fields.brokerPassword[0] = '\0';
+
+    // The light of the chamber is the light of the printer, so the page
+    // shows the state the printer reported and not the state the page asked
+    // for. The printer is the only one that knows.
+    strncpy(fields.light, bambuStatus.chamberLed ? "on" : "off", sizeof(fields.light) - 1);
 }
 
 // Writes the configuration the firmware reads at boot. The part of the
@@ -773,33 +957,87 @@ static int provision_networks_collect(void)
 // So the device scans when it starts and when the user asks for it. The
 // list of the networks does not change from one minute to the next, and the
 // user can ask for a new one with the button on the page.
+// The task that looks for the networks around the device.
+//
+// The task does one scan and then goes away. The stack of the task is a
+// piece of the memory of the chip, and the connection of the printer wants
+// that piece more than the task does: the printer speaks TLS, and a
+// connection of TLS cannot be made out of small pieces of memory.
 static void provision_networks_task(void *parameter)
 {
     (void)parameter;
 
-    while (provisionRunning)
+    if (provisionRunning)
     {
-        if (!provisionScanWanted)
-        {
-            vTaskDelay(200 / portTICK_PERIOD_MS);
-            continue;
-        }
-
-        provisionScanWanted = false;
         provisionScanRunning = true;
 
         provision_networks_collect();
 
         provisionScanRunning = false;
         provisionScanCount++;
-
-        if (!provisionRunning)
-        {
-            break;
-        }
     }
 
+    // The task is gone, so the stack of the task goes back to the chip and
+    // the flag that says the task is there goes down with it.
+    provisionScanTaskAlive = false;
+
     vTaskDelete(NULL);
+}
+
+// Makes the task that looks for the networks around the device.
+//
+// The task is made for the scan and goes away after it, so the memory of
+// the chip is free again for the connection of the printer.
+static void provision_scan_start(void)
+{
+    if (provisionScanTaskAlive)
+    {
+        // A task is already there. It does the scan that was asked for.
+        return;
+    }
+
+    provisionScanTaskAlive = true;
+
+    // The stack of the task is in the memory that is always there, and not
+    // in the memory of the chip: the connection of the printer wants the
+    // memory of the chip in one piece, and the scan cannot have a share of
+    // it. See XTOUCH_PROVISION_SCAN_STACK.
+    static StaticTask_t scanControl;
+    static StackType_t scanStack[XTOUCH_PROVISION_SCAN_STACK / sizeof(StackType_t)];
+
+    TaskHandle_t scanTask = xTaskCreateStatic(provision_networks_task, "provision_networks",
+                                               XTOUCH_PROVISION_SCAN_STACK, NULL, 1,
+                                               scanStack, &scanControl);
+
+    if (scanTask == NULL)
+    {
+        provisionScanTaskAlive = false;
+
+        ConsoleError.println(F("[XTouch][Provision] The networks cannot be looked for"));
+    }
+}
+
+// Says that the printer was tried at, or that there is no printer to try at.
+//
+// The portal waits for this before it looks for the networks around the
+// device.
+void xtouch_provision_printer_tried(void)
+{
+    provisionPrinterTried = true;
+}
+
+// Waits until the printer was tried at, or until the time is over.
+//
+// The wait is short: a printer that does not answer must not hold the
+// networks of the page back for ever.
+void xtouch_provision_wait_for_printer(uint32_t timeoutMs)
+{
+    uint32_t deadline = millis() + timeoutMs;
+
+    while (!provisionPrinterTried && (int32_t)(millis() - deadline) < 0)
+    {
+        vTaskDelay(20 / portTICK_PERIOD_MS);
+    }
 }
 
 // Waits for the list of the networks to be ready.
@@ -823,7 +1061,7 @@ static void provision_scan_ask(void)
 {
     uint32_t count = provisionScanCount;
 
-    provisionScanWanted = true;
+    provision_scan_start();
 
     uint32_t deadline = millis() + (XTOUCH_PROVISION_SCAN_TIMEOUT + 2000);
 
@@ -846,25 +1084,33 @@ static void provision_scan_wait_first(void)
 }
 
 // Serves one request of the browser.
-static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
-{
-    // The socket gets a time of its own.
-    //
-    // A browser that goes away in the middle of the page leaves a socket
-    // that is not read any more. Without a time on the socket, the write of
-    // the page waits for it for ever and the portal is closed for everybody.
-    client.setTimeout(XTOUCH_PROVISION_SOCKET_TIMEOUT);
+//
+// The page of the portal and the shadow of the screen share one piece of
+// memory, and that piece is only taken while a browser is being served.
+//
+// The printer talks to the device over a connection of its own, and that
+// connection wants the memory of the chip in one piece. A portal that holds
+// its page all the time leaves the printer with a heap of small pieces, and
+// the printer cannot make its reader out of small pieces. The page is
+// therefore given back as soon as the browser is gone.
+static void provision_serve_request(XTouchProvisionContext *context, WiFiClient &client);
 
+// Serves one browser with the secure connection that is already made.
+static void provision_serve_browser(XTouchProvisionContext *context, WiFiClient &client)
+{
     XTouchTlsTransport transport;
     transport.read = provision_client_read;
     transport.write = provision_client_write;
     transport.context = &client;
 
-    // The server side of the portal is already there: the certificate of
-    // the device and its key were read out of the memory of the chip when
-    // the portal started. Only the connection of this browser is new, and
-    // it is given back when the browser is gone.
+    // The context of the connection is made here, when the browser comes.
+    //
+    // The certificate of the device and its key were read out of the memory
+    // of the chip when the portal was prepared; only the two pieces of
+    // sixteen kilobytes of the handshake are new.
     int started = xtouch_tls_connect(&context->session, transport);
+
+    xtouch_heap_trace("the browser is asked for");
 
     if (started != 0)
     {
@@ -903,6 +1149,123 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
 
     ConsoleInfo.println(F("[XTouch][Provision] The browser is there"));
 
+#ifdef XTOUCH_PROVISION_TRACE
+    // How much of the stack of the task was left after the handshake.
+    //
+    // The handshake of TLS is the deepest thing this task does, and the
+    // number says whether the stack is big enough; a number of zero means it
+    // was not.
+    ConsoleError.printf("[TRACE] the stack of the task of the portal after the handshake: %u bytes free\n",
+                        (unsigned)uxTaskGetStackHighWaterMark(provisionTask));
+#endif
+
+    provision_serve_request(context, client);
+
+#ifdef XTOUCH_PROVISION_TRACE
+    ConsoleError.printf("[TRACE] the stack of the task of the portal after the page: %u bytes free\n",
+                        (unsigned)uxTaskGetStackHighWaterMark(provisionTask));
+#endif
+}
+
+// Serves one browser.
+static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
+{
+    // The socket gets a time of its own.
+    //
+    // A browser that goes away in the middle of the page leaves a socket
+    // that is not read any more. Without a time on the socket, the write of
+    // the page waits for it for ever and the portal is closed for everybody.
+    client.setTimeout(XTOUCH_PROVISION_SOCKET_TIMEOUT);
+
+    // The printer keeps its connection while the page is open.
+    //
+    // The room of the connection of the browser was taken at the start of
+    // the device, while the memory of the chip was still in one piece, and
+    // every browser after that uses it again. So the browser needs no room
+    // of its own, and the printer does not have to give its room up: the
+    // page of the setup and the printer talk at the same time.
+    //
+    // The only thing that has to wait is the *next* try at the printer: the
+    // handshake of TLS wants room that the page is using at that moment.
+    // The printer waits for the page to be done, and tries again after it.
+    provisionServing = true;
+
+    provision_serve_browser(context, client);
+
+    provisionServing = false;
+
+    xtouch_heap_trace("the page is done");
+}
+
+// Writes a piece of the page to the browser.
+//
+// The page is written as it is built: the memory of the chip is small, and
+// the page of the portal does not fit beside the connection of the browser.
+static bool provision_page_write(void *context, const char *data, size_t length)
+{
+    XTouchTlsSession *session = (XTouchTlsSession *)context;
+
+    if (session == NULL || data == NULL)
+    {
+        return false;
+    }
+
+    return provision_write_bytes(session, (const unsigned char *)data, length);
+}
+
+// Starts a page for the browser.
+//
+// The page has no length of its own: the body of the answer ends when the
+// connection is closed, which is the way the stream of the screen of the
+// device works as well.
+static bool provision_write_page(XTouchTlsSession *session, const char *contentType)
+{
+    char header[256];
+    size_t headerLen = xtouch_http_write_stream_header(header, sizeof(header), contentType);
+
+    if (headerLen == 0)
+    {
+        return false;
+    }
+
+    return provision_write_bytes(session, (const unsigned char *)header, headerLen);
+}
+
+// Starts a page for the browser that has a code of its own.
+//
+// It is the same page as the one above, with the code of the answer: a page
+// that says that something went wrong is a page with the code 400, and the
+// browser has to be told that.
+static bool provision_write_page_code(XTouchTlsSession *session, int code, const char *contentType)
+{
+    char header[256];
+    size_t headerLen = xtouch_http_write_stream_header_code(header, sizeof(header), code, contentType);
+
+    if (headerLen == 0)
+    {
+        return false;
+    }
+
+    return provision_write_bytes(session, (const unsigned char *)header, headerLen);
+}
+
+// Writes the page that says something went wrong.
+//
+// The page is written as it is made: the style of the portal does not fit in
+// the small buffer of a page that is built in one piece.
+static void provision_write_error_page(XTouchTlsSession *session, int code, const char *message)
+{
+    provision_write_page_code(session, code, "text/html; charset=utf-8");
+    xtouch_ams_page_error_to(provision_page_write, session, message);
+}
+
+// Serves the request of the browser.
+//
+// The page of the portal is written to the browser as it is built, so it does
+// not need a piece of memory of its own. The shadow of the screen lives in
+// the room of the portal.
+static void provision_serve_request(XTouchProvisionContext *context, WiFiClient &client)
+{
     char request[XTOUCH_PROVISION_REQUEST_MAX];
     size_t requestLen = 0;
 
@@ -925,7 +1288,37 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
     const char *body = request + parsed.headerLen;
     size_t bodyLen = parsed.bodyLen;
 
-    if (parsed.method == XTOUCH_HTTP_GET &&
+    if (parsed.method == XTOUCH_HTTP_GET && strcmp(parsed.path, "/screen") == 0)
+    {
+        // The screen of the device, as a stream of pictures.
+        //
+        // The pictures follow each other as long as the browser is watching.
+        // Every picture is the same size and holds the colours of the screen
+        // itself: red in the highest five bits, green in the six in the
+        // middle and blue in the lowest five.
+        //
+        // The shadow of the screen is taken here and not with the browser:
+        // it is a room of fourteen kilobytes, and the browser that only
+        // looks at the page does not need it. The printer gave its room up
+        // for the browser, so there is room for it.
+        uint16_t *shadow = new (std::nothrow) uint16_t[XTOUCH_MIRROR_PIXELS];
+
+        if (shadow != NULL)
+        {
+            memset(shadow, 0, XTOUCH_PROVISION_SHADOW_BYTES);
+
+            provision_stream_screen(&context->session, shadow);
+
+            delete[] shadow;
+        }
+        else
+        {
+            ConsoleError.println(F("[XTouch][Provision] There is not enough memory for the shadow"));
+            provision_write_response(&context->session, 500, "text/plain",
+                                     "The screen of the device cannot be shown.", 38);
+        }
+    }
+    else if (parsed.method == XTOUCH_HTTP_GET &&
         (strcmp(parsed.path, "/") == 0 || strcmp(parsed.path, "/scan") == 0))
     {
         if (strcmp(parsed.path, "/scan") == 0)
@@ -971,19 +1364,273 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
             xSemaphoreTake(provisionNetworksMutex, portMAX_DELAY);
         }
 
-        size_t pageLen = xtouch_portal_page(context->page, sizeof(context->page),
-                                            provisionSsid, network, password,
-                                            url, &current,
-                                            printers, printerCount, xtouch_cloud_paired_id(),
-                                            provisionNetworks, provisionNetworkCount);
+        // The list of the networks is copied while the lock is held, so the
+        // page never shows half of a list. The page itself is written to the
+        // browser as it is built: the memory of the chip is small, and the
+        // page of eighteen kilobytes does not fit beside the connection of
+        // the browser.
+        XTouchPortalNetwork networks[XTOUCH_PORTAL_NETWORKS_MAX];
+        int networkCount = provisionNetworkCount;
+
+        memcpy(networks, provisionNetworks, sizeof(networks));
 
         if (provisionNetworksMutex != NULL)
         {
             xSemaphoreGive(provisionNetworksMutex);
         }
 
-        provision_write_response(&context->session, 200, "text/html; charset=utf-8",
-                                 context->page, pageLen);
+        bool pageWritten = provision_write_page(&context->session, "text/html; charset=utf-8") &&
+                           xtouch_portal_page_to(provision_page_write, &context->session,
+                                                 provisionSsid, network, password,
+                                                 url, &current,
+                                                 printers, printerCount, xtouch_cloud_paired_id(),
+                                                 networks, networkCount);
+
+        if (!pageWritten)
+        {
+            ConsoleError.println(F("[XTouch][Provision] The page could not be written"));
+        }
+    }
+    else if (parsed.method == XTOUCH_HTTP_GET && strcmp(parsed.path, "/ams") == 0)
+    {
+        // The filament of the slots. The page walks the same way the device
+        // does: the kind of the material, then the profile of it, then the
+        // colour of it.
+        char unitText[16] = "";
+        char slotText[16] = "";
+        char kindText[16] = "";
+        char profileText[16] = "";
+
+        size_t queryLen = strlen(parsed.query);
+
+        bool haveUnit = xtouch_form_get(parsed.query, queryLen, XTOUCH_AMS_FORM_UNIT,
+                                        unitText, sizeof(unitText));
+        xtouch_form_get(parsed.query, queryLen, XTOUCH_AMS_FORM_SLOT, slotText, sizeof(slotText));
+        xtouch_form_get(parsed.query, queryLen, XTOUCH_AMS_FORM_KIND, kindText, sizeof(kindText));
+        xtouch_form_get(parsed.query, queryLen, XTOUCH_AMS_FORM_PROFILE, profileText, sizeof(profileText));
+
+        if (!haveUnit)
+        {
+            // The list of the slots of the printer.
+            provision_write_page(&context->session, "text/html; charset=utf-8");
+            xtouch_ams_page_slots_to(provision_page_write, &context->session);
+        }
+        else
+        {
+            int unit = atoi(unitText);
+            int slot = atoi(slotText);
+            int kind = atoi(kindText);
+            int profile = atoi(profileText);
+
+            // A slot that does not exist is not shown.
+            if (slot < 0 || slot >= XTOUCH_AMS_MAX_TRAYS ||
+                unit < XTOUCH_AMS_EXTERNAL_UNIT || unit >= XTOUCH_AMS_MAX_UNITS)
+            {
+                provision_write_error_page(&context->session, 400, "That slot does not exist.");
+            }
+            else
+            {
+                // The kind of the material comes first. When it is given,
+                // the profiles of it are shown, and when the profile is
+                // given too, the colours of it are shown.
+                int step = XTOUCH_AMS_STEP_KIND;
+
+                if (kindText[0] != '\0' && kind >= 0 && kind < xtouch_catalogue_type_count())
+                {
+                    step = XTOUCH_AMS_STEP_PROFILE;
+
+                    if (profileText[0] != '\0' && profile >= 0 &&
+                        profile < xtouch_catalogue_profile_count())
+                    {
+                        step = XTOUCH_AMS_STEP_COLOUR;
+                    }
+                }
+
+                provision_write_page(&context->session, "text/html; charset=utf-8");
+                xtouch_ams_page_picker_to(provision_page_write, &context->session,
+                                          unit, slot, step, kind, profile);
+            }
+        }
+    }
+    else if (parsed.method == XTOUCH_HTTP_POST && strcmp(parsed.path, "/ams") == 0)
+    {
+        // The user chose a filament for a slot.
+        char unitText[16] = "";
+        char slotText[16] = "";
+        char kindText[16] = "";
+        char profileText[16] = "";
+        char filamentText[16] = "";
+        char actionText[24] = "";
+
+        bool haveUnit = xtouch_form_get(body, bodyLen, XTOUCH_AMS_FORM_UNIT,
+                                        unitText, sizeof(unitText));
+        xtouch_form_get(body, bodyLen, XTOUCH_AMS_FORM_SLOT, slotText, sizeof(slotText));
+        xtouch_form_get(body, bodyLen, XTOUCH_AMS_FORM_KIND, kindText, sizeof(kindText));
+        xtouch_form_get(body, bodyLen, XTOUCH_AMS_FORM_PROFILE, profileText, sizeof(profileText));
+        xtouch_form_get(body, bodyLen, XTOUCH_AMS_FORM_FILAMENT, filamentText, sizeof(filamentText));
+        xtouch_form_get(body, bodyLen, XTOUCH_AMS_FORM_ACTION, actionText, sizeof(actionText));
+
+        int unit = haveUnit ? atoi(unitText) : 0;
+        int slot = atoi(slotText);
+        int kind = atoi(kindText);
+        int profile = atoi(profileText);
+
+        if (!haveUnit || slot < 0 || slot >= XTOUCH_AMS_MAX_TRAYS ||
+            unit < XTOUCH_AMS_EXTERNAL_UNIT || unit >= XTOUCH_AMS_MAX_UNITS)
+        {
+            provision_write_error_page(&context->session, 400, "That slot does not exist.");
+        }
+        else if (strcmp(actionText, XTOUCH_AMS_ACTION_PROFILES) == 0)
+        {
+            // The profiles of the kind of material.
+            if (kind < 0 || kind >= xtouch_catalogue_type_count())
+            {
+                provision_write_error_page(&context->session, 400, "That kind of material does not exist.");
+            }
+            else
+            {
+                provision_write_page(&context->session, "text/html; charset=utf-8");
+                xtouch_ams_page_picker_to(provision_page_write, &context->session,
+                                          unit, slot, XTOUCH_AMS_STEP_PROFILE, kind, profile);
+            }
+        }
+        else if (strcmp(actionText, XTOUCH_AMS_ACTION_COLOURS) == 0)
+        {
+            // The colours of the profile.
+            if (kind < 0 || kind >= xtouch_catalogue_type_count() ||
+                profile < 0 || profile >= xtouch_catalogue_profile_count())
+            {
+                provision_write_error_page(&context->session, 400, "That profile does not exist.");
+            }
+            else
+            {
+                provision_write_page(&context->session, "text/html; charset=utf-8");
+                xtouch_ams_page_picker_to(provision_page_write, &context->session,
+                                          unit, slot, XTOUCH_AMS_STEP_COLOUR, kind, profile);
+            }
+        }
+        else if (strcmp(actionText, XTOUCH_AMS_ACTION_APPLY) == 0)
+        {
+            // The filament goes into the slot of the printer.
+            int index = atoi(filamentText);
+
+            XTouchMaterial material;
+            char name[XTOUCH_MATERIAL_NAME_MAX];
+
+            if (index < 0 || !xtouch_catalogue_get(index, &material) ||
+                !xtouch_catalogue_name(index, name, sizeof(name)))
+            {
+                provision_write_error_page(&context->session, 400, "That filament does not exist.");
+            }
+            else
+            {
+                int amsId = xtouch_ams_unit_id(unit);
+                int slotId = (unit == XTOUCH_AMS_EXTERNAL_UNIT) ? 0 : slot;
+
+                // The command goes to the printer through the main loop: the
+                // portal runs in its own task and cannot talk to the
+                // framework of the screen itself.
+                xtouch_provision_filament.ams_id = amsId;
+                xtouch_provision_filament.slot_id = slotId;
+                xtouch_provision_filament.nozzle_temp_min = material.temp_min;
+                xtouch_provision_filament.nozzle_temp_max = material.temp_max;
+
+                strncpy(xtouch_provision_filament.tray_info_idx, material.id,
+                        sizeof(xtouch_provision_filament.tray_info_idx) - 1);
+                xtouch_provision_filament.tray_info_idx[sizeof(xtouch_provision_filament.tray_info_idx) - 1] = '\0';
+
+                strncpy(xtouch_provision_filament.tray_type, material.type,
+                        sizeof(xtouch_provision_filament.tray_type) - 1);
+                xtouch_provision_filament.tray_type[sizeof(xtouch_provision_filament.tray_type) - 1] = '\0';
+
+                strncpy(xtouch_provision_filament.tray_color, material.color,
+                        sizeof(xtouch_provision_filament.tray_color) - 1);
+                xtouch_provision_filament.tray_color[sizeof(xtouch_provision_filament.tray_color) - 1] = '\0';
+
+                strncpy(xtouch_provision_filament.tray_id_name, name,
+                        sizeof(xtouch_provision_filament.tray_id_name) - 1);
+                xtouch_provision_filament.tray_id_name[sizeof(xtouch_provision_filament.tray_id_name) - 1] = '\0';
+
+                xtouch_provision_filament.setting_id[0] = '\0';
+
+                xtouch_provision_filament_ready = true;
+
+                // The browser is told the truth: the device has to take the
+                // filament first.
+                uint32_t deadline = millis() + 2000;
+
+                while (xtouch_provision_filament_ready && (int32_t)(millis() - deadline) < 0)
+                {
+                    vTaskDelay(10 / portTICK_PERIOD_MS);
+                }
+
+                if (xtouch_provision_filament_ready)
+                {
+                    ConsoleError.println(F("[XTouch][Provision] The device did not take the filament"));
+                }
+                else
+                {
+                    ConsoleInfo.printf("[XTouch][Provision] The filament %s went into the slot %d of the unit %d\n",
+                                        name, slotId, amsId);
+                }
+
+                // The page is written as it is made: the style of the portal
+                // does not fit in the small buffer of a page that is built in
+                // one piece.
+                provision_write_page(&context->session, "text/html; charset=utf-8");
+                xtouch_ams_page_done_to(provision_page_write, &context->session, name);
+            }
+        }
+        else
+        {
+            provision_write_error_page(&context->session, 400, "Nothing was chosen.");
+        }
+    }
+    else if (parsed.method == XTOUCH_HTTP_POST && strcmp(parsed.path, "/light") == 0)
+    {
+        // The user asks for the light of the chamber.
+        //
+        // The light is not a setting of the device but a command for the
+        // printer, so the command goes to the printer through the main loop:
+        // the portal runs in its own task and cannot talk to the framework of
+        // the screen itself.
+        char lightText[8] = "";
+
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_LIGHT, lightText, sizeof(lightText));
+
+        bool turnOn = strcmp(lightText, "on") == 0;
+
+        xtouch_provision_light_on = turnOn;
+        xtouch_provision_light_ready = true;
+
+        // The browser is told the truth: the device has to take the command
+        // first.
+        uint32_t deadline = millis() + 2000;
+
+        while (xtouch_provision_light_ready && (int32_t)(millis() - deadline) < 0)
+        {
+            vTaskDelay(10 / portTICK_PERIOD_MS);
+        }
+
+        if (xtouch_provision_light_ready)
+        {
+            ConsoleError.println(F("[XTouch][Provision] The device did not take the light"));
+
+            char page[2048];
+            size_t pageLen = xtouch_portal_light(page, sizeof(page), turnOn, false);
+            provision_write_response(&context->session, 500, "text/html; charset=utf-8",
+                                     page, pageLen);
+        }
+        else
+        {
+            ConsoleInfo.printf("[XTouch][Provision] The light of the chamber was asked to be %s\n",
+                               turnOn ? "on" : "off");
+
+            char page[2048];
+            size_t pageLen = xtouch_portal_light(page, sizeof(page), turnOn, true);
+            provision_write_response(&context->session, 200, "text/html; charset=utf-8",
+                                     page, pageLen);
+        }
     }
     else if (parsed.method == XTOUCH_HTTP_POST && strcmp(parsed.path, "/save") == 0)
     {
@@ -1014,17 +1661,19 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
 
         if (!haveSsid || fields.ssid[0] == '\0')
         {
-            size_t pageLen = xtouch_portal_error(context->page, sizeof(context->page),
+            char page[2048];
+            size_t pageLen = xtouch_portal_error(page, sizeof(page),
                                                  "The name of the network is missing.");
             provision_write_response(&context->session, 400, "text/html; charset=utf-8",
-                                     context->page, pageLen);
+                                     page, pageLen);
         }
         else if (!provision_save_config(fields) || !provision_save_settings(fields))
         {
-            size_t pageLen = xtouch_portal_error(context->page, sizeof(context->page),
+            char page[2048];
+            size_t pageLen = xtouch_portal_error(page, sizeof(page),
                                                  "The settings could not be stored.");
             provision_write_response(&context->session, 500, "text/html; charset=utf-8",
-                                     context->page, pageLen);
+                                     page, pageLen);
         }
         else
         {
@@ -1054,9 +1703,10 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
                 }
             }
 
-            size_t pageLen = xtouch_portal_done(context->page, sizeof(context->page), provisionSsid);
+            char page[2048];
+            size_t pageLen = xtouch_portal_done(page, sizeof(page), provisionSsid);
             provision_write_response(&context->session, 200, "text/html; charset=utf-8",
-                                     context->page, pageLen);
+                                     page, pageLen);
             provisionSaved = true;
             provision_set_state(XTOUCH_PROVISION_SAVED, "The settings were stored.");
         }
@@ -1081,13 +1731,14 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
         XTouchPortalPrinter printers[XTOUCH_PORTAL_PRINTERS_MAX];
         int printerCount = provision_portal_printers(printers, XTOUCH_PORTAL_PRINTERS_MAX);
 
-        size_t pageLen = xtouch_portal_page(context->page, sizeof(context->page),
+        char page[2048];
+        size_t pageLen = xtouch_portal_page(page, sizeof(page),
                                             provisionSsid, provisionSsid, provisionPassword,
                                             XTOUCH_PORTAL_URL, &current,
                                             printers, printerCount, xtouch_cloud_paired_id(),
                                             provisionNetworks, provisionNetworkCount);
         provision_write_response(&context->session, 200, "text/html; charset=utf-8",
-                                 context->page, pageLen);
+                                 page, pageLen);
     }
     else
     {
@@ -1095,6 +1746,14 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
     }
 
     xtouch_tls_disconnect(&context->session);
+
+    // The room of the connection stays.
+    //
+    // The buffers of the handshake are the biggest thing the portal holds,
+    // and they were taken while the memory of the chip was still in one
+    // piece. The next browser uses them again, so the page still opens
+    // without the long wait of the key and without asking the chip for room
+    // that is not there any more.
 }
 
 // True when the browser has gone away.
@@ -1200,71 +1859,200 @@ static void provision_read_network_state(void)
     provision_state_unlock();
 }
 
-// The task of the portal.
-static void provision_task(void *parameter)
+// Gives the memory of the portal back.
+static void provision_free_context(XTouchProvisionContext *context)
 {
-    (void)parameter;
+    if (context == NULL)
+    {
+        return;
+    }
+
+    xtouch_tls_end(&context->session);
+
+    provision_free_certificate_text(context);
+
+    if (context == provisionContext)
+    {
+        provisionContext = NULL;
+    }
+
+    delete context;
+}
+
+// Prepares the portal.
+//
+// The secure connection of the browser wants two pieces of sixteen
+// kilobytes in one piece each, and the memory of the chip is only in one
+// piece at the start of the device: the network of the user breaks it into
+// bits, and a connection of TLS cannot be made out of bits. So the secure
+// side of the portal is made here, before the network is up.
+//
+// What is made here is the certificate of the device, its key and the room
+// of the connection: the two pieces of sixteen kilobytes of the handshake.
+// The room stays for the life of the portal and every browser uses it again
+// after that.
+//
+// Returns true when the portal is ready to serve.
+bool xtouch_provision_prepare(void)
+{
+    if (provisionContext != NULL)
+    {
+        return true;
+    }
 
     XTouchProvisionContext *context = new (std::nothrow) XTouchProvisionContext();
 
     if (context == NULL)
     {
         ConsoleError.println(F("[XTouch][Provision] There is not enough memory for the portal"));
-        provision_set_state(XTOUCH_PROVISION_FAILED, "There is not enough memory for the portal.");
-        vTaskDelete(NULL);
-        return;
+        return false;
     }
-
-    // The page of the portal is the biggest thing the portal holds, so the
-    // room that is left is worth knowing about.
-    ConsoleInfo.printf("[XTouch][Provision] The portal has %d bytes of memory left\n",
-                       (int)ESP.getFreeHeap());
 
     // The certificate is made before the access point is opened, so a phone
     // that connects right away finds a portal that answers.
     if (!provision_certificate(context))
     {
-        delete context;
-        provision_set_state(XTOUCH_PROVISION_FAILED, "The certificate could not be made.");
-        vTaskDelete(NULL);
-        return;
+        ConsoleError.println(F("[XTouch][Provision] The certificate could not be made."));
+        provision_free_context(context);
+        return false;
     }
 
-    // The server side of the portal is made once, here.
+    xtouch_heap_trace("before the secure side of the portal");
+
+    // The server side of the portal: the certificate of the device, its key,
+    // the random and the settings of TLS.
     //
-    // The certificate of the device and its key are read out of the memory
-    // of the chip and the maths of the key is a lot of work for a small
-    // chip. Every browser that comes uses the same server side, so the
-    // page opens fast and the memory of the portal stays the same.
+    // It is made here, before the network of the user is up, and it is kept
+    // for as long as the portal lives: it is small, and the next browser
+    // does not have to wait for the maths of the key again.
     int prepared = xtouch_tls_server(&context->session, context->certificate, context->privateKey);
 
     if (prepared != 0)
     {
-        ConsoleError.printf("[XTouch][Provision] The secure connection could not be prepared: %d\n", prepared);
-        xtouch_tls_end(&context->session);
-        delete context;
-        provision_set_state(XTOUCH_PROVISION_FAILED, "The secure connection could not be prepared.");
+        ConsoleError.printf("[XTouch][Provision] The secure side could not be prepared: %d\n", prepared);
+        provision_free_context(context);
+        return false;
+    }
+
+    xtouch_heap_trace("after the secure side of the portal");
+
+    // The text of the certificate and the key is of no use to anybody now:
+    // the secure side of the portal has them in the shapes of mbedTLS. The
+    // text goes back to the chip, because the connection of the printer
+    // wants every byte that the chip can give.
+    provision_free_certificate_text(context);
+
+    xtouch_heap_trace("after the text of the certificate goes back");
+
+    // The room of the connection is taken here, while the memory of the chip
+    // is still in one piece.
+    //
+    // The two pieces of sixteen kilobytes of the handshake are wanted in one
+    // piece each, and the network of the user breaks the memory of the chip
+    // into bits. A connection of TLS cannot be made out of bits, so the room
+    // is taken here, at the start of the device, and every browser uses it
+    // again after that.
+    //
+    // The printer comes and goes with the room of its own: when a browser
+    // comes, the printer gives its thirty-two kilobytes up for the time of
+    // the page, and it takes them again when the browser is gone.
+    int opened = xtouch_tls_open(&context->session);
+
+    if (opened != 0)
+    {
+        ConsoleError.printf("[XTouch][Provision] The room of the connection could not be taken: %d\n", opened);
+        provision_free_context(context);
+        return false;
+    }
+
+    xtouch_heap_trace("after the room of the connection");
+
+    provisionContext = context;
+
+    return true;
+}
+
+// The task of the portal.
+static void provision_task(void *parameter)
+{
+    (void)parameter;
+
+    // The portal is prepared before the network of the user is up, so the
+    // secure side of the portal is taken while the memory of the chip is
+    // still in one piece. When it is not prepared, it is prepared now: the
+    // portal has to answer even when the device was started in another way.
+    if (!xtouch_provision_prepare())
+    {
+        provision_set_state(XTOUCH_PROVISION_FAILED, "There is not enough memory for the portal.");
         vTaskDelete(NULL);
         return;
     }
 
-    // The access point is opened next to the network when there is one, so
-    // the printer keeps talking to the device while it is being set up.
-    wifi_mode_t mode = WIFI_AP;
+    XTouchProvisionContext *context = provisionContext;
 
-    if (WiFi.getMode() & WIFI_MODE_STA)
+    xtouch_heap_trace("the task of the portal starts");
+
+    // The page of the portal is the biggest thing the portal holds, so the
+    // room that is left is worth knowing about.
+    ConsoleInfo.printf("[XTouch][Provision] The portal has %d bytes of memory left, %d in one piece\n",
+                       (int)ESP.getFreeHeap(),
+                       (int)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+
+    // The certificate of the device and its secure side are already there:
+    // they were made before the network of the user was up, while the
+    // memory of the chip was still in one piece.
+
+    // The server side of the portal is made when the first browser comes.
+    //
+    // It is not made here: the side of the portal holds the buffers of the
+    // handshake, and the printer needs that room more than the portal does.
+    // The printer connects first, at the start of the device, and it keeps
+    // that connection for as long as it lives. The page of the portal opens
+    // a moment later for the browser that comes.
+
+    // The access point of the device is only opened when the device has no
+    // network of its own.
+    //
+    // The radio of the device takes a piece of the memory of the chip, and
+    // that piece is wanted more by the connection of the printer: the
+    // printer and the page of the setup both speak TLS, and the two of them
+    // do not fit in the memory of the chip at the same time.
+    //
+    // A device that is on the network of the user is reached there: the page
+    // of the setup is on the address of the device, and the phone does not
+    // have to join a network of its own first.
+    bool onNetwork = xtouch_provision_on_network();
+
+    if (!onNetwork)
     {
-        mode = WIFI_AP_STA;
-    }
+        wifi_mode_t mode = WIFI_AP;
 
-    WiFi.mode(mode);
+        if (WiFi.getMode() & WIFI_MODE_STA)
+        {
+            mode = WIFI_AP_STA;
+        }
 
-    if (!WiFi.softAP(provisionSsid, provisionPassword))
-    {
-        delete context;
-        provision_set_state(XTOUCH_PROVISION_FAILED, "The access point could not be opened.");
-        vTaskDelete(NULL);
-        return;
+#ifdef XTOUCH_PROVISION_TRACE
+        ConsoleError.printf("[TRACE] before the access point: %d bytes free, %d in one piece\n",
+                            (int)ESP.getFreeHeap(),
+                            (int)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+#endif
+
+        WiFi.mode(mode);
+
+        if (!WiFi.softAP(provisionSsid, provisionPassword))
+        {
+            provision_free_context(context);
+            provision_set_state(XTOUCH_PROVISION_FAILED, "The access point could not be opened.");
+            vTaskDelete(NULL);
+            return;
+        }
+
+#ifdef XTOUCH_PROVISION_TRACE
+        ConsoleError.printf("[TRACE] after the access point: %d bytes free, %d in one piece\n",
+                            (int)ESP.getFreeHeap(),
+                            (int)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+#endif
     }
 
     WiFiServer *server = new (std::nothrow) WiFiServer(XTOUCH_PROVISION_PORT);
@@ -1272,13 +2060,15 @@ static void provision_task(void *parameter)
     if (server == NULL)
     {
         WiFi.softAPdisconnect(true);
-        delete context;
+        provision_free_context(context);
         provision_set_state(XTOUCH_PROVISION_FAILED, "There is not enough memory for the portal.");
         vTaskDelete(NULL);
         return;
     }
 
     server->begin();
+
+    xtouch_heap_trace("the server of the portal listens");
 
     // The address of the portal and the network the device is on.
     //
@@ -1314,21 +2104,50 @@ static void provision_task(void *parameter)
         provisionNetworksMutex = xSemaphoreCreateMutex();
     }
 
+    // The printer is asked at first.
+    //
+    // The connection of the printer wants two pieces of sixteen kilobytes in
+    // one piece each, and the look for the networks around the device takes a
+    // piece of the memory of the chip while it is there. So the printer is
+    // asked at first, and the look comes after it.
+    xtouch_provision_wait_for_printer(20000);
+
     // The networks around the device are looked for while the portal waits,
     // so the page can offer them without a delay. The device does not look
     // again and again: the radio cannot receive anything while it is
     // looking, and the page would not open in the wrong moment.
-    if (xTaskCreate(provision_networks_task, "provision_networks", 4096, NULL, 1, NULL) != pdPASS)
-    {
-        ConsoleError.println(F("[XTouch][Provision] The networks cannot be looked for"));
-    }
-    else
-    {
-        provisionScanWanted = true;
-    }
+    //
+    // The task of the scan goes away after the scan, so its memory is free
+    // again for the connection of the printer.
+    provision_scan_start();
+
+    xtouch_heap_trace("the task of the scan is made");
 
     while (provisionRunning)
     {
+#ifdef XTOUCH_PROVISION_TRACE
+        // The memory of the chip while the portal waits.
+        //
+        // The task of the portal is awake all the time, so its numbers are
+        // the numbers of the chip while the connection of the printer is
+        // being made: the handshake of TLS is the deepest thing the device
+        // does, and it is the thing that needs the memory in one piece.
+        {
+            static uint32_t lastHeapTrace = 0;
+
+            if ((int32_t)(millis() - lastHeapTrace) > 300)
+            {
+                lastHeapTrace = millis();
+
+                ConsoleError.printf("[TRACE] the memory of the chip, from the portal: %d bytes free, %d in one piece, stage=%u, beats=%u\n",
+                                    (int)ESP.getFreeHeap(),
+                                    (int)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
+                                    (unsigned)xtouch_loop_stage,
+                                    (unsigned)xtouch_loop_beats);
+            }
+        }
+#endif
+
         WiFiClient client = server->available();
 
         if (!client)
@@ -1343,8 +2162,10 @@ static void provision_task(void *parameter)
             if ((int32_t)(millis() - lastBeat) > 0)
             {
                 lastBeat = millis() + 10000;
+#ifdef XTOUCH_PROVISION_TRACE
                 ConsoleInfo.printf("[XTouch][Provision] The portal waits, %d bytes of memory left\n",
                                    (int)ESP.getFreeHeap());
+#endif
             }
 
             vTaskDelay(200 / portTICK_PERIOD_MS);
@@ -1383,9 +2204,9 @@ static void provision_task(void *parameter)
 
     WiFi.softAPdisconnect(true);
 
-    xtouch_tls_end(&context->session);
-
-    delete context;
+    // The secure side of the portal goes back to the chip with the rest of
+    // it: the portal is gone and nothing needs the room any more.
+    provision_free_context(context);
 
     provision_set_state(XTOUCH_PROVISION_IDLE, NULL);
 
@@ -1534,11 +2355,12 @@ bool xtouch_provision_start(void)
         vTaskDelay(100 / portTICK_PERIOD_MS);
     }
 
-    BaseType_t created = xTaskCreatePinnedToCore(provision_task, "provision",
-                                                  XTOUCH_PROVISION_STACK, NULL, 1,
-                                                  &provisionTask, 0);
+    TaskHandle_t created = xTaskCreateStaticPinnedToCore(provision_task, "provision",
+                                                         XTOUCH_PROVISION_STACK, NULL, 1,
+                                                         provisionTaskStack, &provisionTaskControl,
+                                                         0);
 
-    if (created != pdPASS)
+    if (created == NULL)
     {
         provisionTask = NULL;
         provision_set_state(XTOUCH_PROVISION_FAILED, "The portal could not be started.");
@@ -1611,4 +2433,15 @@ bool xtouch_provision_saved(void)
 void xtouch_provision_reset(void)
 {
     provisionSaved = false;
+}
+
+// True while the portal is serving a browser.
+//
+// The printer waits for this to be over before it makes a *new* try: the
+// handshake of TLS wants room that the page is using at that moment. The
+// connection that is already there is not touched: the page of the setup and
+// the printer talk at the same time.
+bool xtouch_provision_serving(void)
+{
+    return provisionServing;
 }

@@ -8,6 +8,7 @@
 #include <Update.h>
 #include <MD5Builder.h>
 #include "bbl-certs.h"
+#include "debug.h"
 
 // All firmware/OTA traffic is pinned to the xperiments.in certificate. This is
 // the only host the OTA endpoints point at.
@@ -18,9 +19,11 @@ static void xtouch_net_begin_pinned(HTTPClient &http, WiFiClientSecure &client, 
     // The device does not wait for ever.
     //
     // A place that does not answer must not hold the device up: the page of
-    // the setup has to be there and the screen has to keep running. Ten
-    // seconds is long enough for a place that is there.
-    client.setHandshakeTimeout(5);
+    // the setup has to be there and the screen has to keep running. The
+    // handshake of TLS is given twenty seconds, because the place of the
+    // update is out in the world and not in the room: five seconds were not
+    // enough for it, and the device said nothing about why.
+    client.setHandshakeTimeout(20);
 
     normalizedUrl = url;
     normalizedUrl.replace("http://", "https://");
@@ -38,10 +41,23 @@ bool xtouch_net_get_string(const char *url, String &out)
     xtouch_net_begin_pinned(http, client, url, normalized);
     int httpCode = http.GET();
     bool ok = (httpCode == HTTP_CODE_OK);
+
     if (ok)
     {
         out = http.getString();
     }
+    else
+    {
+        // The device says what happened. A place that does not answer without
+        // a word is a place the user cannot do anything about.
+        char error[96] = "";
+
+        client.lastError(error, sizeof(error));
+
+        ConsoleError.printf("[XTouch][Net] The place %s did not answer: %d (%s)\n",
+                            url, httpCode, error);
+    }
+
     http.end();
     return ok;
 }

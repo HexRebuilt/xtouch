@@ -173,6 +173,22 @@ static void serveOne(XTouchTlsSession *session, int client)
     // The connection is given back, but the server side of the portal
     // stays for the next browser.
     xtouch_tls_disconnect(session);
+
+    // The room of the connection stays as well.
+    //
+    // The device takes that room at the start, while the memory of the chip
+    // is still in one piece, and every browser after that uses it again. A
+    // portal that gave the room back could not open its page again, because
+    // the memory of the chip is in bits by then.
+    FILE *state = fopen("test/native/out-tls-state.txt", "a");
+
+    if (state != NULL)
+    {
+        fprintf(state, "serverReady=%d contextReady=%d\n",
+                session->serverReady ? 1 : 0,
+                session->contextReady ? 1 : 0);
+        fclose(state);
+    }
 }
 
 // Runs the server in a child process. It answers two requests and stops.
@@ -187,6 +203,17 @@ static void runServer(const char *certPem, const char *keyPem, int listener)
     {
         fprintf(stderr, "the session could not be prepared: %d\n", ret);
         _exit(11);
+    }
+
+    // The room of the connection is taken before the first browser comes,
+    // the way the device does it: the memory of the chip is in one piece
+    // only at the start.
+    ret = xtouch_tls_open(&session);
+
+    if (ret != 0)
+    {
+        fprintf(stderr, "the room of the connection could not be taken: %d\n", ret);
+        _exit(12);
     }
 
     for (int round = 0; round < 2; round++)
@@ -302,6 +329,8 @@ int main(void)
         return 1;
     }
 
+    remove("test/native/out-tls-state.txt");
+
     // The request the browser sends.
     writeFile("test/native/out-request.txt",
               "GET / HTTP/1.1\r\n"
@@ -347,6 +376,14 @@ int main(void)
 
     check(WIFEXITED(serverStatus) && WEXITSTATUS(serverStatus) == 0,
           "the server answered both browsers without an error");
+
+    // The room of the connection stays when the browser is gone, and the
+    // server side of the portal stays: the next browser is served without
+    // the long wait of the key and without asking the chip for room that is
+    // not there any more.
+    const char *state = readFile("test/native/out-tls-state.txt");
+    check(state != NULL && strstr(state, "serverReady=1 contextReady=1") != NULL,
+          "the room of the connection stays and the server side stays");
 
     // OpenSSL has to accept the certificate of the device.
     const char *clientLog = readFile("test/native/out-sclient.txt");

@@ -128,6 +128,27 @@ size_t harness_memory_free(void)
     return monitor.free_size;
 }
 
+// What the pool of the framework looks like right now.
+//
+// The numbers of the pool are told apart: the room that is left in one
+// piece is the room a big object can take, the room that is left in all is
+// the room everything can take. The device needs both: the shadow of the
+// screen is one big piece, the texts of the screen are many small ones.
+void harness_memory_report(const char *what)
+{
+    lv_mem_monitor_t monitor;
+
+    lv_mem_monitor(&monitor);
+
+    printf("  [%s] the pool has %u bytes: %u used, %u free (%u in one piece, %u pieces)\n",
+           what,
+           (unsigned int)monitor.total_size,
+           (unsigned int)(monitor.total_size - monitor.free_size),
+           (unsigned int)monitor.free_size,
+           (unsigned int)monitor.free_biggest_size,
+           (unsigned int)monitor.free_cnt);
+}
+
 // Takes memory away from the user interface, so it runs out of it.
 //
 // This is how the harness brings the device to the edge: the code that

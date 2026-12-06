@@ -33,6 +33,9 @@ struct XTouchHttpRequest
 {
     XTouchHttpMethod method;
     char path[80];
+    // The part of the address behind the question mark, without the mark.
+    // It is empty when the address has no question mark.
+    char query[96];
     // Number of bytes up to and including the empty line that ends the
     // header. The body starts there.
     size_t headerLen;
@@ -104,6 +107,7 @@ XTouchHttpParse xtouch_http_parse(const char *raw, size_t rawLen, XTouchHttpRequ
 
     request.method = XTOUCH_HTTP_UNKNOWN;
     request.path[0] = '\0';
+    request.query[0] = '\0';
     request.headerLen = 0;
     request.bodyLen = 0;
 
@@ -190,6 +194,33 @@ XTouchHttpParse xtouch_http_parse(const char *raw, size_t rawLen, XTouchHttpRequ
 
     memcpy(request.path, raw + secondSpace, pathLen);
     request.path[pathLen] = '\0';
+
+    // The query string is what stands behind the question mark. It is kept
+    // as it is: the caller reads the values it wants out of it.
+    size_t queryStart = secondSpace + pathLen;
+    size_t lineLength = (size_t)(lineEnd - raw);
+
+    if (queryStart < lineLength && raw[queryStart] == '?')
+    {
+        // The query begins behind the question mark and ends at the space
+        // that stands between it and the version of the protocol.
+        size_t queryBegin = queryStart + 1;
+        size_t queryLen = 0;
+
+        while (queryBegin + queryLen < lineLength &&
+               !xtouch_http_is_space(raw[queryBegin + queryLen]))
+        {
+            queryLen++;
+        }
+
+        if (queryLen >= sizeof(request.query))
+        {
+            queryLen = sizeof(request.query) - 1;
+        }
+
+        memcpy(request.query, raw + queryBegin, queryLen);
+        request.query[queryLen] = '\0';
+    }
 
     if (methodLen == 3 && strncmp(raw, "GET", 3) == 0)
     {
@@ -318,6 +349,63 @@ size_t xtouch_http_write_header(char *out, size_t outLen, const XTouchHttpRespon
     memcpy(out, header, (size_t)headerLen);
 
     return (size_t)headerLen;
+}
+
+// Writes the header of a page that is streamed and that has a code of its
+// own.
+//
+// The body of such a page ends when the connection is closed. It is used for
+// the pages that are built and written as they are made: the memory of the
+// chip is small, and a page of a few kilobytes does not fit beside the
+// connection of the browser.
+//
+// Returns the number of bytes written, or 0 when the buffer is too small.
+size_t xtouch_http_write_stream_header_code(char *out, size_t outLen, int code,
+                                            const char *contentType)
+{
+    if (out == NULL || outLen == 0)
+    {
+        return 0;
+    }
+
+    char header[256];
+    const char *type = (contentType != NULL) ? contentType : "application/octet-stream";
+    int headerLen = snprintf(header, sizeof(header),
+                              "HTTP/1.1 %d %s\r\n"
+                              "Content-Type: %s\r\n"
+                              "Cache-Control: no-store\r\n"
+                              "Connection: close\r\n"
+                              "\r\n",
+                              code,
+                              xtouch_http_reason(code),
+                              type);
+
+    if (headerLen <= 0 || (size_t)headerLen >= sizeof(header))
+    {
+        return 0;
+    }
+
+    if ((size_t)headerLen > outLen)
+    {
+        return 0;
+    }
+
+    memcpy(out, header, (size_t)headerLen);
+
+    return (size_t)headerLen;
+}
+
+// Writes the header of a response whose body has no length.
+//
+// The body of such a response ends when the connection is closed. It is used
+// for the stream of the screen of the device: the pictures follow each other
+// as long as the browser is watching, and there is no telling how many there
+// will be.
+//
+// Returns the number of bytes written, or 0 when the buffer is too small.
+size_t xtouch_http_write_stream_header(char *out, size_t outLen, const char *contentType)
+{
+    return xtouch_http_write_stream_header_code(out, outLen, 200, contentType);
 }
 
 // Writes a complete HTTP/1.1 response. Returns the number of bytes written,

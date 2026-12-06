@@ -29,6 +29,12 @@ extern "C"
 #define XTOUCH_FORM_CLOUD_PASSWORD "cloudPassword"
 #define XTOUCH_FORM_CLOUD_PRINTER "cloudPrinter"
 
+// The key of the light of the chamber.
+//
+// The light is not a setting of the device but a command for the printer, so
+// it has a key of its own. The value is "on" or "off".
+#define XTOUCH_FORM_LIGHT "light"
+
 // The keys of the source of the status.
 //
 // They are not part of the printer: they live in the settings of the device,
@@ -91,6 +97,13 @@ typedef struct XTouchFormFieldsStruct
     char cloudEmail[XTOUCH_FORM_CLOUD_EMAIL_MAX];
     char cloudPassword[XTOUCH_FORM_CLOUD_PASSWORD_MAX];
     char cloudPrinter[XTOUCH_FORM_SERIAL_MAX];
+
+    // The light of the chamber, as the printer says it is: "on" or "off".
+    //
+    // The light is not a setting of the device but the light of the printer,
+    // so the page of the portal shows the state the printer reported and
+    // not the state the page asked for.
+    char light[8];
 
     // The source of the status.
     char dataSource[XTOUCH_FORM_DATA_SOURCE_MAX];

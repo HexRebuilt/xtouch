@@ -145,6 +145,14 @@ echo "building the harness"
 # the same way: as C, with the common symbols of the compiler.
 gcc $CFLAGS -c "$ROOT/src/ui/components/ui_comp_provision.c" -o "$OUT/ui_comp_provision.o"
 
+# The screens of the device.
+#
+# The way the device changes the screen is the way the portal throws the
+# screen away and the way the portal comes back, so the harness uses the
+# very same code.
+gcc $CFLAGS -c "$ROOT/src/ui/ui_screen.c" -o "$OUT/ui_screen.o"
+gcc $CFLAGS -c "$ROOT/src/ui/ui_loaders.c" -o "$OUT/ui_loaders.o"
+
 # The settings screen of the device. It is built as well, so the memory of
 # the screen under the portal can be measured: the portal opens over it.
 gcc $CFLAGS -c "$ROOT/src/ui/screens/ui_settingsScreen.c" -o "$OUT/ui_settingsScreen.o"
@@ -173,6 +181,14 @@ gcc $CFLAGS -c "$ROOT/src/ui/screens/ui_homeScreen.c" -o "$OUT/ui_homeScreen.o"
 gcc $CFLAGS -c "$ROOT/src/ui/components/ui_comp_homecomponent.c" -o "$OUT/ui_comp_homecomponent.o"
 gcc $CFLAGS -c "$ROOT/src/ui/components/ui_comp_mainscreenstatus.c" -o "$OUT/ui_comp_mainscreenstatus.o"
 
+# The screen of the temperatures and the screen of the controls. Every
+# screen of the device has to fit in the pool of the screen, so every
+# screen of the device is measured.
+gcc $CFLAGS -c "$ROOT/src/ui/screens/ui_temperatureScreen.c" -o "$OUT/ui_temperatureScreen.o"
+gcc $CFLAGS -c "$ROOT/src/ui/components/ui_comp_temperaturecomponent.c" -o "$OUT/ui_comp_temperaturecomponent.o"
+gcc $CFLAGS -c "$ROOT/src/ui/screens/ui_controlScreen.c" -o "$OUT/ui_controlScreen.o"
+gcc $CFLAGS -c "$ROOT/src/ui/components/ui_comp_controlcomponent.c" -o "$OUT/ui_comp_controlcomponent.o"
+
 # The screen of the introduction. The device shows it while it starts, so
 # the portal opens over it when the device has no network.
 gcc $CFLAGS -c "$ROOT/src/ui/screens/ui_introScreen.c" -o "$OUT/ui_introScreen.o"
@@ -183,6 +199,8 @@ g++ $CXXFLAGS \
     "$HERE/stubs/settings_stubs.cpp" \
     "$HERE/provision_ui_test.cpp" \
     "$OUT/ui_comp_provision.o" \
+    "$OUT/ui_screen.o" \
+    "$OUT/ui_loaders.o" \
     "$OUT/ui_settingsScreen.o" \
     "$OUT/ui_comp_settingscomponent.o" \
     "$OUT/ui_comp_sidebarcomponent.o" \
@@ -199,6 +217,10 @@ g++ $CXXFLAGS \
     "$OUT/ui_homeScreen.o" \
     "$OUT/ui_comp_homecomponent.o" \
     "$OUT/ui_comp_mainscreenstatus.o" \
+    "$OUT/ui_temperatureScreen.o" \
+    "$OUT/ui_comp_temperaturecomponent.o" \
+    "$OUT/ui_controlScreen.o" \
+    "$OUT/ui_comp_controlcomponent.o" \
     "$OUT/ui_introScreen.o" \
     "$OBJECTS"/*.o \
     $LDFLAGS -lm -o "$OUT/ui_test"

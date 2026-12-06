@@ -8,6 +8,14 @@ void ui_confirmPanel_NOOP(){};
 
 void ui_confirmPanel_show(const char *title, void (*onYES)(void))
 {
+    // The panel lives on the top layer of the device and is made when the
+    // device starts. There is a short moment before that, when the screen
+    // is being built, and the panel is not there yet.
+    if (ui_confirmComponent == NULL)
+    {
+        return;
+    }
+
     ui_confirmPanel_showOnYes = onYES;
 
     lv_obj_clear_flag(ui_confirmComponent, LV_OBJ_FLAG_HIDDEN); /// Flags
@@ -19,6 +27,13 @@ void ui_confirmPanel_show(const char *title, void (*onYES)(void))
 
 void ui_confirmPanel_hide()
 {
+    // The panel is not there before the device has made it, and a screen
+    // that is being built asks for it to be hidden before that happens.
+    if (ui_confirmComponent == NULL)
+    {
+        return;
+    }
+
     lv_obj_add_flag(ui_confirmComponent, LV_OBJ_FLAG_HIDDEN); /// Flags
     // [](int a){
 }

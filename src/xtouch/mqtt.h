@@ -10,10 +10,67 @@
 #include "types.h"
 #include "autogrowstream.h"
 #include "bbl-certs.h"
+#include "provisioning.h"
+#include "heap.h"
 // #include "xtouch/ams-status.hpp"
 
 WiFiClientSecure xtouch_wiFiClientSecure;
 PubSubClient xtouch_pubSubClient(xtouch_wiFiClientSecure);
+
+// The lock of the connection to the printer.
+//
+// The connection is used by two tasks: the task of the user interface reads
+// the messages of the printer and sends the commands to it, and the task of
+// the try makes the connection itself.
+//
+// The lock keeps the two of them out of the connection at the same time. A
+// connection of TLS that two tasks drive at the same time breaks in ways
+// that nobody can explain: the handshake of one task is suddenly the
+// handshake of the other, the message of the printer is read in half, and
+// the memory of the chip is asked for while it is already given away.
+static SemaphoreHandle_t xtouch_mqtt_client_mutex = NULL;
+
+// Takes the lock of the connection to the printer, without waiting.
+//
+// The task of the user interface does not wait for the lock: when the task
+// of the try is at the printer, the messages of the printer wait for a
+// moment and the screen keeps answering.
+//
+// The lock can be taken again by the task that has it: the task of the try
+// makes the connection and then sends the commands of the start through the
+// same connection, and that must not wait for itself.
+//
+// Returns true when the lock was taken.
+static bool xtouch_mqtt_client_try(void)
+{
+    if (xtouch_mqtt_client_mutex == NULL)
+    {
+        return true;
+    }
+
+    return xSemaphoreTakeRecursive(xtouch_mqtt_client_mutex, 0) == pdTRUE;
+}
+
+// Gives the lock of the connection to the printer back.
+static void xtouch_mqtt_client_give(void)
+{
+    if (xtouch_mqtt_client_mutex != NULL)
+    {
+        xSemaphoreGiveRecursive(xtouch_mqtt_client_mutex);
+    }
+}
+
+// Takes the lock of the connection to the printer and waits for it.
+//
+// Only the task of the try waits: the connection itself is made there, and
+// nothing else may touch the connection while it is made.
+static void xtouch_mqtt_client_wait(void)
+{
+    if (xtouch_mqtt_client_mutex != NULL)
+    {
+        xSemaphoreTakeRecursive(xtouch_mqtt_client_mutex, portMAX_DELAY);
+    }
+}
 
 String xtouch_mqtt_request_topic;
 String xtouch_mqtt_report_topic;
@@ -28,6 +85,23 @@ String xtouch_mqtt_report_topic;
 #define XTOUCH_MQTT_SERVER_TIMEOUT 20
 #define XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT 15
 #define XTOUCH_MQTT_SERVER_JSON_PARSE_SIZE 8192
+
+// The room of the document that reads the message of the printer.
+//
+// The message of the printer is seven kilobytes and more, and the device
+// reads a handful of keys out of it. The filter below keeps those keys and
+// leaves the rest of the message alone, so the document stays small.
+//
+// The document is made once, when the device starts: the memory of the chip
+// is in one piece then. A document that is made for every message leaves a
+// hole behind every time it is given back, and a hole is where the memory
+// of the printer goes to die.
+#define XTOUCH_MQTT_DOCUMENT_ROOM 8192
+
+// The room of the filter. The filter holds every key the device reads, so
+// it has to be big enough for all of them: a filter that does not fit keeps
+// things it should not and drops things it should keep.
+#define XTOUCH_MQTT_FILTER_ROOM 2048
 
 /* ---------------------------------------------- */
 bool xtouch_mqtt_firstConnectionDone = false;
@@ -48,7 +122,54 @@ static uint32_t xtouch_mqtt_nextTry = 0;
 // the failed attempts would restart it over and over again.
 bool xtouch_mqtt_configured = false;
 
+// The try at the printer is made in a task of its own.
+//
+// A printer that is switched off answers nothing, and the way to it takes
+// seconds to give up. When the device waited for that in its own task, the
+// screen would not be drawn and the touch would not answer for as long as
+// the wait lasted: the device would look broken while it was only waiting
+// for a printer that is not there. The try is therefore made in the
+// background, and the task of the user interface goes on with its work.
+static TaskHandle_t xtouch_mqtt_connectTask = NULL;
+
+// True when the task of the try is asked to try.
+static volatile bool xtouch_mqtt_connectWanted = false;
+
+// True while the task of the try is at the printer.
+static volatile bool xtouch_mqtt_connecting = false;
+
+// True when the printer answered and the device has to come up.
+//
+// The screen is drawn by the task of the user interface, so the coming up
+// is done there and not in the task of the try.
+static volatile bool xtouch_mqtt_ready = false;
+
+// True when the printer did not answer.
+//
+// The screen says so, so the user knows that the light of the chamber and
+// the other commands cannot go out.
+static volatile bool xtouch_mqtt_away = false;
+
+// True when the screen has already been told that the printer is away.
+//
+// The screen is told once and not on every try: the printer is away for a
+// while, and the screen does not have to be told again and again.
+static volatile bool xtouch_mqtt_awayTold = false;
+
+// True when the printer said no.
+//
+// The printer says no when the code of the user is wrong. The device does
+// not ask again and again: the user has to reach the page of the setup and
+// give the right code.
+static volatile bool xtouch_mqtt_wrongCode = false;
+
 XtouchAutoGrowBufferStream stream;
+
+// The document that reads the message of the printer, and the filter that
+// tells the reader what the device reads.
+static DynamicJsonDocument *xtouch_mqtt_document = NULL;
+static DynamicJsonDocument *xtouch_mqtt_filter = NULL;
+static size_t xtouch_mqtt_documentRoom = XTOUCH_MQTT_DOCUMENT_ROOM;
 
 // The place where the printer listens for commands.
 //
@@ -128,7 +249,12 @@ void xtouch_mqtt_update_slice_info(const char *project_id, const char *profile_i
 void xtouch_mqtt_processPushStatus(JsonDocument &incomingJson)
 {
     xtouch_mqtt_lastPushStatus = millis();
+#ifdef XTOUCH_MQTT_TRACE
+    // The printer sends its status every second or so. The line is only
+    // written when the trace is asked for, so the log of the device stays
+    // readable.
     ConsoleDebug.println(F("[XTouch][MQTT] ProcessPushStatus"));
+#endif
 
     if (incomingJson != NULL && incomingJson.containsKey("print"))
     {
@@ -518,14 +644,27 @@ void xtouch_mqtt_processPushStatus(JsonDocument &incomingJson)
         // #pragma endregion
 
         // #pragma region push_ams
-        if (incomingJson["print"].containsKey("ams"))
+        //
+        // The printer puts the state of the ams under the print. A Bambuddy
+        // puts it at the root of the message. The device reads both, so the
+        // state is the same whichever printer it watches.
+        JsonVariant amsState = incomingJson["print"]["ams"];
+        bool amsPresent = amsState.containsKey("ams_exist_bits") || amsState.containsKey("ams");
+
+        if (!amsPresent && incomingJson.containsKey("ams"))
+        {
+            amsState = incomingJson["ams"];
+            amsPresent = amsState.containsKey("ams_exist_bits") || amsState.containsKey("ams");
+        }
+
+        if (amsPresent)
         {
             // amsStatus.processAmsStatus(incomingJson["print"].as<JsonObject>());
 
-            if (incomingJson["ams"].containsKey("ams_exist_bits"))
+            if (amsState.containsKey("ams_exist_bits"))
             {
                 // The masks are hexadecimal strings.
-                bambuStatus.ams_exist_bits = xtouch_ams_exist_bits(incomingJson["ams"]["ams_exist_bits"]);
+                bambuStatus.ams_exist_bits = xtouch_ams_exist_bits(amsState["ams_exist_bits"]);
             }
 
             if (incomingJson.containsKey("ams_status"))
@@ -534,13 +673,13 @@ void xtouch_mqtt_processPushStatus(JsonDocument &incomingJson)
                 xtouch_ams_parse_status(ams_status);
             }
 
-            if (incomingJson["print"]["ams"].containsKey("ams"))
+            if (amsState.containsKey("ams"))
             {
 
-                JsonArray array = incomingJson["print"]["ams"]["ams"].as<JsonArray>();
+                JsonArray array = amsState["ams"].as<JsonArray>();
                 bambuStatus.ams = array.size() > 0;
                 xtouch_mqtt_sendMsg(XTOUCH_ON_AMS, array.size() > 0 ? 1 : 0);
-                xtouch_ams_parse_units(array, xtouch_ams_exist_bits(incomingJson["ams"]["tray_exist_bits"]));
+                xtouch_ams_parse_units(array, xtouch_ams_exist_bits(amsState["tray_exist_bits"]));
 
                 if (incomingJson["print"].containsKey("vt_tray"))
                 {
@@ -557,58 +696,58 @@ void xtouch_mqtt_processPushStatus(JsonDocument &incomingJson)
                 long int last_read_done_bits = bambuStatus.tray_read_done_bits;
                 long int last_ams_version = bambuStatus.ams_version;
 
-                if (incomingJson["ams"].containsKey("ams_exist_bits"))
+                if (amsState.containsKey("ams_exist_bits"))
                 {
-                    bambuStatus.ams_exist_bits = xtouch_ams_exist_bits(incomingJson["ams"]["ams_exist_bits"]);
+                    bambuStatus.ams_exist_bits = xtouch_ams_exist_bits(amsState["ams_exist_bits"]);
                 }
-                if (incomingJson["ams"].containsKey("tray_exist_bits"))
+                if (amsState.containsKey("tray_exist_bits"))
                 {
-                    bambuStatus.tray_exist_bits = xtouch_ams_exist_bits(incomingJson["ams"]["tray_exist_bits"]);
+                    bambuStatus.tray_exist_bits = xtouch_ams_exist_bits(amsState["tray_exist_bits"]);
                 }
-                if (incomingJson["ams"].containsKey("tray_read_done_bits"))
+                if (amsState.containsKey("tray_read_done_bits"))
                 {
-                    bambuStatus.tray_read_done_bits = xtouch_ams_exist_bits(incomingJson["ams"]["tray_read_done_bits"]);
+                    bambuStatus.tray_read_done_bits = xtouch_ams_exist_bits(amsState["tray_read_done_bits"]);
                 }
-                if (incomingJson["ams"].containsKey("tray_reading_bits"))
+                if (amsState.containsKey("tray_reading_bits"))
                 {
-                    bambuStatus.tray_reading_bits = xtouch_ams_exist_bits(incomingJson["ams"]["tray_reading_bits"]);
+                    bambuStatus.tray_reading_bits = xtouch_ams_exist_bits(amsState["tray_reading_bits"]);
                     bambuStatus.ams_support_use_ams = true;
                 }
-                if (incomingJson["ams"].containsKey("tray_is_bbl_bits"))
+                if (amsState.containsKey("tray_is_bbl_bits"))
                 {
-                    bambuStatus.tray_is_bbl_bits = xtouch_ams_exist_bits(incomingJson["ams"]["tray_is_bbl_bits"]);
+                    bambuStatus.tray_is_bbl_bits = xtouch_ams_exist_bits(amsState["tray_is_bbl_bits"]);
                 }
-                if (incomingJson["ams"].containsKey("version"))
+                if (amsState.containsKey("version"))
                 {
-                    if (incomingJson["ams"]["version"].is<int>())
+                    if (amsState["version"].is<int>())
                     {
 
-                        bambuStatus.ams_version = incomingJson["ams"]["version"].as<int>();
+                        bambuStatus.ams_version = amsState["version"].as<int>();
                     }
                 }
-                if (incomingJson["ams"].containsKey("tray_now"))
+                if (amsState.containsKey("tray_now"))
                 {
-                    xtouch_ams_parse_tray_now_json(incomingJson["ams"]["tray_now"]);
+                    xtouch_ams_parse_tray_now_json(amsState["tray_now"]);
                 }
-                if (incomingJson["ams"].containsKey("tray_tar"))
+                if (amsState.containsKey("tray_tar"))
                 {
-                    bambuStatus.m_tray_tar = incomingJson["ams"]["tray_tar"].as<int>();
+                    bambuStatus.m_tray_tar = amsState["tray_tar"].as<int>();
                 }
-                if (incomingJson["ams"].containsKey("ams_rfid_status"))
+                if (amsState.containsKey("ams_rfid_status"))
                 {
-                    bambuStatus.ams_rfid_status = incomingJson["ams"]["ams_rfid_status"].as<int>();
+                    bambuStatus.ams_rfid_status = amsState["ams_rfid_status"].as<int>();
                 }
 
-                if (incomingJson["ams"].containsKey("humidity"))
+                if (amsState.containsKey("humidity"))
                 {
-                    if (incomingJson["ams"]["humidity"].is<String>())
+                    if (amsState["humidity"].is<String>())
                     {
-                        String humidity_str = incomingJson["ams"]["humidity"].as<String>();
+                        String humidity_str = amsState["humidity"].as<String>();
 
                         bambuStatus.ams_humidity = atoi(humidity_str.c_str());
                     }
                 }
-                if (incomingJson["ams"].containsKey("insert_flag") || incomingJson["ams"].containsKey("power_on_flag") || incomingJson["ams"].containsKey("calibrate_remain_flag"))
+                if (amsState.containsKey("insert_flag") || amsState.containsKey("power_on_flag") || amsState.containsKey("calibrate_remain_flag"))
                 {
                     if (bambuStatus.ams_user_setting_hold_count > 0)
                     {
@@ -616,17 +755,17 @@ void xtouch_mqtt_processPushStatus(JsonDocument &incomingJson)
                     }
                     else
                     {
-                        if (incomingJson["ams"].containsKey("insert_flag"))
+                        if (amsState.containsKey("insert_flag"))
                         {
-                            bambuStatus.ams_insert_flag = incomingJson["ams"]["insert_flag"].as<bool>();
+                            bambuStatus.ams_insert_flag = amsState["insert_flag"].as<bool>();
                         }
-                        if (incomingJson["ams"].containsKey("power_on_flag"))
+                        if (amsState.containsKey("power_on_flag"))
                         {
-                            bambuStatus.ams_power_on_flag = incomingJson["ams"]["power_on_flag"].as<bool>();
+                            bambuStatus.ams_power_on_flag = amsState["power_on_flag"].as<bool>();
                         }
-                        if (incomingJson["ams"].containsKey("calibrate_remain_flag"))
+                        if (amsState.containsKey("calibrate_remain_flag"))
                         {
-                            bambuStatus.ams_calibrate_remain_flag = incomingJson["ams"]["calibrate_remain_flag"].as<bool>();
+                            bambuStatus.ams_calibrate_remain_flag = amsState["calibrate_remain_flag"].as<bool>();
                         }
                     }
                 }
@@ -664,97 +803,245 @@ void xtouch_mqtt_processPushStatus(JsonDocument &incomingJson)
     }
 }
 
-void xtouch_mqtt_parseMessage(char *topic, byte *payload, unsigned int length, byte type = 0)
+// Does what the device does with a message of the printer.
+//
+// The message is read and the parts of it the device knows are put in the
+// state of the printer.
+static void xtouch_mqtt_handleMessage(JsonDocument &incomingJson)
 {
+    if ((millis() - xtouch_mqtt_lastPushStatus) > (XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT * 1000))
+    {
+        Serial.println(F("[XTouch][MQTT] Force Reconnect after no Push Status for 30s"));
+        xtouch_pubSubClient.disconnect();
+    }
 
-    ConsoleDebug.println(F("[XTouch][MQTT] ParseMessage"));
-    DynamicJsonDocument incomingJson(XTOUCH_MQTT_SERVER_JSON_PARSE_SIZE);
-
-    DynamicJsonDocument amsFilter(128);
-    amsFilter["print"]["*"] = true;
-    amsFilter["camera"]["*"] = true;
-    amsFilter["print"]["ams"] = type == 0;
-
-    auto deserializeError = deserializeJson(incomingJson, payload, length, DeserializationOption::Filter(amsFilter));
-
-    // xtouch_debug_json(incomingJson);
-    if (!deserializeError)
+    if (incomingJson.containsKey("print") && incomingJson["print"].containsKey("command"))
     {
 
-        if ((millis() - xtouch_mqtt_lastPushStatus) > (XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT * 1000))
+        String command = incomingJson["print"]["command"].as<String>();
+
+        if (command == "push_status")
         {
-            Serial.println(F("[XTouch][MQTT] Force Reconnect after no Push Status for 30s"));
-            xtouch_pubSubClient.disconnect();
+            xtouch_mqtt_processPushStatus(incomingJson);
+        }
+        else if (command == "gcode_line")
+        {
+            ConsoleDebug.println(F("[XTouch][MQTT] gcode_line ack"));
         }
 
-        if (incomingJson.containsKey("print") && incomingJson["print"].containsKey("command"))
+        // project_file
+        // ams_filament_setting
+        // xcam_control_set
+        // print_option
+        // extrusion_cali | flowrate_cali
+        // extrusion_cali_set
+        // extrusion_cali_sel
+        // extrusion_cali_get
+        // extrusion_cali_get_result
+        // flowrate_get_result
+    }
+
+    // info
+
+    if (incomingJson.containsKey("camera"))
+    {
+        if (incomingJson["camera"].containsKey("command"))
         {
-
-            String command = incomingJson["print"]["command"].as<String>();
-
-            if (command == "push_status")
+            if (incomingJson["camera"]["command"].as<String>() == "ipcam_timelapse")
             {
-                xtouch_mqtt_processPushStatus(incomingJson);
+                bambuStatus.camera_timelapse = incomingJson["camera"]["control"].as<String>() == "enable";
             }
-            else if (command == "gcode_line")
+            else if (incomingJson["camera"]["command"].as<String>() == "ipcam_record_set")
             {
-                ConsoleDebug.println(F("[XTouch][MQTT] gcode_line ack"));
-                ConsoleDebug.println(String((char *)payload));
+                bambuStatus.camera_recording_when_printing = incomingJson["camera"]["control"].as<String>() == "enable";
             }
-
-            // project_file
-            // ams_filament_setting
-            // xcam_control_set
-            // print_option
-            // extrusion_cali | flowrate_cali
-            // extrusion_cali_set
-            // extrusion_cali_sel
-            // extrusion_cali_get
-            // extrusion_cali_get_result
-            // flowrate_get_result
+            xtouch_mqtt_sendMsg(XTOUCH_ON_IPCAM);
         }
+    }
 
-        // info
+    // upgrade
+    // event info
+}
 
-        if (incomingJson.containsKey("camera"))
-        {
-            if (incomingJson["camera"].containsKey("command"))
-            {
-                if (incomingJson["camera"]["command"].as<String>() == "ipcam_timelapse")
-                {
-                    bambuStatus.camera_timelapse = incomingJson["camera"]["control"].as<String>() == "enable";
-                }
-                else if (incomingJson["camera"]["command"].as<String>() == "ipcam_record_set")
-                {
-                    bambuStatus.camera_recording_when_printing = incomingJson["camera"]["control"].as<String>() == "enable";
-                }
-                xtouch_mqtt_sendMsg(XTOUCH_ON_IPCAM);
-            }
-        }
-
-        // upgrade
-        // event info
+// Builds the filter that tells the reader which part of the message the
+// device reads.
+//
+// The printer sends the whole of its state in every message: seven
+// kilobytes of it, of which the device reads a handful of keys. The filter
+// is what keeps the rest of the message out of the document.
+void xtouch_mqtt_build_filter()
+{
+    if (xtouch_mqtt_filter == NULL)
+    {
+        xtouch_mqtt_filter = new DynamicJsonDocument(XTOUCH_MQTT_FILTER_ROOM);
     }
     else
     {
-        ConsoleError.println(F("[XTouch][MQTT] ParseMessage deserializeJson failed"));
+        xtouch_mqtt_filter->clear();
     }
 
-    // if (firstParseMessage)
-    // {
-    //     firstParseMessage = false;
-    //     xtouch_device_command_getPaCalibration();
-    // }
+    // The state of the print itself.
+    JsonObject print = xtouch_mqtt_filter->createNestedObject("print");
+
+    const char *printKeys[] = {
+        "command", "print_type", "home_flag", "hw_switch_state", "mc_remaining_time",
+        "mc_percent", "mc_print_sub_stage", "mc_print_stage", "mc_print_error_code",
+        "mc_print_line_number", "print_error", "printer_type", "subtask_name",
+        "layer_num", "total_layer_num", "gcode_state", "queue_number", "task_id",
+        "gcode_file", "gcode_file_prepare_percent", "project_id", "profile_id",
+        "subtask_id", "bed_temper", "bed_target_temper", "frame_temper",
+        "nozzle_temper", "nozzle_target_temper", "chamber_temper", "wifi_signal",
+        "fan_gear", "cooling_fan_speed", "big_fan1_speed", "big_fan2_speed",
+        "spd_lvl", "spd_mag", "lights_report", "nozzle_diameter", "ipcam",
+        "hms", "vt_tray", "ams",
+    };
+
+    for (size_t i = 0; i < sizeof(printKeys) / sizeof(printKeys[0]); i++)
+    {
+        print[printKeys[i]] = true;
+    }
+
+    // The camera and the ipcam come in messages of their own.
+    xtouch_mqtt_filter->createNestedObject("camera")["*"] = true;
+    xtouch_mqtt_filter->createNestedObject("ipcam")["*"] = true;
+
+    // A Bambuddy puts the ams at the root of the message, where the printer
+    // puts it under the print.
+    xtouch_mqtt_filter->createNestedObject("ams")["*"] = true;
+    xtouch_mqtt_filter->createNestedObject("vt_tray")["*"] = true;
+    (*xtouch_mqtt_filter)["ams_status"] = true;
+
+    if (xtouch_mqtt_filter->overflowed())
+    {
+        // A filter that does not fit keeps things it should not and drops
+        // things it should keep, and the device would read a state that is
+        // not the state of the printer.
+        ConsoleError.println(F("[XTouch][MQTT] The filter of the message does not fit"));
+    }
+}
+
+// Takes the room of the reader of the message of the printer.
+//
+// The reader is made before the page of the setup takes its own room. The
+// memory of the chip is in one piece at the start of the device, and both
+// the reader and the page need a big piece of it: what is left when the
+// page has taken its piece is a heap of small pieces, and the reader
+// cannot be made out of small pieces.
+//
+// The room is given back when the device has no printer to watch.
+void xtouch_mqtt_prepare()
+{
+    // The lock of the connection is made here, before anything else.
+    //
+    // The connection to the printer is used by two tasks, and the lock is
+    // what keeps them out of it at the same time.
+    if (xtouch_mqtt_client_mutex == NULL)
+    {
+        xtouch_mqtt_client_mutex = xSemaphoreCreateRecursiveMutex();
+
+        if (xtouch_mqtt_client_mutex == NULL)
+        {
+            ConsoleError.println(F("[XTouch][MQTT] The lock of the connection to the printer could not be made"));
+        }
+    }
+
+    xtouch_mqtt_build_filter();
+
+    if (xtouch_mqtt_document == NULL)
+    {
+        xtouch_mqtt_document = new DynamicJsonDocument(XTOUCH_MQTT_DOCUMENT_ROOM);
+    }
+
+#ifdef XTOUCH_MQTT_TRACE
+    ConsoleError.printf("[TRACE] the reader of the printer took its room: %d bytes free, %d in one piece\n",
+                        (int)ESP.getFreeHeap(),
+                        (int)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+#endif
+}
+
+// Reads the message of the printer.
+//
+// The message is read once, into a document that is made when the device
+// starts and used for every message that comes. The document grows when a
+// message needs more room than it has, which happens when the printer has
+// more than one ams.
+void xtouch_mqtt_parseMessage(const uint8_t *payload, size_t length)
+{
+#ifdef XTOUCH_MQTT_TRACE
+    // The printer sends its status every second or so. The line is only
+    // written when the trace is asked for, so the log of the device stays
+    // readable.
+    ConsoleDebug.println(F("[XTouch][MQTT] ParseMessage"));
+#endif
+
+    for (int attempt = 0; attempt < 3; attempt++)
+    {
+        if (xtouch_mqtt_document == NULL || xtouch_mqtt_document->capacity() < xtouch_mqtt_documentRoom)
+        {
+            delete xtouch_mqtt_document;
+            xtouch_mqtt_document = new DynamicJsonDocument(xtouch_mqtt_documentRoom);
+        }
+
+        // The message is read as it is: a reader that may change the
+        // message would leave a message that is not a message behind.
+        auto deserializeError = deserializeJson(*xtouch_mqtt_document, payload, length,
+                                                DeserializationOption::Filter(*xtouch_mqtt_filter));
+
+        if (!deserializeError)
+        {
+#ifdef XTOUCH_MQTT_TRACE
+            ConsoleError.printf("[TRACE] parsed room=%u used=%u print=%d command=%d ams=%d\n",
+                                (unsigned)xtouch_mqtt_document->capacity(),
+                                (unsigned)xtouch_mqtt_document->memoryUsage(),
+                                (int)xtouch_mqtt_document->containsKey("print"),
+                                (int)xtouch_mqtt_document->containsKey("print") &&
+                                        xtouch_mqtt_document->containsKey("print") &&
+                                        (*xtouch_mqtt_document)["print"].containsKey("command"),
+                                (int)xtouch_mqtt_document->containsKey("print") &&
+                                        (*xtouch_mqtt_document)["print"].containsKey("ams"));
+#endif
+            xtouch_mqtt_handleMessage(*xtouch_mqtt_document);
+            return;
+        }
+
+        if (deserializeError != DeserializationError::NoMemory)
+        {
+            // The reason is told, so a message that does not parse can be
+            // looked at instead of guessed at.
+            ConsoleError.printf("[XTouch][MQTT] ParseMessage deserializeJson failed: %s (%d bytes)\n",
+                                deserializeError.c_str(), (int)length);
+            return;
+        }
+
+        // The message is bigger than the document: the document gets more
+        // room and the message is read again.
+        xtouch_mqtt_documentRoom = xtouch_mqtt_documentRoom * 2;
+    }
+
+    ConsoleError.printf("[XTouch][MQTT] The message of the printer does not fit in the memory "
+                        "(%d bytes, room %u, %d bytes free, %d in one piece)\n",
+                        (int)length, (unsigned)xtouch_mqtt_documentRoom, (int)ESP.getFreeHeap(),
+                        (int)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
 }
 
 void xtouch_pubSubClient_streamCallback(char *topic, byte *payload, unsigned int length)
 {
-    xtouch_mqtt_parseMessage(topic, (byte *)stream.get_buffer(), stream.current_length(), 0);
-
-    if (stream.includes("\"ams\""))
+    // A message that does not fit in the memory of the chip is thrown away.
+    //
+    // The message would have a hole in it, and a message with a hole in it
+    // looks like a message and says something that is not true. The printer
+    // sends the next one in a moment anyway.
+    if (stream.overflowed())
     {
-        xtouch_mqtt_parseMessage(topic, (byte *)stream.get_buffer(), stream.current_length(), 1);
+        ConsoleError.printf("[XTouch][MQTT] The message of the printer does not fit in the memory "
+                            "(%d bytes, %d bytes free, %d in one piece)\n",
+                            (int)stream.current_length(), (int)ESP.getFreeHeap(),
+                            (int)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+        stream.flush();
+        return;
     }
+
+    xtouch_mqtt_parseMessage((const uint8_t *)stream.get_buffer(), stream.current_length());
 
     stream.flush();
 }
@@ -798,55 +1085,90 @@ void xtouch_mqtt_onMqttReady()
 // stay reachable while the printer is away, so the try is short and the
 // next one comes later.
 //
+// This is made in the task of the try, so it may not touch the screen: the
+// screen belongs to the task of the user interface. What the screen has to
+// know is said with the flags below.
+//
 // Returns true when the printer answered.
 bool xtouch_mqtt_connect()
 {
     ConsoleInfo.println(F("[XTouch][MQTT] Connecting"));
 
-    if (!xtouch_mqtt_firstConnectionDone)
-    {
-        // The device says what it is connecting to. The printer is on the
-        // network of the user, and only the cloud of Bambu is somewhere
-        // else: the text of the upstream firmware was wrong for every
-        // printer that is watched over the network.
-        if (xtouch_datasource_mode() == XTOUCH_DATASOURCE_BAMBU_CLOUD)
-        {
-            introCaptionSet(LV_SYMBOL_CHARGE " Connecting to the Bambu Cloud");
-        }
-        else
-        {
-            introCaptionSet(LV_SYMBOL_CHARGE " Connecting to the printer");
-        }
+    // The room of the connection of the printer is its own.
+    //
+    // The portal has its room since the start of the device, so the two of
+    // them fit in the memory of the chip at the same time: the page of the
+    // setup and the printer talk at the same time, and neither of them has
+    // to wait for the other.
+    //
+    // The only thing that waits is the try itself while a browser is on the
+    // page: the handshake of TLS wants room that the page is using at that
+    // moment. The check is made before the try, in the loop below.
 
-        lv_timer_handler();
-        lv_task_handler();
-        delay(32);
-    }
-
-    xtouch_mqtt_firstConnectionDone = false;
+    // The connection belongs to this task until it is done.
+    //
+    // The task of the user interface reads the messages of the printer and
+    // sends the commands to it, and it may not do that while the handshake
+    // is being made: the handshake and the reading of a message both work
+    // on the same pieces of memory, and two tasks in them at the same time
+    // break the connection in ways that nobody can explain.
+    xtouch_mqtt_client_wait();
 
     String clientId = "XTOUCH-CLIENT-" + String(xtouch_mqtt_generateRandomKey(16));
+
+    xtouch_heap_trace("the printer is asked for");
 
     if (xtouch_pubSubClient.connect(clientId.c_str(), "bblp", xTouchConfig.xTouchAccessCode))
     {
         ConsoleInfo.println(F("[XTouch][MQTT] ---- CONNECTED ----"));
 
+        // The way to the printer may not take half a minute.
+        //
+        // The library of the MQTT connects without a time of its own, so the
+        // device would wait thirty seconds every time the printer is not there.
+        // Three seconds is long enough for a printer that is on the network of
+        // the user, and the wait is made in the background anyway.
+        //
+        // The time is given to the socket here, where the socket is open. The
+        // core of the chip complains in its log when it is given to a socket
+        // that is not there yet.
+        xtouch_wiFiClientSecure.setTimeout(3);
+
         // With an external status source the printer connection only
         // carries commands, so the report topic is left alone.
         if (!xtouch_datasource_is_external())
         {
-            xtouch_pubSubClient.subscribe(xtouch_mqtt_report_topic.c_str());
+            bool subscribed = xtouch_pubSubClient.subscribe(xtouch_mqtt_report_topic.c_str());
+#ifdef XTOUCH_MQTT_TRACE
+            ConsoleError.printf("[TRACE] subscribe(%s) = %d\n", xtouch_mqtt_report_topic.c_str(),
+                                (int)subscribed);
+#endif
         }
 
         xtouch_device_pushall();
         xtouch_device_get_version();
-        xtouch_mqtt_onMqttReady();
         xtouch_mqtt_lastPushStatus = millis();
+
+        // The screen comes up in the task of the user interface.
+        xtouch_mqtt_ready = true;
+        xtouch_mqtt_away = false;
+
+        xtouch_mqtt_client_give();
 
         return true;
     }
 
     ConsoleError.printf("[XTouch][MQTT] ---- CONNECTION FAIL ----: %d\n", xtouch_pubSubClient.state());
+
+    // The room of the handshake is given back.
+    //
+    // The try that fails keeps the buffers of the handshake in the memory of
+    // the chip: thirty-two kilobytes that the page of the setup and the rest
+    // of the device cannot do without. The printer is not there, so its room
+    // is of no use to it.
+    xtouch_wiFiClientSecure.stop();
+
+    xtouch_mqtt_away = true;
 
     switch (xtouch_pubSubClient.state())
     {
@@ -868,16 +1190,96 @@ bool xtouch_mqtt_connect()
         // The printer says no. A restart does not make it say yes, and the
         // user has to be able to reach the page of the setup to give the
         // right code.
-        if (!xtouch_mqtt_firstConnectionDone)
-        {
-            introCaptionSet(LV_SYMBOL_WARNING " MQTT ERROR");
-            lv_timer_handler();
-            lv_task_handler();
-        }
+        xtouch_mqtt_wrongCode = true;
         break;
     };
 
+    xtouch_mqtt_client_give();
+
     return false;
+}
+
+// The task that makes the tries at the printer.
+//
+// The task waits for the ask of the task of the user interface and makes
+// the try when it comes. The screen is drawn all the time: a printer that
+// is away must not stop the device from being a device.
+static void xtouch_mqtt_connect_task(void *parameter)
+{
+    bool firstTry = true;
+
+    while (true)
+    {
+        while (!xtouch_mqtt_connectWanted)
+        {
+            vTaskDelay(20 / portTICK_PERIOD_MS);
+        }
+
+        xtouch_mqtt_connectWanted = false;
+        xtouch_mqtt_connecting = true;
+
+        xtouch_mqtt_connect();
+
+        xtouch_mqtt_connecting = false;
+
+#ifdef XTOUCH_MQTT_TRACE
+        // How much of the stack of the task was left after the try.
+        //
+        // The try at the printer makes the handshake of TLS, and the
+        // handshake of TLS is the deepest thing this task does. The number
+        // says whether the stack is big enough; a number of zero means it
+        // was not.
+        xtouch_heap_trace("after the try at the printer");
+        ConsoleError.printf("[TRACE] the stack of the task of the printer: %u bytes free\n",
+                            (unsigned)uxTaskGetStackHighWaterMark(xtouch_mqtt_connectTask));
+#endif
+
+        // The page of the setup waits for this before it looks for the
+        // networks around the device: the look takes a piece of the memory
+        // of the chip, and the connection of the printer wants that piece
+        // more than the look does.
+        if (firstTry)
+        {
+            firstTry = false;
+
+            xtouch_provision_printer_tried();
+        }
+
+        // The task waits for the next ask.
+        vTaskDelay(20 / portTICK_PERIOD_MS);
+    }
+}
+
+// The task that makes the tries at the printer.
+//
+// The task waits for the ask of the task of the user interface and makes
+// the try when it comes. The screen is drawn all the time: a printer that
+// is away must not stop the device from being a device.
+//
+// The stack of the task is five kilobytes. It is made after the network of
+// the user is up, not before: the connection of the printer wants two pieces
+// of sixteen kilobytes in one piece each, and the stack of the task would
+// take a piece of the room that the connection needs. The pieces of the
+// network are small enough for the stack.
+//
+// Five kilobytes are enough: the task does the handshake of the printer and
+// nothing else, and the handshake of a printer that is watched over the
+// network of the user was made with four kilobytes in the firmware of
+// before.
+void xtouch_mqtt_task_start()
+{
+    if (xtouch_mqtt_connectTask != NULL)
+    {
+        return;
+    }
+
+    xtouch_heap_trace("before the task of the printer");
+
+    if (xTaskCreate(xtouch_mqtt_connect_task, "mqtt_connect", 5120, NULL, 1, &xtouch_mqtt_connectTask) != pdPASS)
+    {
+        ConsoleError.println(F("[XTouch][MQTT] The task of the try at the printer could not be made"));
+        xtouch_mqtt_connectTask = NULL;
+    }
 }
 
 void xtouch_mqtt_setup()
@@ -908,34 +1310,53 @@ void xtouch_mqtt_setup()
     xtouch_pubSubClient.setCallback(xtouch_pubSubClient_streamCallback);
     xtouch_pubSubClient.setKeepAlive(10);
 
+    // The task of the try is made now, after the network of the user is up.
+    //
+    // The stack of the task is six kilobytes, and the connection of the
+    // printer wants two pieces of sixteen kilobytes in one piece each. The
+    // stack would take a piece of the room that the connection needs, so it
+    // is made here, where the memory of the chip is already in pieces that
+    // are small enough for it.
+    if (xtouch_mqtt_printer_ready())
+    {
+        xtouch_mqtt_task_start();
+    }
+    else
+    {
+        // There is no printer to try at. The page of the setup does not have
+        // to wait for a try that will not come.
+        xtouch_provision_printer_tried();
+    }
+
     /* home */
-    lv_msg_subscribe(XTOUCH_COMMAND_LIGHT_TOGGLE, (lv_msg_subscribe_cb_t)xtouch_device_onLightToggleCommand, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_STOP, (lv_msg_subscribe_cb_t)xtouch_device_onStopCommand, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_PAUSE, (lv_msg_subscribe_cb_t)xtouch_device_onPauseCommand, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_RESUME, (lv_msg_subscribe_cb_t)xtouch_device_onResumeCommand, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_LIGHT_TOGGLE, xtouch_device_onLightToggleCommand, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_LIGHT_SET, xtouch_device_onLightSetCommand, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_STOP, xtouch_device_onStopCommand, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_PAUSE, xtouch_device_onPauseCommand, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_RESUME, xtouch_device_onResumeCommand, NULL);
 
     /* control */
-    lv_msg_subscribe(XTOUCH_COMMAND_HOME, (lv_msg_subscribe_cb_t)xtouch_device_onHomeCommand, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_LEFT, (lv_msg_subscribe_cb_t)xtouch_device_onLeftCommand, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_RIGHT, (lv_msg_subscribe_cb_t)xtouch_device_onRightCommand, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_UP, (lv_msg_subscribe_cb_t)xtouch_device_onUpCommand, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_DOWN, (lv_msg_subscribe_cb_t)xtouch_device_onDownCommand, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_BED_TARGET_TEMP, (lv_msg_subscribe_cb_t)xtouch_device_onBedTargetTempCommand, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_NOZZLE_TARGET_TEMP, (lv_msg_subscribe_cb_t)xtouch_device_onNozzleTargetCommand, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_PART_FAN_SPEED, (lv_msg_subscribe_cb_t)xtouch_device_onPartSpeedCommand, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_AUX_FAN_SPEED, (lv_msg_subscribe_cb_t)xtouch_device_onAuxSpeedCommand, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_CHAMBER_FAN_SPEED, (lv_msg_subscribe_cb_t)xtouch_device_onChamberSpeedCommand, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_PRINT_SPEED, (lv_msg_subscribe_cb_t)xtouch_device_onPrintSpeedCommand, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_UNLOAD_FILAMENT, (lv_msg_subscribe_cb_t)xtouch_device_onUnloadFilament, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_LOAD_FILAMENT, (lv_msg_subscribe_cb_t)xtouch_device_onLoadFilament, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_AMS_CONTROL, (lv_msg_subscribe_cb_t)xtouch_device_command_ams_control, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_AMS_SET_FILAMENT, (lv_msg_subscribe_cb_t)xtouch_device_command_ams_set_filament, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_AMS_LOAD_SLOT, (lv_msg_subscribe_cb_t)xtouch_device_command_ams_load_slot, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_CLEAN_PRINT_ERROR, (lv_msg_subscribe_cb_t)xtouch_device_command_clean_print_error, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_HOME, xtouch_device_onHomeCommand, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_LEFT, xtouch_device_onLeftCommand, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_RIGHT, xtouch_device_onRightCommand, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_UP, xtouch_device_onUpCommand, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_DOWN, xtouch_device_onDownCommand, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_BED_TARGET_TEMP, xtouch_device_onBedTargetTempCommand, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_NOZZLE_TARGET_TEMP, xtouch_device_onNozzleTargetCommand, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_PART_FAN_SPEED, xtouch_device_onPartSpeedCommand, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_AUX_FAN_SPEED, xtouch_device_onAuxSpeedCommand, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_CHAMBER_FAN_SPEED, xtouch_device_onChamberSpeedCommand, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_PRINT_SPEED, xtouch_device_onPrintSpeedCommand, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_UNLOAD_FILAMENT, xtouch_device_onUnloadFilament, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_LOAD_FILAMENT, xtouch_device_onLoadFilament, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_AMS_CONTROL, xtouch_device_command_ams_control, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_AMS_SET_FILAMENT, xtouch_device_command_ams_set_filament, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_AMS_LOAD_SLOT, xtouch_device_command_ams_load_slot, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_CLEAN_PRINT_ERROR, xtouch_device_command_clean_print_error, NULL);
 
     /* filament */
-    lv_msg_subscribe(XTOUCH_COMMAND_EXTRUDE_UP, (lv_msg_subscribe_cb_t)xtouch_device_onNozzleUp, NULL);
-    lv_msg_subscribe(XTOUCH_COMMAND_EXTRUDE_DOWN, (lv_msg_subscribe_cb_t)xtouch_device_onNozzleDown, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_EXTRUDE_UP, xtouch_device_onNozzleUp, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_EXTRUDE_DOWN, xtouch_device_onNozzleDown, NULL);
 
     delay(2000);
 
@@ -944,13 +1365,117 @@ void xtouch_mqtt_setup()
 
 void xtouch_mqtt_loop()
 {
+    // The number of times the device has been here.
+    //
+    // The number says whether the device is working while the connection of
+    // the printer is being made: the handshake of TLS takes seconds, and the
+    // screen has to go on being drawn all that time.
+    static volatile uint32_t xtouch_mqtt_beats = 0;
+
+    xtouch_mqtt_beats++;
+
     if (!xtouch_mqtt_configured)
     {
         // There is no network yet, so there is nothing to connect to.
         return;
     }
 
+    // The printer answered.
+    //
+    // The device comes up here, in the task of the user interface, because
+    // the screen belongs to this task. The task of the try only says that
+    // the printer is there.
+    if (xtouch_mqtt_ready)
+    {
+        xtouch_mqtt_ready = false;
+        xtouch_mqtt_awayTold = false;
+        xtouch_mqtt_onMqttReady();
+    }
+    // The printer is away.
+    //
+    // The screen says so, so the user knows that the commands cannot go out
+    // and that the light of the chamber is not going to change.
+    if (xtouch_mqtt_away && !xtouch_mqtt_awayTold)
+    {
+        xtouch_mqtt_awayTold = true;
+
+        XTOUCH_MESSAGE_DATA eventData;
+        eventData.data = 0;
+        lv_msg_send(XTOUCH_ON_PRINTER_AWAY, &eventData);
+    }
+
+    // The printer said no.
+    //
+    // The code of the user is wrong. The device asks again and again, and
+    // the user has to reach the page of the setup to give the right code, so
+    // the screen says what is wrong.
+    if (xtouch_mqtt_wrongCode)
+    {
+        xtouch_mqtt_wrongCode = false;
+
+        if (introScreenIsAlive())
+        {
+            introCaptionSet(LV_SYMBOL_WARNING " MQTT ERROR");
+        }
+    }
+
+#ifdef XTOUCH_MQTT_TRACE
+    // The memory of the chip while the device is working.
+    //
+    // The trace is made here, before the try at the printer is looked at,
+    // so the numbers are there while the handshake of TLS is running: the
+    // handshake is the deepest thing the device does, and it is the thing
+    // that needs the memory of the chip in one piece.
+    {
+        static uint32_t lastHeapTrace = 0;
+
+        if ((int32_t)(millis() - lastHeapTrace) > 300)
+        {
+            lastHeapTrace = millis();
+
+            ConsoleError.printf("[TRACE] the memory of the chip: %d bytes free, %d in one piece, connecting=%d, beats=%u\n",
+                                (int)ESP.getFreeHeap(),
+                                (int)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
+                                (int)xtouch_mqtt_connecting,
+                                (unsigned)xtouch_mqtt_beats);
+        }
+    }
+#endif
+
+    if (xtouch_mqtt_connecting)
+    {
+        // The task of the try is at the printer. The device does not wait for
+        // it: the screen goes on being drawn and the touch goes on answering.
+        return;
+    }
+
+    // The connection belongs to one task at a time.
+    //
+    // The task of the try may be in the middle of the handshake right now,
+    // and the handshake and the reading of a message both work on the same
+    // pieces of memory. So the task of the user interface only reads when
+    // the connection is its own.
+    if (!xtouch_mqtt_client_try())
+    {
+        return;
+    }
+
     xtouch_pubSubClient.loop();
+
+#ifdef XTOUCH_MQTT_TRACE
+    {
+        static uint32_t lastTrace = 0;
+        if ((int32_t)(millis() - lastTrace) > 2000)
+        {
+            lastTrace = millis();
+            ConsoleError.printf("[TRACE] mqtt connected=%d available=%d streamLen=%u topic=%s\n",
+                                (int)xtouch_pubSubClient.connected(),
+                                (int)xtouch_wiFiClientSecure.available(),
+                                (unsigned)stream.current_length(),
+                                xtouch_mqtt_report_topic.c_str());
+        }
+    }
+#endif
 
     if (!xtouch_pubSubClient.connected())
     {
@@ -962,15 +1487,54 @@ void xtouch_mqtt_loop()
 
         if ((int32_t)(now - xtouch_mqtt_nextTry) < 0)
         {
+            xtouch_mqtt_client_give();
+
             delay(10);
+            return;
+        }
+
+        // The page of the setup is open with a browser.
+        //
+        // The connection of the printer wants two pieces of sixteen
+        // kilobytes in one piece each, and the memory of the chip does not
+        // have them while the page is open. The device waits for the
+        // browser to go and tries again after that.
+        if (xtouch_provision_serving())
+        {
+            xtouch_mqtt_client_give();
+
+            delay(100);
             return;
         }
 
         xtouch_mqtt_nextTry = now + XTOUCH_MQTT_RETRY;
 
-        xtouch_mqtt_connect();
+        // The device says what it is waiting for, before the wait starts.
+        if (!xtouch_mqtt_firstConnectionDone)
+        {
+            // The printer is on the network of the user, and only the cloud
+            // of Bambu is somewhere else: the text of the upstream firmware
+            // was wrong for every printer that is watched over the network.
+            if (xtouch_datasource_mode() == XTOUCH_DATASOURCE_BAMBU_CLOUD)
+            {
+                introCaptionSet(LV_SYMBOL_CHARGE " Connecting to the Bambu Cloud");
+            }
+            else
+            {
+                introCaptionSet(LV_SYMBOL_CHARGE " Connecting to the printer");
+            }
+        }
+
+        // The try is made in the background, so a printer that is not there
+        // does not hold the device up.
+        xtouch_mqtt_connectWanted = true;
+
+        xtouch_mqtt_client_give();
+
         return;
     }
+
+    xtouch_mqtt_client_give();
 
     delay(10);
 }

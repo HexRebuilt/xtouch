@@ -2,6 +2,7 @@
 #include "ui_comp_provision.h"
 #include "xtouch/provisioning.h"
 #include "xtouch/provision_net.hpp"
+#include "../ui_screen.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -96,6 +97,20 @@ static char ui_provisionDrawnUrl[48] = "";
 
 // True when the user opened the screen, so it can be closed again.
 static bool ui_provisionClosable = false;
+
+// The screen that was under the panel.
+//
+// The panel covers the whole screen, so the screen under it is not seen at
+// all while it is there. It is thrown away while the panel is open and
+// built again when the panel is closed: the memory of the device is small,
+// and the screen of the settings and this panel do not fit in it together.
+//
+// The number is the index of the screen, the way the device counts them.
+// The number -2 means that there is no screen to go back to.
+static int ui_provisionReturnScreen = -2;
+
+static void ui_provision_panel_destroy(void);
+static void ui_provision_throw_the_screen_away(void);
 
 // The room the user interface has left.
 static size_t ui_provision_room(void)
@@ -259,7 +274,7 @@ static void ui_provision_on_retry(lv_event_t *e)
     // The screen is built again, because the name of the network and the
     // code may have changed.
     bool closable = ui_provisionClosable;
-    ui_provision_close();
+    ui_provision_panel_destroy();
     ui_provision_open(closable);
 }
 
@@ -360,9 +375,58 @@ static const char *ui_provision_address(const char *url)
     return address;
 }
 
+// Takes the panel off the screen.
+//
+// The screen that was under it is not built again: the panel is going away
+// for a moment, and the screen comes back when the panel is closed for good.
+static void ui_provision_panel_destroy(void)
+{
+    if (ui_provisionOverlay != NULL)
+    {
+        lv_obj_del(ui_provisionOverlay);
+        ui_provisionOverlay = NULL;
+        ui_provisionStatus = NULL;
+        ui_provisionRetry = NULL;
+    }
+}
+
+// Throws the screen under the panel away.
+//
+// The screen that is showing cannot be thrown away while it is showing: the
+// framework does not allow that. An empty screen takes its place first, and
+// the screen that was there is thrown away behind it.
+//
+// The screen of the introduction is not thrown away: the device is still
+// waking up, and the text of that screen is still being written.
+static void ui_provision_throw_the_screen_away(void)
+{
+    if (introScreenIsAlive())
+    {
+        return;
+    }
+
+    lv_obj_t *screen = lv_scr_act();
+
+    if (screen == NULL)
+    {
+        return;
+    }
+
+    lv_obj_t *empty = ui_screen_empty_takes_the_place();
+
+    if (empty == NULL)
+    {
+        // There is no room for the empty screen, so the screen under the
+        // panel stays. The panel is on the top layer and covers it anyway.
+        return;
+    }
+
+    ui_screen_throw_away(screen);
+}
+
 void ui_provision_open(bool closable)
 {
-    ui_provision_close();
+    ui_provision_panel_destroy();
 
     const char *ssid = xtouch_provision_ssid();
     const char *password = xtouch_provision_password();
@@ -408,18 +472,40 @@ void ui_provision_open(bool closable)
         payload[0] = '\0';
     }
 
+    // The screen remembers what it is drawn with, so it can tell when the
+    // network of the device has changed.
+    ui_provisionDrawnOnNetwork = onNetwork;
+    snprintf(ui_provisionDrawnUrl, sizeof(ui_provisionDrawnUrl), "%s", url);
+
+    // The panel takes the place of the screen it covers. The screen under it
+    // is not seen while the panel is there, and the memory of the device is
+    // better off without it.
+    //
+    // The screen is thrown away before the room is measured: the room the
+    // panel needs comes out of the screen it covers. A panel that is built
+    // on top of a screen that is still there does not fit, and the device
+    // falls over when the framework cannot make the objects it needs.
+    ui_provisionReturnScreen = xTouchConfig.currentScreenIndex;
+    ui_provision_throw_the_screen_away();
+
     // The screen is not opened when the memory of the user interface is
     // nearly full. The framework cannot make the objects it needs and the
     // device would fall over.
     if (ui_provision_room() < UI_PROVISION_MIN_ROOM)
     {
+        // There is not enough room, even without the screen under the panel.
+        // The screen that was there is built again, so the user sees
+        // something and the device is not left with an empty screen.
+        int back = ui_provisionReturnScreen;
+        ui_provisionReturnScreen = -2;
+
+        if (back >= 0 && back <= 4)
+        {
+            loadScreen(back);
+        }
+
         return;
     }
-
-    // The screen remembers what it is drawn with, so it can tell when the
-    // network of the device has changed.
-    ui_provisionDrawnOnNetwork = onNetwork;
-    snprintf(ui_provisionDrawnUrl, sizeof(ui_provisionDrawnUrl), "%s", url);
 
     ui_provisionOverlay = lv_obj_create(lv_layer_top());
     ui_provisionClosable = closable;
@@ -509,12 +595,15 @@ void ui_provision_open(bool closable)
 
 void ui_provision_close(void)
 {
-    if (ui_provisionOverlay != NULL)
+    ui_provision_panel_destroy();
+
+    // The screen that was under the panel is built again.
+    int back = ui_provisionReturnScreen;
+    ui_provisionReturnScreen = -2;
+
+    if (back >= 0 && back <= 4)
     {
-        lv_obj_del(ui_provisionOverlay);
-        ui_provisionOverlay = NULL;
-        ui_provisionStatus = NULL;
-        ui_provisionRetry = NULL;
+        loadScreen(back);
     }
 }
 
@@ -549,8 +638,11 @@ void ui_provision_update(void)
                 return;
             }
 
+            // The panel is drawn again, but the screen under it is not
+            // built again: it was thrown away when the panel came, and it
+            // is thrown away again when the panel goes.
             bool closable = ui_provisionClosable;
-            ui_provision_close();
+            ui_provision_panel_destroy();
             ui_provision_open(closable);
             return;
         }

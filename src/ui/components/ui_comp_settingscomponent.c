@@ -43,6 +43,112 @@ void ui_event_comp_settingsComponent_onBackLight(lv_event_t *e)
     }
 }
 
+// The light of the chamber.
+//
+// The row shows the light as the printer says it is, not as the finger says
+// it should be. When the printer is not there, the row says that instead of
+// pretending that something happened.
+//
+// The mark of the light is always the bulb. The font of the device has no
+// mark for a warning, so a bulb that is red says what a warning mark would
+// say, and the user still sees the light of the chamber.
+//
+// The messages of the printer are given to the bulb itself, so the bulb is
+// always the mark that is on the screen and there is nothing to remember
+// between one visit of the screen of the settings and the next.
+
+// The light is on or off, as the printer says it is.
+static void ui_settings_light_show(lv_obj_t *bulb, bool on)
+{
+    if (bulb == NULL)
+    {
+        return;
+    }
+
+    lv_label_set_text(bulb, "w");
+    lv_obj_set_style_text_color(bulb, on ? lv_color_hex(0x2aff00) : lv_color_hex(0x888888),
+                                LV_PART_MAIN | LV_STATE_DEFAULT);
+
+    lv_obj_t *row = lv_obj_get_parent(bulb);
+
+    if (row != NULL)
+    {
+        if (on)
+        {
+            lv_obj_add_state(row, LV_STATE_CHECKED);
+        }
+        else
+        {
+            lv_obj_clear_state(row, LV_STATE_CHECKED);
+        }
+    }
+}
+
+// The printer is not there: the commands cannot go out.
+static void ui_settings_light_away(lv_obj_t *bulb)
+{
+    if (bulb == NULL)
+    {
+        return;
+    }
+
+    lv_label_set_text(bulb, "w");
+    lv_obj_set_style_text_color(bulb, lv_color_hex(0xff3b30), LV_PART_MAIN | LV_STATE_DEFAULT);
+}
+
+// The printer says what the light is.
+void onXTouchSettingsLightMessage(lv_event_t *e)
+{
+    lv_obj_t *target = lv_event_get_target(e);
+    lv_msg_t *m = lv_event_get_msg(e);
+
+    // The bulb hears every message that comes to it, and not only the one of
+    // the light: the message of the printer that is away comes to it as
+    // well. A message that is not the one of the light is left alone, and so
+    // is a message without a value.
+    if (m == NULL || m->id != XTOUCH_ON_LIGHT_REPORT || m->payload == NULL)
+    {
+        return;
+    }
+
+    struct XTOUCH_MESSAGE_DATA *message = (struct XTOUCH_MESSAGE_DATA *)m->payload;
+
+    ui_settings_light_show(target, message->data == 1);
+}
+
+// The printer is not there.
+//
+// The light of the chamber cannot be changed, and the row says so instead of
+// changing while nothing happens.
+void onXTouchSettingsPrinterAway(lv_event_t *e)
+{
+    lv_obj_t *target = lv_event_get_target(e);
+    lv_msg_t *m = lv_event_get_msg(e);
+
+    if (m == NULL || m->id != XTOUCH_ON_PRINTER_AWAY)
+    {
+        return;
+    }
+
+    ui_settings_light_away(target);
+}
+
+// The user asks for the light to change.
+//
+// The row does not change itself: the light of the chamber is the light of
+// the printer, and the printer is the one that says what it is. A row that
+// changes when the command did not go out is a row that lies, and the user
+// has no way of telling the lie from the truth.
+void ui_event_comp_settingsComponent_lightButton(lv_event_t *e)
+{
+    lv_event_code_t event_code = lv_event_get_code(e);
+
+    if (event_code == LV_EVENT_CLICKED)
+    {
+        lv_msg_send(XTOUCH_COMMAND_LIGHT_TOGGLE, NULL);
+    }
+}
+
 void ui_event_comp_settingsComponent_tftInvertInput(lv_event_t *e)
 {
     lv_event_code_t code = lv_event_get_code(e);
@@ -565,6 +671,43 @@ lv_obj_t *ui_settingsComponent_create(lv_obj_t *comp_parent)
         }
     }
 
+    // The light of the chamber.
+    //
+    // The light belongs to the printer, so it belongs to the settings of the
+    // printer and not to a bar that is on every screen of the device.
+    lv_obj_t *cui_settings_light;
+    cui_settings_light = lv_obj_create(cui_settingsComponent);
+    lv_obj_set_width(cui_settings_light, lv_pct(100));
+    lv_obj_set_height(cui_settings_light, LV_SIZE_CONTENT); /// 50
+    lv_obj_set_flex_flow(cui_settings_light, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(cui_settings_light, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_clear_flag(cui_settings_light, LV_OBJ_FLAG_SCROLLABLE); /// Flags
+    lv_obj_set_scrollbar_mode(cui_settings_light, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_bg_color(cui_settings_light, lv_color_hex(0x222222), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(cui_settings_light, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(cui_settings_light, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_left(cui_settings_light, 16, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_right(cui_settings_light, 16, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_top(cui_settings_light, 16, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_bottom(cui_settings_light, 16, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_add_flag(cui_settings_light, LV_OBJ_FLAG_CLICKABLE);    /// Flags
+
+    lv_obj_t *cui_settings_lightLabel;
+    cui_settings_lightLabel = lv_label_create(cui_settings_light);
+    lv_obj_set_width(cui_settings_lightLabel, LV_SIZE_CONTENT);  /// 1
+    lv_obj_set_height(cui_settings_lightLabel, LV_SIZE_CONTENT); /// 1
+    lv_label_set_text(cui_settings_lightLabel, "Chamber light");
+    lv_obj_set_scrollbar_mode(cui_settings_lightLabel, LV_SCROLLBAR_MODE_OFF);
+
+    // The bulb is the mark of the light.
+    lv_obj_t *cui_settings_lightIcon;
+    cui_settings_lightIcon = lv_label_create(cui_settings_light);
+    lv_obj_set_width(cui_settings_lightIcon, LV_SIZE_CONTENT);  /// 1
+    lv_obj_set_height(cui_settings_lightIcon, LV_SIZE_CONTENT); /// 1
+    lv_label_set_text(cui_settings_lightIcon, "w");
+    lv_obj_set_style_text_font(cui_settings_lightIcon, &ui_font_xlcd, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(cui_settings_lightIcon, lv_color_hex(0x888888), LV_PART_MAIN | LV_STATE_DEFAULT);
+
     lv_obj_t *cui_settings_ota;
     cui_settings_ota = lv_obj_create(cui_settingsComponent);
     lv_obj_set_width(cui_settings_ota, lv_pct(100));
@@ -734,6 +877,21 @@ lv_obj_t *ui_settingsComponent_create(lv_obj_t *comp_parent)
     lv_obj_add_event_cb(ui_settings_chamberSensorSwitch, ui_event_comp_settingsComponent_onChamberTemp, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(ui_settingsTFTFlipSwitch, ui_event_comp_settingsComponent_onTFTFlip, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(ui_settings_otaSwitch, ui_event_comp_settingsComponent_onOTA, LV_EVENT_VALUE_CHANGED, NULL);
+
+    // The light of the chamber.
+    lv_obj_add_event_cb(cui_settings_light, ui_event_comp_settingsComponent_lightButton, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(cui_settings_lightIcon, onXTouchSettingsLightMessage, LV_EVENT_MSG_RECEIVED, NULL);
+    lv_msg_subsribe_obj(XTOUCH_ON_LIGHT_REPORT, cui_settings_lightIcon, NULL);
+    lv_obj_add_event_cb(cui_settings_lightIcon, onXTouchSettingsPrinterAway, LV_EVENT_MSG_RECEIVED, NULL);
+    lv_msg_subsribe_obj(XTOUCH_ON_PRINTER_AWAY, cui_settings_lightIcon, NULL);
+
+    // The light is shown as it is the last time the printer said something
+    // about it. The screen of the settings comes and goes, and the state of
+    // the light is kept by the device.
+    if (bambuStatus.chamberLed)
+    {
+        ui_settings_light_show(cui_settings_lightIcon, true);
+    }
 
     ui_comp_settingsComponent_create_hook(cui_settingsComponent);
     return cui_settingsComponent;
