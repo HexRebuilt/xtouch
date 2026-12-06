@@ -125,18 +125,25 @@ again, or type the name of the network by hand.
 
 ### 1.1 The page of the portal is a wizard
 
-The page has four steps, and the phone walks through them one at a time:
+The page has seven steps, and the phone walks through them one at a time:
 
 | Step | What is in it |
 |---|---|
 | 1. The network of the device | the list of the networks around the device with a search, the name of the network and its password |
 | 2. The printer | the host, the code, the serial and the model of the printer, the account of the cloud and the printer of the account |
 | 3. Where the status comes from | the source of the status and the fields of that source |
-| 4. The updates of the device | the place of the updates and the way out of the cloud |
+| 4. The filament of the slots | the slots of the AMS of the printer, and the kind, the profile and the colour of every slot |
+| 5. The screen of the device | the screen of the device as it is, picture by picture |
+| 6. The light of the chamber | the light of the printer, with the state the printer reported |
+| 7. The updates of the device | the place of the updates and the way out of the cloud |
 
 The buttons at the foot of the page (`BACK`, `NEXT`, `SAVE`) walk through the
 steps. A browser that does not run scripts shows every step at once, and the
 page still works: the form is one form and the save button sends everything.
+
+Every choice in the page is a **list of radio buttons**, never a drop-down: a
+drop-down on a phone hides the choices behind a touch, and the user has to
+open it to see what is there.
 
 **The picture of the printer.** The second step has a button `READ THE
 PICTURE`: the phone reads a picture of the label of the printer and fills in
@@ -148,6 +155,45 @@ The reader is a program of the internet (Tesseract.js), so **the phone needs
 internet for it**. The page says so when the reader cannot be fetched, and
 every field can be typed by hand. The device itself never sees the picture
 and never needs internet.
+
+### 1.1.1 The filament of the slots (step 4)
+
+The step shows the slots of the AMS of the printer. Every slot is a list of
+choices:
+
+1. the **slot** itself, with the colour it has now,
+2. the **kinds** of the material (a page of them at a time),
+3. the **profiles** of the kind that is chosen (a page of them at a time),
+4. the **colours** of the profile (a grid of them).
+
+The choice is written to the printer as soon as it is made: the device holds
+it until its next turn in the loop and then sends the command to the printer.
+
+The colour of a filament is drawn as a **square of that colour** next to the
+name, so the white, the black and the grey can be told apart — a name alone
+is not enough on a small screen.
+
+### 1.1.2 The screen of the device (step 5)
+
+The fifth step shows the screen of the device as it is. The device keeps a
+picture of its own screen (96 by 72 pixels, 13 824 bytes) and sends it to the
+browser as it changes.
+
+The picture is made **on demand**: the room for it is only asked for when a
+browser asks for it, and it is given back when the browser goes away. The
+portal serves **one visitor at a time**, so the watch of the screen holds the
+portal while it lasts. The screen of the device keeps working all the time in
+every case — the watch does not take the memory of the screen.
+
+### 1.1.3 The light of the chamber (step 6)
+
+The sixth step is the light of the chamber. The page shows the state the
+**printer** reported (`lights_report`), not the state the page asked for: the
+printer is the only one that knows. The choice is sent to the printer as soon
+as it is made, and the page shows what the printer says afterwards.
+
+The light is in the settings of the device as well, and both places tell the
+same story.
 
 ### 1.2 The device is already on the network of the user
 
@@ -322,19 +368,28 @@ unit. Open the editor of a slot to choose the material of the slot.
 - The tiles show the number of the slot and the kind of the material on two
   lines. A kind that does not fit is cut with `...` — that is on purpose, the
   user sees that it is cut and not that it is wrong.
-- The list of the materials holds the **presets of the firmware** (the
-  generic materials of Bambu) and the **material of the user** (the inventory
-  of the Bambuddy or of the account of the cloud, depending on the source of
-  the material). The material of the user comes **before** the presets: the
-  user is looking for the spool that is on the shelf.
+- The material is chosen in **three steps**:
+  1. a row of chips at the top with the kinds that are used most (`PLA`,
+     `PETG`, `ABS`, `ASA`, `TPU`, `PC`), the kind that is chosen now, `MY
+     SPOOLS` and `MORE`;
+  2. `MORE` opens the list of **all** the kinds, a page of six at a time,
+     each with the number of profiles it has;
+  3. the profiles of the kind, and then the colours of the profile in a grid
+     of four columns, twelve at a time.
+- `MY SPOOLS` holds the **spools of the user** (the inventory of the Bambuddy
+  or of the account of the cloud, depending on the source of the material).
+  They come first: the user is looking for the spool that is on the shelf.
+- The **catalogue of the firmware** holds the kinds, the profiles and the
+  colours of Bambu and of OrcaSlicer. It is in the flash of the device
+  (`src/xtouch/materials_catalogue.c`), so it is always there — with or
+  without a network, with or without an account.
 - A **material of the user's own** (a name and a kind that the user types) is
-  made with the button `CUSTOM` at the foot of the list.
-- The row of the kinds of the material of the user's own is scrolled sideways.
-  The row of the filters of the list (`ALL`, `PLA`, `PETG`, ...) is scrolled
-  sideways as well.
+  made with the button `CUSTOM`.
 - A row of the list shows the name of the spool, the id of the filament, the
   range of the temperatures and the number of spools the user has of that
   material (`x2`). A name that does not fit is cut with `...`.
+- The **colour** of the chosen material is picked in the last step, and it is
+  drawn on the tile of the slot and in the top bar of the home screen.
 
 **What to look for.** The kind of the material is the one the printer
 understands: `PLA` is `GFL99`, `PETG` is `GFG99`, `ABS` is `GFB99` and so on.
@@ -432,7 +487,8 @@ were checked on the host and that the glass shows best.
   the slot and in the editor.
 - **A lot of materials**: the list is scrolled. The pager of the list and the
   button of a material of the user's own are on the screen, not below it.
-- **A lot of kinds of material**: the row of the kinds is scrolled sideways.
+- **A lot of kinds of material**: the kinds are a page of six at a time, and
+  the pager of the kinds is on the screen.
 - **Two units of the AMS**: the screen of the filament shows the units one
   after the other.
 - **A printer that does not answer**: the screen of the home keeps the last
@@ -443,6 +499,72 @@ were checked on the host and that the glass shows best.
   the filament takes the same memory after fifty times opening the editor.
 - **A long name of the network of the user on the screen of the setup**: the
   name is cut with `...` and the rest of the screen stays as it is.
+- **The boxes of the top bar with no AMS**: the first box shows the external
+  spool, and with no data at all all four boxes are the grey of an empty
+  slot. The boxes are always there and always touchable.
+
+### 7.1 The memory of the screen
+
+The screen of the device and the memory of the chip share the same DRAM. The
+memory of the screen is one pool of **44 KB** (`LV_MEM_SIZE` in
+`resources/lv_conf.h`), and the buffer of the drawing (2 048 lines) is taken
+from the heap of the chip instead of from the static memory.
+
+The rule that follows from it is kept everywhere:
+
+> **A screen that stands on top of another screen throws the other one away
+> first.** The editor of the AMS and the page of the setup are drawn over the
+> screen of the printer. The pool of the screen is not big enough for both, so
+> the screen under is deleted before the one over is built, and it is built
+> again when the one over closes.
+
+Two more rules keep the device alive:
+
+- Every object of the screen is made only when the pool has the room for it.
+  The framework of LVGL does not check, and a device that runs out of memory
+  falls over inside the framework (`lv_obj_create()` follows a null pointer
+  into `lv_obj_mark_layout_as_dirty`).
+- The room of the pool is measured by the harness of the screen
+  (`test/host/ui`), which builds every screen of the device and writes the
+  numbers down. The biggest screen of the device is the screen of the
+  temperatures, and it leaves about 2.5 KB of the pool free.
+
+The number of the pool is printed after every screen that is built, when the
+build is made with `XTOUCH_HEAP_TRACE`:
+
+```
+[TRACE] the pool of the screen (a screen is built): 45056 bytes, 24064 used, 20992 free
+```
+
+The two connections of TLS (the printer and the browser of the page) are the
+other big piece of memory. The library of TLS of the core is built again with
+a smaller content length, so a connection asks for 8 525 bytes per buffer
+instead of 16 717. The plan is in [TLS-MEMORY.md](TLS-MEMORY.md).
+
+---
+
+## 7.2 The light of the chamber
+
+The light of the chamber is in the **settings** of the device, not on every
+screen. The bulb is honest: it shows the state the **printer** reported
+(`lights_report`), not the state the button would like.
+
+| The bulb | What it means |
+|---|---|
+| green | the printer says the light is on |
+| grey | the printer says the light is off |
+| red | the printer is away: the command cannot go out |
+
+**What to look for.** Touch the bulb, then look at the report of the printer:
+the `lights_report` of the printer flips and the bulb follows it a moment
+later. The device does not change its own picture before the printer has
+answered — the button publishes the command, and the picture of the bulb is
+drawn from the report.
+
+**When it does not work.** The bulb stays red: the device is not connected to
+the printer. The bulb does not change when the command goes out: the printer
+did not take the command, and the report it sends says nothing about the
+light.
 
 ---
 
@@ -452,7 +574,7 @@ The device can update itself over the air. The place where it looks for its
 updates is published with the build: the list of the updates (`ota.json`) is
 served next to the program, on the address of the page of the project.
 
-The fourth step of the portal has the field of that address, so the place of
+The seventh step of the portal has the field of that address, so the place of
 the updates can be pointed somewhere else — a server of the user, or a copy
 of the list of the updates next to the printer.
 

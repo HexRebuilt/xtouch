@@ -100,15 +100,19 @@ The choice between USB and the JST 1.25 4-pin connector depends on your preferen
 
 - **Advanced Touch Screen**: A touch screen interface for intuitive printer control.
 - **Status Indicators**: Top bar indicating WiFi connectivity, camera status, timelapse recording, and AMS status.
+- **The slots of the AMS in the top bar**: the four boxes of the top bar of the home screen show the colour of the filaments of the first unit of the AMS. They are always there, even when the printer says nothing, and a touch on them opens the editor of the slots.
 - **Temperature Monitoring**: Real-time display of nozzle, bed, and chamber temperatures.
 - **Printing Control**: Full control over your print job, including the ability to change print speed during printing.
 - **Precise Control**: Control your printer's XYZ position with adjustable head movement steps (1mm and 10mm).
 - **Filament Handling**: Load, unload, extrude, and retract filament.
-- **The material of the AMS**: The screen of the filament shows every unit of the AMS and every slot of it. The material of a slot is chosen out of the presets of the firmware, out of the spools of the user (the inventory of the Bambu Cloud account or of a Bambuddy instance) or out of a material of the user's own.
+- **The material of the AMS**: The screen of the filament shows every unit of the AMS and every slot of it. The material of a slot is chosen out of the catalogue of the firmware (the list of Bambu and of OrcaSlicer), out of the spools of the user (the inventory of the Bambu Cloud account or of a Bambuddy instance) or out of a material of the user's own.
+- **The material is chosen in three steps**: a row of chips for the kinds that are used most, a list of all the kinds with the number of profiles of each, then the profiles of the kind and the colours of the profile. The spools of the user come first.
 - **Where the status comes from**: The screen always sends its commands to the printer itself. The state it shows can come from the printer, from a Home Assistant feed of the user (MQTT), from a Bambuddy instance (MQTT or HTTPS) or from the Bambu Cloud.
 - **The Bambu Cloud**: The account of the user gives the screen its printers and the spools of the user, so the screen can be paired with a printer without typing the code of the printer by hand. The account is filled in on the phone, in the page of the setup.
-- **The page of the setup is a wizard**: four steps — the network of the screen, the printer, the place the status comes from and the updates. The page is on the network of the user when the screen is on it, so the phone does not have to join a network of the screen first, and the QR code on the screen opens the page.
+- **The page of the setup is a wizard**: seven steps — the network of the screen, the printer, the place the status comes from, the filament of the slots, the screen of the screen, the light of the chamber and the updates. The page is on the network of the user when the screen is on it, so the phone does not have to join a network of the screen first, and the QR code on the screen opens the page.
+- **The screen of the screen is in the page**: the fifth step shows the screen of the device as it is, picture by picture. The screen of the device keeps working all the time; the page only watches it.
 - **The phone reads the label of the printer**: a button in the page of the setup reads a picture of the label of the printer with the camera of the phone and fills in the host, the code, the serial and the model. The picture never leaves the phone. The reader is a program of the internet, so the phone needs internet for it; every field can also be typed by hand.
+- **The page of the setup is a page of the device, not a page of a server**: it is served by the device itself, over HTTPS, with a certificate the device made for itself. Nothing is sent to any cloud account unless an account is filled in.
 - **No SD card**: Everything the screen needs lives in its own memory. The passwords of the screen live in the NVS of the chip, not in the files of the screen.
 - **Switch Between Printers**: With a single xtouch screen, you can seamlessly switch between different printers. The access code for linked printers is saved for future use, making it convenient to switch printer connections.
 - **Customizable Settings**: Access a wide range of LCD and printer-related settings.
@@ -163,12 +167,15 @@ The screen has no network yet, so it opens one of its own and shows it on the sc
 
 Join that network with the phone and open `https://192.168.4.1/` in the browser of the phone. The browser will warn that the certificate of the screen is not known — that is expected, the screen makes its own certificate, and the warning is the price of not sending the phone to a certificate office. Continue anyway.
 
-The page is a **wizard** of four steps:
+The page is a **wizard** of seven steps:
 
 1. **The network of the screen** — a list of the networks around the screen with a search; pick one or type the name. The password of the network is only needed here.
 2. **The printer** — the address, the access code, the serial number and the model. The button **Read the picture** lets the phone read the label of the printer with its camera and fill these in; the picture never leaves the phone. The account of the Bambu Cloud is filled in here as well, with the printer of the account in a list.
 3. **Where the status comes from** — the printer itself, a Bambuddy instance, a Home Assistant feed or the Bambu Cloud, with the fields of the source that is chosen.
-4. **The updates of the screen** — where the screen looks for its updates, and the way out of the cloud.
+4. **The filament of the slots** — the slots of the AMS of the printer, the kind of the material of every slot, the profile and the colour. The choice is written to the printer as soon as it is made.
+5. **The screen of the screen** — the screen of the device as it is. The device keeps working all the time; the page only watches it.
+6. **The light of the chamber** — the light of the printer. The page shows the state the printer reported, and the command goes out as soon as it is sent.
+7. **The updates of the screen** — where the screen looks for its updates, and the way out of the cloud.
 
 Then press **Save and restart**.
 
@@ -193,8 +200,7 @@ Nothing is sent to any cloud account unless you fill in an account, and no brows
 
 ### Main Screen
 
-- **Top Bar**: Displays WiFi, camera, timelapse, and AMS status.
-- **Light Control**: Toggle the printer's light on/off.
+- **Top Bar**: Displays WiFi, camera, timelapse, and AMS status. The four boxes on the right of the bar show the colour of the filaments of the first unit of the AMS; the first box is the external spool when the printer has no AMS. A touch on them opens the editor of the slots.
 - **Temperature Indicators**: Real-time nozzle, bed, and chamber temperature indicators.
 - **Status Area**: The Status Area on the touch screen serves two main purposes:
 
@@ -217,8 +223,9 @@ This screen provides essential controls for managing your printer:
 
 - **Filament Handling**: Load, unload, extrude, and retract filament.
 - **The AMS**: Every unit of the AMS and every slot of it is shown with the kind of the material in it. Tapping a slot opens the editor of the slot, where the material is chosen.
-- **The material**: The editor offers the presets of the firmware, the spools of the user (the inventory of the Bambu Cloud account or of a Bambuddy instance) and a material of the user's own. The spools of the user come first.
-- **The source of the material**: The row `SRC` of the editor sets where the spools of the user come from; the row `STS` sets where the state of the printer comes from.
+- **The material**: The editor chooses the material in three steps — the kind of the material, then the profile of that kind, then the colour. The kinds that are used most are on a row of chips at the top; the list of all the kinds is behind `MORE`. The spools of the user come first, behind `MY SPOOLS`.
+- **Set colour**: The colour of the chosen material is picked in the last step; the colour of the slot is drawn on the tile of the slot and in the top bar of the home screen.
+- **The source of the material**: The row `SRC` of the editor sets where the spools of the user come from; the row `STS` sets where the state of the printer comes from. Both show the address of the page of the setup, where their parameters are written — they are too long to type on the small screen.
 
 ### Settings Screen
 
@@ -228,6 +235,10 @@ This screen provides essential controls for managing your printer:
 - **Set Screen Sleep Time**: Set Screen Sleep Time: Adjusts the screen's inactivity timer. When the screen is idle for the specified time (in minutes), it enters sleep mode to save power. Set to 0 to keep the screen always active. During an active print job, the screen stays on for real-time monitoring.
 - **Invert Screen Colors**: Toggle to reverse screen colors. Useful for addressing compatibility issues with certain devices.
 - **Flip Screen**: Flip the screen orientation.
+
+#### The light of the chamber
+
+- **The light of the printer**: The bulb in the settings turns the light of the chamber on and off. It is honest: the bulb shows the state the **printer** reported, not the state the button would like. It is red when the printer is away, because the command cannot go out.
 
 #### XTOUCH
 
@@ -324,6 +335,54 @@ The tests run on the computer, without the device:
 The page that flashes the device is built from `webflash/index.html` and published by the build on the server, together with the firmware. The place where the device looks for its updates is the address of that page, so the device and the page are always served from the same place. It can be pointed somewhere else with the environment variable `XTOUCH_OTA_BASE_URL`, and the address is also a field of the fourth step of the page of the setup, so it can be changed on the device itself.
 
 Every build on the server gets a version of its own, so the device knows that there is something new to install.
+
+## The page of the setup
+
+The page of the setup is served by the device itself. It is a real HTTPS server
+with a certificate the device made for itself the first time it booted, so the
+browser warns that the certificate is not known — that is the price of not
+sending the phone to a certificate office.
+
+The page is **written as it is built** (`xtouch_portal_begin_to()`): the device
+does not hold the whole page in its memory, so a page of ten kilobytes costs
+almost nothing. The page has no outside files — no picture, no font, no
+script from another place — so it works on a network without internet. The one
+thing that is fetched from the internet is the reader of the pictures, and only
+when the phone asks for it.
+
+The device serves **one visitor at a time**. The fifth step watches the screen
+of the device, and that watch holds the portal while it lasts; the other steps
+are quick. The screen of the device keeps working all the time in every case.
+
+## The memory of the screen
+
+The screen of the device and the memory of the chip share the same DRAM. The
+memory of the screen is one pool of **44 KB** (`LV_MEM_SIZE` in
+`resources/lv_conf.h`), and the buffer of the drawing is taken from the heap of
+the chip instead of from the static memory, so that the pool can be that big.
+
+The rule that follows from it is simple and is kept everywhere:
+
+> **A screen that stands on top of another screen throws the other one away
+> first.** The editor of the AMS and the page of the setup are drawn over the
+> screen of the printer. The pool of the screen is not big enough for both, so
+> the screen under is deleted before the one over is built, and it is built
+> again when the one over closes.
+
+Two more rules keep the device alive:
+
+- Every object of the screen is made only when the pool has the room for it.
+  The framework of LVGL does not check, and a device that runs out of memory
+  falls over inside the framework.
+- The room of the pool is measured by the harness of the screen
+  (`test/host/ui`), which builds every screen of the device and writes the
+  numbers down. The biggest screen of the device is the screen of the
+  temperatures, and it leaves about 2.5 KB of the pool free.
+
+The two connections of TLS (the printer and the browser of the page) are the
+other big piece of memory. The library of TLS of the core is built again with
+a smaller content length, so a connection asks for 8 525 bytes per buffer
+instead of 16 717. The plan is in [docs/TLS-MEMORY.md](docs/TLS-MEMORY.md).
 
 ## Troubleshooting
 
