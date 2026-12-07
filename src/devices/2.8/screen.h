@@ -185,12 +185,62 @@ void xtouch_screen_dispFlush(lv_disp_drv_t *disp, const lv_area_t *area, lv_colo
     tft.pushColors((uint16_t *)&color_p->full, w * h, true);
     tft.endWrite();
 
-    // The shadow of the screen follows the screen, so the browser of the
-    // portal can show what the device shows.
+    // The copy of the piece goes to the room of the pieces, so the browser of
+    // the portal can show what the device shows.
     //
     // The copy is made after the piece went to the panel, so the panel is
     // never held up by the browser that is watching.
-    xtouch_mirror_paint(area->x1, area->y1, (int)w, (int)h, (const uint16_t *)&color_p->full);
+    //
+    // The copy waits for room in the room of the pieces, so the device is not
+    // held up for long by a browser that does not read. A piece that does not
+    // fit is dropped, and the portal asks for the screen to be drawn again
+    // when that happens.
+    if (xtouch_mirror_watching())
+    {
+        // The screen does not wait for a portal that has stopped taking the
+        // pieces.
+        //
+        // A browser that is slow — or a network that has gone quiet for a
+        // moment — must not hold the screen of the device. The number of the
+        // pieces the portal has taken says whether it is still there: when
+        // the number does not move, the piece is given up at once.
+        static uint32_t mirrorTaken = 0;
+        static uint32_t mirrorTakenAt = 0;
+
+        uint32_t taken = xtouch_mirror_taken();
+
+        if (taken != mirrorTaken)
+        {
+            mirrorTaken = taken;
+            mirrorTakenAt = millis();
+        }
+
+        bool late = (int32_t)(millis() - mirrorTakenAt) > XTOUCH_MIRROR_LATE;
+
+        uint32_t deadline = millis() + (late ? 0 : XTOUCH_MIRROR_WAIT);
+
+        while (!xtouch_mirror_has_room() && (int32_t)(millis() - deadline) < 0)
+        {
+            delay(1);
+        }
+
+        bool pushed = xtouch_mirror_push((int)area->x1, (int)area->y1, (int)w, (int)h,
+                                         (const uint16_t *)&color_p->full);
+
+#ifdef XTOUCH_PROVISION_TRACE
+        static uint32_t mirrorPieces = 0;
+
+        mirrorPieces++;
+
+        if ((mirrorPieces % 10) == 0 || !pushed)
+        {
+            ConsoleError.printf("[TRACE] the screen: %u pieces, the piece at (%d,%d) %dx%d went in: %d, dropped: %u\n",
+                                (unsigned)mirrorPieces, (int)area->x1, (int)area->y1,
+                                (int)w, (int)h, pushed ? 1 : 0,
+                                (unsigned)xtouch_mirror_drops());
+        }
+#endif
+    }
 
     lv_disp_flush_ready(disp);
 }

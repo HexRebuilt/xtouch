@@ -1126,13 +1126,16 @@ bool xtouch_mqtt_connect()
         //
         // The library of the MQTT connects without a time of its own, so the
         // device would wait thirty seconds every time the printer is not there.
-        // Three seconds is long enough for a printer that is on the network of
-        // the user, and the wait is made in the background anyway.
-        //
         // The time is given to the socket here, where the socket is open. The
         // core of the chip complains in its log when it is given to a socket
         // that is not there yet.
-        xtouch_wiFiClientSecure.setTimeout(3);
+        //
+        // Ten seconds is long enough for a network that is weak or busy: the
+        // reports of the printer are big, and a radio that is far from the
+        // access point needs seconds for them. A printer that is not there is
+        // found out in the background anyway, and the wait is made in the
+        // background as well.
+        xtouch_wiFiClientSecure.setTimeout(10);
 
         // With an external status source the printer connection only
         // carries commands, so the report topic is left alone.
@@ -1300,9 +1303,14 @@ void xtouch_mqtt_setup()
     //
     // A printer that is switched off must not hold the device up: the
     // screen has to keep running and the page of the setup has to stay
-    // reachable. Five seconds is long enough for a printer that is there.
-    xtouch_wiFiClientSecure.setHandshakeTimeout(5);
-    xtouch_pubSubClient.setSocketTimeout(5);
+    // reachable. The handshake of TLS is made in the background, so a long
+    // wait only delays the next try.
+    //
+    // Fifteen seconds is long enough for a network that is weak or busy: the
+    // printer and the device may be far from the access point, and the
+    // certificate of the printer has to come over the network in one piece.
+    xtouch_wiFiClientSecure.setHandshakeTimeout(15);
+    xtouch_pubSubClient.setSocketTimeout(15);
 
     xtouch_pubSubClient.setServer(xtouch_mqtt_printer_host(), 8883);
     xtouch_pubSubClient.setBufferSize(2048); // 2KB for mqtt message JWT output

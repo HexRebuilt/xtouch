@@ -22,12 +22,23 @@
 #include <Arduino.h>
 #include "config.h"
 
+// The pause at the start of the device.
+//
+// The device waits a moment on the screen of the start when it was given
+// power, so the user sees that it came up. The wait used to be five seconds,
+// and five seconds of nothing is a long time to wait for a device that is
+// being set up. A second is enough to see the screen light up.
+//
+// The wait is only at the start of the power: a restart of the device (the
+// user restarts it from the page of the setup) goes straight to the work.
+#define XTOUCH_COLDBOOT_WAIT 1000
+
 void xtouch_coldboot_check()
 {
     if (rtc_get_reset_reason(0) == POWERON_RESET)
     {
         DynamicJsonDocument config = xtouch_load_config();
-        int coldbootTimeout = config.containsKey("coldboot") ? config["coldboot"].as<int>() : 5000;
+        int coldbootTimeout = config.containsKey("coldboot") ? config["coldboot"].as<int>() : XTOUCH_COLDBOOT_WAIT;
         lv_label_set_text(introScreenCaption, LV_SYMBOL_POWER);
         lv_obj_set_style_text_color(introScreenCaption, lv_color_hex(0x555555), LV_PART_MAIN | LV_STATE_DEFAULT);
         lv_timer_handler();

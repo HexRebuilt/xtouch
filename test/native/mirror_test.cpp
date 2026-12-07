@@ -1,8 +1,11 @@
-// Native test for the shadow of the screen.
+// Native test for the screen of the device that the portal sends to the
+// browser.
 //
-// The shadow is the copy of the screen that the portal sends to the browser.
-// Every piece of the screen has to land in the right place of the shadow,
-// and nothing may land outside of it.
+// The device draws its screen in pieces. Every piece has to carry the place
+// of it on the screen and the colours of its pixels, and the browser has to
+// be able to put the pieces together. A piece that does not fit in the room
+// of the pieces has to be counted, so the portal knows that the picture of
+// the browser has a hole in it.
 //
 // Build and run:
 //   ./test/native/run.sh
@@ -32,85 +35,17 @@ static uint16_t colour(int x, int y)
     return (uint16_t)(((x & 31) << 11) | ((y & 63) << 5) | ((x + y) & 31));
 }
 
-// The place of a pixel of the screen in the shadow.
-static int shadow_x(int x)
+// The head of a message, read the way the browser reads it.
+static uint16_t head_value(const uint8_t *message, int offset)
 {
-    return (x * XTOUCH_MIRROR_WIDTH) / XTOUCH_MIRROR_SCREEN_WIDTH;
+    return (uint16_t)(message[offset] | (message[offset + 1] << 8));
 }
 
-static int shadow_y(int y)
-{
-    return (y * XTOUCH_MIRROR_HEIGHT) / XTOUCH_MIRROR_SCREEN_HEIGHT;
-}
-
-// The whole screen is painted at once: the shadow holds a pixel of every
-// cell of the screen.
-static void test_the_whole_screen(void)
-{
-    static uint16_t shadow[XTOUCH_MIRROR_PIXELS];
-    static uint16_t screen[320 * 240];
-
-    memset(shadow, 0, sizeof(shadow));
-
-    for (int y = 0; y < 240; y++)
-    {
-        for (int x = 0; x < 320; x++)
-        {
-            screen[y * 320 + x] = colour(x, y);
-        }
-    }
-
-    xtouch_mirror_attach(shadow);
-    xtouch_mirror_paint(0, 0, 320, 240, screen);
-
-    bool right = true;
-
-    for (int y = 0; y < XTOUCH_MIRROR_HEIGHT && right; y++)
-    {
-        for (int x = 0; x < XTOUCH_MIRROR_WIDTH; x++)
-        {
-            // The shadow keeps the first pixel of the cell.
-            int screenX = 0;
-            int screenY = 0;
-
-            for (int py = 0; py < 240; py++)
-            {
-                if (shadow_y(py) == y)
-                {
-                    screenY = py;
-                    break;
-                }
-            }
-
-            for (int px = 0; px < 320; px++)
-            {
-                if (shadow_x(px) == x)
-                {
-                    screenX = px;
-                    break;
-                }
-            }
-
-            if (shadow[y * XTOUCH_MIRROR_WIDTH + x] != colour(screenX, screenY))
-            {
-                right = false;
-                break;
-            }
-        }
-    }
-
-    check(right, "the shadow holds the first pixel of every cell of the screen");
-
-    xtouch_mirror_detach();
-}
-
-// A piece of the screen lands in the right place of the shadow.
+// A piece of the screen lands in the room with the place of it and the
+// colours of its pixels.
 static void test_a_piece_of_the_screen(void)
 {
-    static uint16_t shadow[XTOUCH_MIRROR_PIXELS];
-    static uint16_t piece[10 * 4];
-
-    memset(shadow, 0, sizeof(shadow));
+    uint16_t piece[10 * 4];
 
     for (int y = 0; y < 4; y++)
     {
@@ -120,102 +55,204 @@ static void test_a_piece_of_the_screen(void)
         }
     }
 
-    xtouch_mirror_attach(shadow);
-    xtouch_mirror_paint(11, 7, 10, 4, piece);
+    check(xtouch_mirror_begin(), "the room of the pieces is made");
+    check(xtouch_mirror_watching(), "the screen is watched");
+    check(xtouch_mirror_has_room(), "there is room for a piece");
 
-    // The pixel 11 of the screen is in the cell 4 of the shadow, and the
-    // pixel 14 is in the cell 5. The shadow keeps the first pixel of the
-    // piece that falls in the cell, so the cell of the pixel 14 keeps the
-    // first pixel of the piece that belongs to that cell.
-    check(shadow[shadow_y(7) * XTOUCH_MIRROR_WIDTH + shadow_x(11)] == colour(11, 7),
-          "the first pixel of the piece is in the right place");
+    check(xtouch_mirror_push(11, 7, 10, 4, piece), "the piece goes into the room");
 
-    int cell = shadow_x(14);
-    int firstOfCell = 11;
+    size_t length = 0;
+    const uint8_t *message = xtouch_mirror_take(&length);
 
-    for (int px = 11; px < 21; px++)
+    check(message != NULL, "the piece comes out of the room");
+    check(length == XTOUCH_MIRROR_HEAD + 10 * 4 * 2, "the piece is as long as it should be");
+    check(message[0] == XTOUCH_MIRROR_PIECE, "the message says that it is a piece");
+    check((message[1] & XTOUCH_MIRROR_RUNS) == 0,
+          "the piece of many colours carries the colours themselves");
+    check(head_value(message, 2) == 11, "the piece says where it is on the screen");
+    check(head_value(message, 4) == 7, "the piece says where it is on the screen");
+    check(head_value(message, 6) == 10, "the piece says how wide it is");
+    check(head_value(message, 8) == 4, "the piece says how high it is");
+    check(head_value(message, 10) == 10 * 4 * 2, "the piece says how many bytes of colours it has");
+    check(xtouch_mirror_taken() == 1, "the room says that one piece was taken");
+
+    const uint16_t *colours = (const uint16_t *)(message + XTOUCH_MIRROR_HEAD);
+
+    bool right = true;
+
+    for (int y = 0; y < 4 && right; y++)
     {
-        if (shadow_x(px) == cell)
+        for (int x = 0; x < 10; x++)
         {
-            firstOfCell = px;
-            break;
+            if (colours[y * 10 + x] != colour(x + 11, y + 7))
+            {
+                right = false;
+                break;
+            }
         }
     }
 
-    check(shadow[shadow_y(7) * XTOUCH_MIRROR_WIDTH + cell] == colour(firstOfCell, 7),
-          "the cell of the piece keeps the first pixel of the piece");
+    check(right, "the colours of the piece are the colours of the screen");
 
-    // The piece covers the cells 3, 4, 5 and 6 of the shadow, and the rows
-    // 2 and 3 of it. The cells around it are untouched.
-    check(shadow[shadow_y(7) * XTOUCH_MIRROR_WIDTH + shadow_x(9)] == 0,
-          "nothing lands left of the piece");
-    check(shadow[shadow_y(7) * XTOUCH_MIRROR_WIDTH + shadow_x(24)] == 0,
-          "nothing lands right of the piece");
-    check(shadow[shadow_y(4) * XTOUCH_MIRROR_WIDTH + shadow_x(11)] == 0,
-          "nothing lands above the piece");
-    check(shadow[shadow_y(14) * XTOUCH_MIRROR_WIDTH + shadow_x(11)] == 0,
-          "nothing lands below the piece");
+    xtouch_mirror_give_back(message);
 
-    xtouch_mirror_detach();
+    check(xtouch_mirror_has_room(), "the room is free again after the piece went out");
+
+    xtouch_mirror_end();
+
+    check(!xtouch_mirror_watching(), "the screen is not watched any more");
 }
 
-// A piece that hangs over the edge of the screen does not write outside of
-// the shadow.
-static void test_a_piece_over_the_edge(void)
+// The screen of the device is mostly flat: a piece of one colour is carried
+// in runs, so the radio of the device has a lot less to carry.
+static void test_a_flat_piece_of_the_screen(void)
 {
-    static uint16_t shadow[XTOUCH_MIRROR_PIXELS];
-    static uint16_t piece[40 * 20];
+    uint16_t piece[20 * 10];
 
-    memset(shadow, 0, sizeof(shadow));
-
-    for (int y = 0; y < 20; y++)
+    for (int i = 0; i < 20 * 10; i++)
     {
-        for (int x = 0; x < 40; x++)
-        {
-            piece[y * 40 + x] = colour(x + 300, y + 230);
-        }
+        piece[i] = colour(3, 4);
     }
 
-    xtouch_mirror_attach(shadow);
-    xtouch_mirror_paint(300, 230, 40, 20, piece);
+    check(xtouch_mirror_begin(), "the room of the pieces is made");
 
-    // The piece covers the last twenty columns and the last ten rows of the
-    // screen: the last six columns and the last three rows of the shadow.
-    // The last row of the shadow holds the screen rows that fall in it, and
-    // the piece starts at row 230, so the first pixel of the piece in that
-    // row of the shadow is the first row of the screen that belongs to it.
-    check(shadow[shadow_y(230) * XTOUCH_MIRROR_WIDTH + shadow_x(300)] == colour(300, 230),
-          "the part of the piece that is on the screen is kept");
+    check(xtouch_mirror_push(0, 0, 20, 10, piece), "the piece goes into the room");
 
-    int row = shadow_y(239);
-    int firstOfRow = 230;
+    size_t length = 0;
+    const uint8_t *message = xtouch_mirror_take(&length);
 
-    for (int py = 230; py < 250; py++)
-    {
-        if (shadow_y(py) == row)
-        {
-            firstOfRow = py;
-            break;
-        }
-    }
+    check(message != NULL, "the piece comes out of the room");
+    check((message[1] & XTOUCH_MIRROR_RUNS) != 0, "the flat piece is carried in runs");
+    check(length == XTOUCH_MIRROR_HEAD + XTOUCH_MIRROR_RUN_BYTES,
+          "the flat piece is only one run long");
+    check(head_value(message, 10) == XTOUCH_MIRROR_RUN_BYTES,
+          "the piece says how many bytes of colours it has");
 
-    check(shadow[row * XTOUCH_MIRROR_WIDTH + shadow_x(300)] == colour(300, firstOfRow),
-          "the last row of the piece is kept");
-    xtouch_mirror_detach();
+    const uint8_t *runs = message + XTOUCH_MIRROR_HEAD;
+
+    check(runs[0] == 20 * 10, "the run holds every pixel of the piece");
+    check((uint16_t)(runs[1] | (runs[2] << 8)) == colour(3, 4), "the run holds the colour");
+
+    xtouch_mirror_give_back(message);
+
+    xtouch_mirror_end();
 }
 
-// Without a shadow the screen goes on drawing itself.
-static void test_without_a_shadow(void)
+// A row of one colour that is longer than a run can hold is made of more
+// runs, so the browser reads every pixel of the piece.
+static void test_a_long_run(void)
 {
-    static uint16_t piece[4];
+    uint16_t piece[300];
+
+    for (int i = 0; i < 300; i++)
+    {
+        piece[i] = 0x1234;
+    }
+
+    check(xtouch_mirror_begin(), "the room of the pieces is made");
+
+    check(xtouch_mirror_push(0, 0, 300, 1, piece), "the piece goes into the room");
+
+    size_t length = 0;
+    const uint8_t *message = xtouch_mirror_take(&length);
+
+    check(message != NULL, "the piece comes out of the room");
+    check((message[1] & XTOUCH_MIRROR_RUNS) != 0, "the flat piece is carried in runs");
+    check(length == XTOUCH_MIRROR_HEAD + 2 * XTOUCH_MIRROR_RUN_BYTES,
+          "the long row is made of two runs");
+
+    const uint8_t *runs = message + XTOUCH_MIRROR_HEAD;
+
+    check(runs[0] == 255, "the first run is as long as a run can be");
+    check(runs[3] == 45, "the second run holds the rest of the row");
+
+    xtouch_mirror_give_back(message);
+
+    xtouch_mirror_end();
+}
+
+// The room of the pieces is small: a piece that does not fit is dropped and
+// counted, so the portal can ask for the screen to be drawn again.
+static void test_a_piece_that_does_not_fit(void)
+{
+    uint16_t piece[XTOUCH_MIRROR_TILE_PIXELS + 1];
+
+    check(xtouch_mirror_begin(), "the room of the pieces is made");
+
+    check(xtouch_mirror_taken() == 0, "nothing was taken yet");
+
+    check(!xtouch_mirror_push(0, 0, XTOUCH_MIRROR_TILE_PIXELS + 1, 1, piece),
+          "a piece that is too big does not go into the room");
+    check(xtouch_mirror_drops() == 1, "the piece that did not fit is counted");
+
+    // The room holds only a few pieces: the pieces that come after it wait
+    // for room.
+    uint16_t small[4];
+
+    memset(small, 0, sizeof(small));
+
+    for (int i = 0; i < XTOUCH_MIRROR_SLOTS; i++)
+    {
+        check(xtouch_mirror_push(0, 0, 2, 2, small), "a piece goes into the room");
+    }
+
+    check(!xtouch_mirror_has_room(), "the room is full");
+    check(!xtouch_mirror_push(0, 0, 2, 2, small), "a piece that does not fit is dropped");
+    check(xtouch_mirror_drops() == 2, "the piece that did not fit is counted");
+
+    // The pieces come out one by one, and the room is free again.
+    for (int i = 0; i < XTOUCH_MIRROR_SLOTS; i++)
+    {
+        size_t length = 0;
+        const uint8_t *message = xtouch_mirror_take(&length);
+
+        check(message != NULL, "a piece comes out of the room");
+        check(length == XTOUCH_MIRROR_HEAD + XTOUCH_MIRROR_RUN_BYTES,
+              "the flat piece is only one run long");
+
+        xtouch_mirror_give_back(message);
+    }
+
+    check(xtouch_mirror_has_room(), "the room is free again");
+    check(xtouch_mirror_taken() == XTOUCH_MIRROR_SLOTS, "the room says how many pieces were taken");
+
+    xtouch_mirror_end();
+}
+
+// Without a room the screen goes on drawing itself.
+static void test_without_a_room(void)
+{
+    uint16_t piece[4];
 
     memset(piece, 0, sizeof(piece));
 
-    xtouch_mirror_detach();
+    xtouch_mirror_end();
 
-    check(!xtouch_mirror_ready(), "there is no shadow");
-    xtouch_mirror_paint(0, 0, 2, 2, piece);
-    check(true, "the screen goes on drawing itself without a shadow");
+    check(!xtouch_mirror_watching(), "there is no room");
+    check(xtouch_mirror_push(0, 0, 2, 2, piece), "the screen goes on drawing itself without a room");
+
+    size_t length = 0;
+    check(xtouch_mirror_take(&length) == NULL, "there is no piece to take");
+}
+
+// The messages that have no pixels: the browser empties its canvas, and the
+// device says that it is still there.
+static void test_the_messages_without_pixels(void)
+{
+    uint8_t head[XTOUCH_MIRROR_HEAD];
+
+    xtouch_mirror_clear(head);
+
+    check(head[0] == XTOUCH_MIRROR_CLEAR, "the message says that the canvas is emptied");
+
+    xtouch_mirror_ping(head);
+
+    check(head[0] == XTOUCH_MIRROR_PING, "the message says that the device is still there");
+
+    for (int i = 0; i < XTOUCH_MIRROR_HEAD; i++)
+    {
+        check(head[i] == 0 || i == 0, "the rest of the head is empty");
+    }
 }
 
 // The request to draw the screen again is answered by the task of the user
@@ -236,12 +273,14 @@ static void test_the_request_to_draw_the_screen(void)
 
 int main(void)
 {
-    printf("the shadow of the screen\n");
+    printf("the screen of the device\n");
 
-    test_the_whole_screen();
     test_a_piece_of_the_screen();
-    test_a_piece_over_the_edge();
-    test_without_a_shadow();
+    test_a_flat_piece_of_the_screen();
+    test_a_long_run();
+    test_a_piece_that_does_not_fit();
+    test_without_a_room();
+    test_the_messages_without_pixels();
     test_the_request_to_draw_the_screen();
 
     printf("%d checks, %d failures\n", checks, failures);

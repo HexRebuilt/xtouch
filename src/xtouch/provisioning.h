@@ -140,14 +140,6 @@ extern "C"
     extern XTouchAmsFilamentSetting xtouch_provision_filament;
     extern volatile bool xtouch_provision_filament_ready;
 
-    // The light of the chamber, as the page of the setup asked for it.
-    //
-    // The portal runs in its own task, so it cannot talk to the framework of
-    // the screen itself. It writes the state of the light here and says that
-    // it is ready; the main loop takes it and tells the printer about it.
-    extern bool xtouch_provision_light_on;
-    extern volatile bool xtouch_provision_light_ready;
-
 #ifdef __cplusplus
 } /*extern "C"*/
 #endif

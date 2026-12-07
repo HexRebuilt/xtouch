@@ -18,6 +18,9 @@
 #include <freertos/task.h>
 #include <freertos/semphr.h>
 #include <new>
+#include <errno.h>
+#include <lwip/sockets.h>
+#include <mbedtls/net_sockets.h>
 #include <sys/socket.h>
 
 #include "xtouch/provisioning.h"
@@ -105,6 +108,35 @@ static StackType_t provisionTaskStack[XTOUCH_PROVISION_STACK / sizeof(StackType_
 // browser that went away must not hold the portal for ever.
 #define XTOUCH_PROVISION_TIMEOUT 8000
 
+// How long the portal waits for the handshake of the browser.
+//
+// The handshake of a browser on the network of the user takes a fraction of a
+// second. The portal serves one visitor at a time, so a connection that is
+// opened and then left alone holds the portal for everybody else. Three
+// seconds is more than a browser needs and much less than the portal can
+// afford.
+//
+// The network of the user is not always a good one. A radio that is far from
+// the access point, or a network that is busy, needs seconds for every step
+// of the handshake, and the page would not open at all. Ten seconds is long
+// enough for such a network and still short enough for the portal to serve
+// the next visitor.
+#define XTOUCH_PROVISION_HANDSHAKE_TIMEOUT 10000
+
+// How long the portal waits for a browser that watches the screen.
+//
+// The browser of the stream is either there or it is gone, and the stream
+// says something every two seconds, so a browser that does not read is found
+// out in a moment.
+//
+// The network of the user may be quiet for a moment — the radio of the
+// device has one pipe and the connection of the printer has to get through it
+// as well — so the wait is longer than the pause between the pieces. A
+// browser that does not take a piece for five seconds is not there any more,
+// and the stream is given up: the browser opens it again, and the portal is
+// free for the rest of the setup.
+#define XTOUCH_PROVISION_STREAM_TIMEOUT 5000
+
 // The time the socket of the browser gets.
 //
 // The socket is given a time of its own, so a write to a browser that went
@@ -168,14 +200,6 @@ static volatile bool provisionServing = false;
 XTouchAmsFilamentSetting xtouch_provision_filament;
 volatile bool xtouch_provision_filament_ready = false;
 
-// The light of the chamber, as the page of the setup asked for it.
-//
-// The portal runs in its own task, so it cannot talk to the framework of the
-// screen itself. It writes the state of the light here and says that it is
-// ready; the main loop takes it and tells the printer about it.
-bool xtouch_provision_light_on = false;
-volatile bool xtouch_provision_light_ready = false;
-
 // The networks around the device.
 //
 // The device looks for them in the background, so the page of the portal is
@@ -216,15 +240,55 @@ static volatile uint32_t provisionScanCount = 0;
 // How long the device waits for a scan that was asked for.
 #define XTOUCH_PROVISION_SCAN_TIMEOUT 8000
 
+// How long the radio listens on every channel of the look around, and
+// whether the look asks the networks for their names.
+//
+// The library of Arduino waits three hundred milliseconds on every channel
+// and asks every network for its name by default, and the look took seven
+// seconds with it. The user is waiting for the list of the networks.
+//
+// The look only listens: every access point says its name in its beacons, so
+// the look finds them without asking, and the air of the network is not full
+// of the questions of the device. The radio listens a quarter of a second on
+// every channel, which is long enough for a beacon of a network that is far
+// away to come by.
+#define XTOUCH_PROVISION_SCAN_DWELL 250
+#define XTOUCH_PROVISION_SCAN_PASSIVE true
+
 static TaskHandle_t provisionTask = NULL;
 
-// The shadow of the screen of the device.
+// The screen of the device.
 //
-// The screen is drawn in pieces and the pieces are copied into the shadow,
-// so the shadow needs a room of its own. It is taken when a browser wants
-// to watch the screen and given back when that browser is gone: the room
-// of the printer is wanted more than the shadow is.
-#define XTOUCH_PROVISION_SHADOW_BYTES (XTOUCH_MIRROR_PIXELS * sizeof(uint16_t))
+// The screen is drawn in pieces and the pieces are copied into a small room,
+// so the room needs memory of its own. It is taken when a browser wants to
+// watch the screen and given back when that browser is gone: the room of the
+// printer is wanted more than the room of the screen is.
+//
+// How often the portal says something to a browser that watches the screen,
+// even when the screen does not change. The write of it is what finds out
+// that a browser went away.
+#define XTOUCH_PROVISION_SCREEN_PING 2000
+
+// The pause between the pieces of the screen.
+//
+// The device has to hand the pieces over at the speed of the network and not
+// at the speed of the screen: the radio of the device has one pipe, and the
+// connection of the printer has to get through it as well.
+//
+// The pieces of the screen are in runs, so a whole screen is a few kilobytes
+// and the pause is short. A screen that arrives in a second is a screen that
+// can be watched.
+#define XTOUCH_PROVISION_SCREEN_PAUSE 10
+
+// The room where the pieces of the page wait before they go out.
+//
+// The page of the portal is built in pieces of a few dozen bytes. Every piece
+// would be a record of its own on the network, and the network waits for the
+// answer of the other end before it lets the next small piece out: a page of
+// two hundred pieces takes a quarter of a minute instead of a second.
+//
+// Two kilobytes are enough to make the page go out in about ten pieces.
+#define XTOUCH_PROVISION_PAGE_BUFFER 2048
 
 // Everything the portal needs while it runs.
 //
@@ -242,6 +306,20 @@ struct XTouchProvisionContext
     char *certificate;
     char *privateKey;
     XTouchTlsSession session;
+    // The pieces of the page are gathered here before they go out.
+    //
+    // The page of the portal is built in pieces of a few dozen bytes, and
+    // every piece would be a record of its own on the network. The network
+    // waits for the answer of the other end before it lets the next piece
+    // out, so a page of two hundred pieces takes a quarter of a minute.
+    //
+    // The buffer is of two kilobytes and it lives in the heap of the chip:
+    // the static memory of the chip is small, and the portal is only needed
+    // while a device is being set up. When there is no room for it, the
+    // pieces go out one by one and the page is slower, but it is still a
+    // page.
+    char *pageBuffer;
+    size_t pageBufferLen;
 };
 
 // The portal that is prepared.
@@ -486,9 +564,14 @@ static bool provision_read_request(XTouchTlsSession *session, char *buffer, size
 // The time is up when the browser does not read: the connection is given up
 // then. Without this the portal waits for a browser that went away, and
 // nobody can open the page any more.
-static bool provision_write_bytes(XTouchTlsSession *session, const unsigned char *data, size_t len)
+//
+// The time is given by the caller: the page of the setup may take a while on
+// a weak network, and the stream of the screen may not — the browser of the
+// stream is either there or it is gone.
+static bool provision_write_bytes_within(XTouchTlsSession *session, const unsigned char *data,
+                                          size_t len, uint32_t timeout)
 {
-    uint32_t deadline = millis() + XTOUCH_PROVISION_TIMEOUT;
+    uint32_t deadline = millis() + timeout;
     size_t written = 0;
 
     while (written < len)
@@ -499,6 +582,11 @@ static bool provision_write_bytes(XTouchTlsSession *session, const unsigned char
         }
 
         int step = xtouch_tls_write(session, data + written, len - written);
+
+#ifdef XTOUCH_PROVISION_TRACE
+        ConsoleError.printf("[TRACE] the write of the portal: at %u ms, %d bytes asked, the step is %d\n",
+                            (unsigned)millis(), (int)(len - written), step);
+#endif
 
         if (step == MBEDTLS_ERR_SSL_WANT_READ || step == MBEDTLS_ERR_SSL_WANT_WRITE)
         {
@@ -515,6 +603,12 @@ static bool provision_write_bytes(XTouchTlsSession *session, const unsigned char
     }
 
     return true;
+}
+
+// Writes bytes to the browser with the time of the page of the setup.
+static bool provision_write_bytes(XTouchTlsSession *session, const unsigned char *data, size_t len)
+{
+    return provision_write_bytes_within(session, data, len, XTOUCH_PROVISION_TIMEOUT);
 }
 
 // Sends a response to the browser. The header and the body are written one
@@ -546,62 +640,135 @@ static bool provision_write_response(XTouchTlsSession *session, int code,
     return provision_write_bytes(session, (const unsigned char *)body, bodyLen);
 }
 
-// Sends the screen of the device to the browser as a stream of pictures.
+// Sends the screen of the device to the browser as a stream of pieces.
 //
-// The pictures follow each other as long as the browser is watching. The
+// The pieces follow each other as long as the browser is watching. The
 // portal serves one browser at a time, so the stream takes the portal for
 // itself while it lasts. The browser closes the stream when the user walks
 // away from it.
-static void provision_stream_screen(XTouchTlsSession *session, uint16_t *shadow)
+//
+// Every piece carries the place of it on the screen and the colours of its
+// pixels, so the browser puts the pieces together and shows the screen of
+// the device as it is.
+static void provision_stream_screen(XTouchTlsSession *session)
 {
-    if (shadow == NULL)
+    if (!xtouch_mirror_begin())
     {
         provision_write_response(session, 500, "text/plain",
                                  "The screen of the device cannot be shown.", 38);
         return;
     }
 
-    xtouch_mirror_attach(shadow);
-
     ConsoleInfo.println(F("[XTouch][Provision] The browser is watching the screen"));
-
-    // The screen is drawn again, so the shadow is full from the first
-    // picture and not black.
-    xtouch_mirror_want_capture();
 
     char header[160];
     size_t headerLen = xtouch_http_write_stream_header(header, sizeof(header),
                                                         "application/octet-stream");
 
     bool alive = headerLen > 0 &&
-                 provision_write_bytes(session, (const unsigned char *)header, headerLen);
+                 provision_write_bytes_within(session, (const unsigned char *)header, headerLen,
+                                              XTOUCH_PROVISION_STREAM_TIMEOUT);
 
-    // The screen is drawn by the task of the user interface. The stream waits
-    // for the first picture of it, but not for ever: a screen that does not
-    // come is a screen of nothing, and the stream is better than no stream.
-    uint32_t captureDeadline = millis() + 2000;
+    // The browser clears its canvas: the screen is drawn again from the top,
+    // so the canvas is filled with the pieces of that drawing.
+    uint8_t message[XTOUCH_MIRROR_HEAD];
+
+    xtouch_mirror_clear(message);
+
+    alive = alive && provision_write_bytes_within(session, message, sizeof(message),
+                                                   XTOUCH_PROVISION_STREAM_TIMEOUT);
+
+    // The screen is drawn again, so the browser gets the whole screen and not
+    // only the pieces that come after it. The screen is drawn by the task of
+    // the user interface, so the portal can only ask.
+    xtouch_mirror_want_capture();
+
+    // The stream waits for the first piece of that drawing, but not for ever:
+    // a screen that does not come is a screen of nothing, and the stream is
+    // better than no stream.
+    uint32_t firstDeadline = millis() + 3000;
+
+    uint32_t drops = xtouch_mirror_drops();
+    uint32_t lastPing = millis();
+    uint32_t lastCapture = millis();
+
+    bool sentSomething = false;
 
     while (alive)
     {
-        if (!xtouch_mirror_captured())
-        {
-            if ((int32_t)(millis() - captureDeadline) >= 0)
-            {
-                break;
-            }
+        size_t length = 0;
+        const uint8_t *piece = xtouch_mirror_take(&length);
 
-            vTaskDelay(20 / portTICK_PERIOD_MS);
+        if (piece != NULL)
+        {
+            uint32_t started = millis();
+
+            alive = provision_write_bytes_within(session, piece, length,
+                                                 XTOUCH_PROVISION_STREAM_TIMEOUT);
+
+#ifdef XTOUCH_PROVISION_TRACE
+            ConsoleError.printf("[TRACE] the piece of the screen: %u bytes, written: %d, in %u ms, dropped: %u\n",
+                                (unsigned)length, alive ? 1 : 0,
+                                (unsigned)(millis() - started),
+                                (unsigned)xtouch_mirror_drops());
+#endif
+
+            xtouch_mirror_give_back(piece);
+
+            sentSomething = true;
+            lastPing = millis();
+
+            // The device hands the pieces over at the speed of the network.
+            // The radio of the device has one pipe and the connection of the
+            // printer has to get through it as well.
+            vTaskDelay(XTOUCH_PROVISION_SCREEN_PAUSE / portTICK_PERIOD_MS);
             continue;
         }
 
-        // The pictures follow each other. The pause between them keeps the
-        // network of the user free for the rest of the portal.
-        vTaskDelay(100 / portTICK_PERIOD_MS);
+        // A piece that did not fit leaves a hole in the picture of the
+        // browser, so the screen is drawn again. The question is asked now
+        // and then, and not for every piece that was dropped, so the screen
+        // is not drawn again and again for nothing.
+        //
+        // The picture of the browser is **not** emptied: the pieces that come
+        // again are painted over the holes, and the picture grows whole
+        // instead of starting over again and again.
+        uint32_t now = xtouch_mirror_drops();
 
-        alive = provision_write_bytes(session, (const unsigned char *)shadow, XTOUCH_MIRROR_BYTES);
+        if (now != drops && (int32_t)(millis() - lastCapture) >= 1000)
+        {
+            drops = now;
+            lastCapture = millis();
+
+            xtouch_mirror_want_capture();
+
+            lastPing = millis();
+            continue;
+        }
+
+        // The browser is told that the device is still there. The write of it
+        // is what finds out that a browser went away.
+        if ((int32_t)(millis() - lastPing) >= XTOUCH_PROVISION_SCREEN_PING)
+        {
+            lastPing = millis();
+
+            xtouch_mirror_ping(message);
+
+            alive = provision_write_bytes_within(session, message, sizeof(message),
+                                                 XTOUCH_PROVISION_STREAM_TIMEOUT);
+            continue;
+        }
+
+        // The screen of the device never came: there is nothing to show.
+        if (!sentSomething && (int32_t)(millis() - firstDeadline) >= 0)
+        {
+            break;
+        }
+
+        vTaskDelay(20 / portTICK_PERIOD_MS);
     }
 
-    xtouch_mirror_detach();
+    xtouch_mirror_end();
 
     ConsoleInfo.println(F("[XTouch][Provision] The browser stopped watching the screen"));
 }
@@ -639,11 +806,6 @@ static void provision_current_fields(XTouchFormFields &fields)
     fields.cloudPassword[0] = '\0';
     fields.bambuddyKey[0] = '\0';
     fields.brokerPassword[0] = '\0';
-
-    // The light of the chamber is the light of the printer, so the page
-    // shows the state the printer reported and not the state the page asked
-    // for. The printer is the only one that knows.
-    strncpy(fields.light, bambuStatus.chamberLed ? "on" : "off", sizeof(fields.light) - 1);
 }
 
 // Writes the configuration the firmware reads at boot. The part of the
@@ -829,7 +991,20 @@ static int provision_networks_collect(void)
     // left half done would stop the new one from starting.
     WiFi.scanDelete();
 
-    int found = WiFi.scanNetworks(false, true);
+#ifdef XTOUCH_PROVISION_TRACE
+    uint32_t scanStarted = millis();
+
+    ConsoleError.printf("[TRACE] the look for the networks starts at %u ms, the radio: %d, %d dBm\n",
+                        (unsigned)scanStarted, (int)WiFi.status(), (int)WiFi.RSSI());
+#endif
+
+    int found = WiFi.scanNetworks(false, true, XTOUCH_PROVISION_SCAN_PASSIVE, XTOUCH_PROVISION_SCAN_DWELL);
+
+#ifdef XTOUCH_PROVISION_TRACE
+    ConsoleError.printf("[TRACE] the look for the networks is over at %u ms, it took %d ms, %d networks, the radio: %d, %d dBm\n",
+                        (unsigned)millis(), (int)(millis() - scanStarted), (int)found,
+                        (int)WiFi.status(), (int)WiFi.RSSI());
+#endif
 
     if (found <= 0)
     {
@@ -1095,6 +1270,9 @@ static void provision_scan_wait_first(void)
 // therefore given back as soon as the browser is gone.
 static void provision_serve_request(XTouchProvisionContext *context, WiFiClient &client);
 
+// Sends the pieces of the page that wait in the buffer.
+static bool provision_page_flush(XTouchProvisionContext *provision);
+
 // Serves one browser with the secure connection that is already made.
 static void provision_serve_browser(XTouchProvisionContext *context, WiFiClient &client)
 {
@@ -1118,12 +1296,17 @@ static void provision_serve_browser(XTouchProvisionContext *context, WiFiClient 
         return;
     }
 
-    uint32_t deadline = millis() + XTOUCH_PROVISION_TIMEOUT;
+    uint32_t deadline = millis() + XTOUCH_PROVISION_HANDSHAKE_TIMEOUT;
     int result = 0;
 
     while ((int32_t)(millis() - deadline) < 0)
     {
         result = xtouch_tls_handshake(&context->session);
+
+#ifdef XTOUCH_PROVISION_TRACE
+        ConsoleError.printf("[TRACE] the handshake of the browser: %d, %d bytes to read\n",
+                            result, (int)context->session.ssl.in_left);
+#endif
 
         if (result == 0)
         {
@@ -1177,6 +1360,16 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
     // the page waits for it for ever and the portal is closed for everybody.
     client.setTimeout(XTOUCH_PROVISION_SOCKET_TIMEOUT);
 
+    // The socket does not wait for the answer of the other end before it lets
+    // the next small piece out.
+    //
+    // The page of the portal goes out in pieces, and the network holds a small
+    // piece back until the answer of the other end comes. The answer of a
+    // phone may take a whole breath, and the page would take a quarter of a
+    // minute to arrive. The pieces are gathered in a buffer of their own, so
+    // they are not small — but the socket may as well send them at once.
+    client.setNoDelay(true);
+
     // The printer keeps its connection while the page is open.
     //
     // The room of the connection of the browser was taken at the start of
@@ -1197,20 +1390,70 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
     xtouch_heap_trace("the page is done");
 }
 
+// Sends the pieces of the page that wait in the buffer.
+static bool provision_page_flush(XTouchProvisionContext *provision)
+{
+    if (provision == NULL || provision->pageBuffer == NULL || provision->pageBufferLen == 0)
+    {
+        return true;
+    }
+
+    size_t length = provision->pageBufferLen;
+    provision->pageBufferLen = 0;
+
+    return provision_write_bytes(&provision->session, (const unsigned char *)provision->pageBuffer, length);
+}
+
 // Writes a piece of the page to the browser.
 //
 // The page is written as it is built: the memory of the chip is small, and
 // the page of the portal does not fit beside the connection of the browser.
+//
+// The pieces are gathered in a buffer of their own, so the page goes out in a
+// few big pieces instead of two hundred small ones. The network of the user
+// waits for the answer of the other end before it lets the next small piece
+// out, and a page of small pieces takes a quarter of a minute.
 static bool provision_page_write(void *context, const char *data, size_t length)
 {
-    XTouchTlsSession *session = (XTouchTlsSession *)context;
+    XTouchProvisionContext *provision = (XTouchProvisionContext *)context;
 
-    if (session == NULL || data == NULL)
+    if (provision == NULL || data == NULL)
     {
         return false;
     }
 
-    return provision_write_bytes(session, (const unsigned char *)data, length);
+    if (provision->pageBuffer == NULL)
+    {
+        // There is no room for the buffer: the pieces go out one by one.
+        return provision_write_bytes(&provision->session, (const unsigned char *)data, length);
+    }
+
+    size_t at = 0;
+
+    while (at < length)
+    {
+        size_t room = XTOUCH_PROVISION_PAGE_BUFFER - provision->pageBufferLen;
+        size_t take = length - at;
+
+        if (take > room)
+        {
+            take = room;
+        }
+
+        memcpy(provision->pageBuffer + provision->pageBufferLen, data + at, take);
+        provision->pageBufferLen += take;
+        at += take;
+
+        if (provision->pageBufferLen == XTOUCH_PROVISION_PAGE_BUFFER)
+        {
+            if (!provision_page_flush(provision))
+            {
+                return false;
+            }
+        }
+    }
+
+    return true;
 }
 
 // Starts a page for the browser.
@@ -1218,8 +1461,16 @@ static bool provision_page_write(void *context, const char *data, size_t length)
 // The page has no length of its own: the body of the answer ends when the
 // connection is closed, which is the way the stream of the screen of the
 // device works as well.
-static bool provision_write_page(XTouchTlsSession *session, const char *contentType)
+//
+// The pieces of the page that wait in the buffer go out first, so the header
+// of the page is really the first thing the browser gets.
+static bool provision_write_page(XTouchProvisionContext *provision, const char *contentType)
 {
+    if (!provision_page_flush(provision))
+    {
+        return false;
+    }
+
     char header[256];
     size_t headerLen = xtouch_http_write_stream_header(header, sizeof(header), contentType);
 
@@ -1228,7 +1479,7 @@ static bool provision_write_page(XTouchTlsSession *session, const char *contentT
         return false;
     }
 
-    return provision_write_bytes(session, (const unsigned char *)header, headerLen);
+    return provision_write_bytes(&provision->session, (const unsigned char *)header, headerLen);
 }
 
 // Starts a page for the browser that has a code of its own.
@@ -1236,8 +1487,13 @@ static bool provision_write_page(XTouchTlsSession *session, const char *contentT
 // It is the same page as the one above, with the code of the answer: a page
 // that says that something went wrong is a page with the code 400, and the
 // browser has to be told that.
-static bool provision_write_page_code(XTouchTlsSession *session, int code, const char *contentType)
+static bool provision_write_page_code(XTouchProvisionContext *provision, int code, const char *contentType)
 {
+    if (!provision_page_flush(provision))
+    {
+        return false;
+    }
+
     char header[256];
     size_t headerLen = xtouch_http_write_stream_header_code(header, sizeof(header), code, contentType);
 
@@ -1246,17 +1502,18 @@ static bool provision_write_page_code(XTouchTlsSession *session, int code, const
         return false;
     }
 
-    return provision_write_bytes(session, (const unsigned char *)header, headerLen);
+    return provision_write_bytes(&provision->session, (const unsigned char *)header, headerLen);
 }
 
 // Writes the page that says something went wrong.
 //
 // The page is written as it is made: the style of the portal does not fit in
 // the small buffer of a page that is built in one piece.
-static void provision_write_error_page(XTouchTlsSession *session, int code, const char *message)
+static void provision_write_error_page(XTouchProvisionContext *provision, int code, const char *message)
 {
-    provision_write_page_code(session, code, "text/html; charset=utf-8");
-    xtouch_ams_page_error_to(provision_page_write, session, message);
+    provision_write_page_code(provision, code, "text/html; charset=utf-8");
+    xtouch_ams_page_error_to(provision_page_write, provision, message);
+    provision_page_flush(provision);
 }
 
 // Serves the request of the browser.
@@ -1290,33 +1547,18 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
 
     if (parsed.method == XTOUCH_HTTP_GET && strcmp(parsed.path, "/screen") == 0)
     {
-        // The screen of the device, as a stream of pictures.
+        // The screen of the device, as a stream of pieces.
         //
-        // The pictures follow each other as long as the browser is watching.
-        // Every picture is the same size and holds the colours of the screen
-        // itself: red in the highest five bits, green in the six in the
+        // The pieces follow each other as long as the browser is watching.
+        // Every piece says where it is on the screen and holds the colours of
+        // its pixels: red in the highest five bits, green in the six in the
         // middle and blue in the lowest five.
         //
-        // The shadow of the screen is taken here and not with the browser:
-        // it is a room of fourteen kilobytes, and the browser that only
-        // looks at the page does not need it. The printer gave its room up
-        // for the browser, so there is room for it.
-        uint16_t *shadow = new (std::nothrow) uint16_t[XTOUCH_MIRROR_PIXELS];
-
-        if (shadow != NULL)
-        {
-            memset(shadow, 0, XTOUCH_PROVISION_SHADOW_BYTES);
-
-            provision_stream_screen(&context->session, shadow);
-
-            delete[] shadow;
-        }
-        else
-        {
-            ConsoleError.println(F("[XTouch][Provision] There is not enough memory for the shadow"));
-            provision_write_response(&context->session, 500, "text/plain",
-                                     "The screen of the device cannot be shown.", 38);
-        }
+        // The room of the pieces is taken here and not with the browser: it is
+        // a room of eight kilobytes, and the browser that only looks at the
+        // page does not need it. The printer gave its room up for the
+        // browser, so there is room for it.
+        provision_stream_screen(&context->session);
     }
     else if (parsed.method == XTOUCH_HTTP_GET &&
         (strcmp(parsed.path, "/") == 0 || strcmp(parsed.path, "/scan") == 0))
@@ -1328,11 +1570,24 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
             // looking, so the page waits for the list.
             provision_scan_ask();
         }
+        else if (!xtouch_provision_on_network())
+        {
+            // The device has no network of its own, so the radio is not
+            // carrying anything and the look around costs the page nothing
+            // but the seconds it takes. The page waits for the list, because
+            // the user needs the list to give the device a network.
+            provision_scan_wait_first();
+        }
         else
         {
-            // The first look is waited for, so the page has a list of the
-            // networks when it is opened.
-            provision_scan_wait_first();
+            // The device is on the network of the user and the radio carries
+            // the connection of the printer. The page does not wait for a
+            // look around: the look takes the radio for itself for a few
+            // seconds, and the user is waiting for the page.
+            //
+            // The list of the networks is there when the device looked around
+            // before, and the user can ask for a new one with the link under
+            // the list.
         }
 
         XTouchFormFields current;
@@ -1379,8 +1634,8 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
             xSemaphoreGive(provisionNetworksMutex);
         }
 
-        bool pageWritten = provision_write_page(&context->session, "text/html; charset=utf-8") &&
-                           xtouch_portal_page_to(provision_page_write, &context->session,
+        bool pageWritten = provision_write_page(context, "text/html; charset=utf-8") &&
+                           xtouch_portal_page_to(provision_page_write, context,
                                                  provisionSsid, network, password,
                                                  url, &current,
                                                  printers, printerCount, xtouch_cloud_paired_id(),
@@ -1412,8 +1667,8 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
         if (!haveUnit)
         {
             // The list of the slots of the printer.
-            provision_write_page(&context->session, "text/html; charset=utf-8");
-            xtouch_ams_page_slots_to(provision_page_write, &context->session);
+            provision_write_page(context, "text/html; charset=utf-8");
+            xtouch_ams_page_slots_to(provision_page_write, context);
         }
         else
         {
@@ -1426,7 +1681,7 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
             if (slot < 0 || slot >= XTOUCH_AMS_MAX_TRAYS ||
                 unit < XTOUCH_AMS_EXTERNAL_UNIT || unit >= XTOUCH_AMS_MAX_UNITS)
             {
-                provision_write_error_page(&context->session, 400, "That slot does not exist.");
+                provision_write_error_page(context, 400, "That slot does not exist.");
             }
             else
             {
@@ -1446,8 +1701,8 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
                     }
                 }
 
-                provision_write_page(&context->session, "text/html; charset=utf-8");
-                xtouch_ams_page_picker_to(provision_page_write, &context->session,
+                provision_write_page(context, "text/html; charset=utf-8");
+                xtouch_ams_page_picker_to(provision_page_write, context,
                                           unit, slot, step, kind, profile);
             }
         }
@@ -1478,19 +1733,19 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
         if (!haveUnit || slot < 0 || slot >= XTOUCH_AMS_MAX_TRAYS ||
             unit < XTOUCH_AMS_EXTERNAL_UNIT || unit >= XTOUCH_AMS_MAX_UNITS)
         {
-            provision_write_error_page(&context->session, 400, "That slot does not exist.");
+            provision_write_error_page(context, 400, "That slot does not exist.");
         }
         else if (strcmp(actionText, XTOUCH_AMS_ACTION_PROFILES) == 0)
         {
             // The profiles of the kind of material.
             if (kind < 0 || kind >= xtouch_catalogue_type_count())
             {
-                provision_write_error_page(&context->session, 400, "That kind of material does not exist.");
+                provision_write_error_page(context, 400, "That kind of material does not exist.");
             }
             else
             {
-                provision_write_page(&context->session, "text/html; charset=utf-8");
-                xtouch_ams_page_picker_to(provision_page_write, &context->session,
+                provision_write_page(context, "text/html; charset=utf-8");
+                xtouch_ams_page_picker_to(provision_page_write, context,
                                           unit, slot, XTOUCH_AMS_STEP_PROFILE, kind, profile);
             }
         }
@@ -1500,12 +1755,12 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
             if (kind < 0 || kind >= xtouch_catalogue_type_count() ||
                 profile < 0 || profile >= xtouch_catalogue_profile_count())
             {
-                provision_write_error_page(&context->session, 400, "That profile does not exist.");
+                provision_write_error_page(context, 400, "That profile does not exist.");
             }
             else
             {
-                provision_write_page(&context->session, "text/html; charset=utf-8");
-                xtouch_ams_page_picker_to(provision_page_write, &context->session,
+                provision_write_page(context, "text/html; charset=utf-8");
+                xtouch_ams_page_picker_to(provision_page_write, context,
                                           unit, slot, XTOUCH_AMS_STEP_COLOUR, kind, profile);
             }
         }
@@ -1520,7 +1775,7 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
             if (index < 0 || !xtouch_catalogue_get(index, &material) ||
                 !xtouch_catalogue_name(index, name, sizeof(name)))
             {
-                provision_write_error_page(&context->session, 400, "That filament does not exist.");
+                provision_write_error_page(context, 400, "That filament does not exist.");
             }
             else
             {
@@ -1577,59 +1832,13 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
                 // The page is written as it is made: the style of the portal
                 // does not fit in the small buffer of a page that is built in
                 // one piece.
-                provision_write_page(&context->session, "text/html; charset=utf-8");
-                xtouch_ams_page_done_to(provision_page_write, &context->session, name);
+                provision_write_page(context, "text/html; charset=utf-8");
+                xtouch_ams_page_done_to(provision_page_write, context, name);
             }
         }
         else
         {
-            provision_write_error_page(&context->session, 400, "Nothing was chosen.");
-        }
-    }
-    else if (parsed.method == XTOUCH_HTTP_POST && strcmp(parsed.path, "/light") == 0)
-    {
-        // The user asks for the light of the chamber.
-        //
-        // The light is not a setting of the device but a command for the
-        // printer, so the command goes to the printer through the main loop:
-        // the portal runs in its own task and cannot talk to the framework of
-        // the screen itself.
-        char lightText[8] = "";
-
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_LIGHT, lightText, sizeof(lightText));
-
-        bool turnOn = strcmp(lightText, "on") == 0;
-
-        xtouch_provision_light_on = turnOn;
-        xtouch_provision_light_ready = true;
-
-        // The browser is told the truth: the device has to take the command
-        // first.
-        uint32_t deadline = millis() + 2000;
-
-        while (xtouch_provision_light_ready && (int32_t)(millis() - deadline) < 0)
-        {
-            vTaskDelay(10 / portTICK_PERIOD_MS);
-        }
-
-        if (xtouch_provision_light_ready)
-        {
-            ConsoleError.println(F("[XTouch][Provision] The device did not take the light"));
-
-            char page[2048];
-            size_t pageLen = xtouch_portal_light(page, sizeof(page), turnOn, false);
-            provision_write_response(&context->session, 500, "text/html; charset=utf-8",
-                                     page, pageLen);
-        }
-        else
-        {
-            ConsoleInfo.printf("[XTouch][Provision] The light of the chamber was asked to be %s\n",
-                               turnOn ? "on" : "off");
-
-            char page[2048];
-            size_t pageLen = xtouch_portal_light(page, sizeof(page), turnOn, true);
-            provision_write_response(&context->session, 200, "text/html; charset=utf-8",
-                                     page, pageLen);
+            provision_write_error_page(context, 400, "Nothing was chosen.");
         }
     }
     else if (parsed.method == XTOUCH_HTTP_POST && strcmp(parsed.path, "/save") == 0)
@@ -1745,6 +1954,14 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
         provision_write_response(&context->session, 404, "text/plain", "Not found", 9);
     }
 
+    // The last pieces of the page go out now, so the browser gets the whole
+    // page and not only the part that filled the buffer.
+    //
+    // This has to happen before the connection is closed: the pieces that
+    // wait in the buffer are written to the connection, and a closed
+    // connection takes nothing.
+    provision_page_flush(context);
+
     xtouch_tls_disconnect(&context->session);
 
     // The room of the connection stays.
@@ -1808,17 +2025,49 @@ static int provision_client_read(void *context, unsigned char *buffer, size_t le
 }
 
 // Writes to the socket of the browser.
+//
+// The write does not wait for the browser.
+//
+// The framework of the network writes in blocks and waits for the socket when
+// it is full — and it waits for ten whole seconds. A browser that stops
+// reading for a moment would hold the whole portal, and the browser that
+// comes next would find the door closed. The socket is asked instead whether
+// it can take the bytes now: the answer "not now" goes back to the framework
+// of the safe layer, which comes back later.
+//
+// The socket of the network of the device is asked with the write that does
+// not wait, and not with a question about the sets of the descriptors: the
+// sets of the descriptors of the network and the sets of the system are not
+// the same thing, and a socket that is ready is not seen by the wrong one.
 static int provision_client_write(void *context, const unsigned char *buffer, size_t length)
 {
     WiFiClient *client = (WiFiClient *)context;
-    size_t sent = client->write(buffer, length);
+    int socket = client->fd();
 
-    if (sent == 0)
+    if (socket < 0)
     {
-        return MBEDTLS_ERR_SSL_WANT_WRITE;
+        return MBEDTLS_ERR_NET_SEND_FAILED;
     }
 
-    return (int)sent;
+    int sent = send(socket, buffer, length, MSG_DONTWAIT | MSG_NOSIGNAL);
+
+#ifdef XTOUCH_PROVISION_TRACE
+    ConsoleError.printf("[TRACE] the write to the browser: at %u ms, socket %d, %d bytes, sent %d, errno %d\n",
+                        (unsigned)millis(), socket, (int)length, sent, sent < 0 ? errno : 0);
+#endif
+
+    if (sent < 0)
+    {
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+        {
+            // The socket is full for the moment.
+            return MBEDTLS_ERR_SSL_WANT_WRITE;
+        }
+
+        return MBEDTLS_ERR_NET_SEND_FAILED;
+    }
+
+    return sent;
 }
 
 // Works out the network the device is on.
@@ -1868,6 +2117,13 @@ static void provision_free_context(XTouchProvisionContext *context)
     }
 
     xtouch_tls_end(&context->session);
+
+    if (context->pageBuffer != NULL)
+    {
+        free(context->pageBuffer);
+        context->pageBuffer = NULL;
+        context->pageBufferLen = 0;
+    }
 
     provision_free_certificate_text(context);
 
@@ -1966,6 +2222,24 @@ bool xtouch_provision_prepare(void)
     }
 
     xtouch_heap_trace("after the room of the connection");
+
+    // The room where the pieces of the page wait before they go out.
+    //
+    // The room is taken here, while the memory of the chip is still in one
+    // piece: the page is written while the connection of the printer is being
+    // made, and the handshake of the printer wants the memory of the chip in
+    // one piece. A room that is taken while the page is written would take a
+    // piece of it away.
+    context->pageBuffer = (char *)heap_caps_malloc(XTOUCH_PROVISION_PAGE_BUFFER,
+                                                    MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    context->pageBufferLen = 0;
+
+    if (context->pageBuffer == NULL)
+    {
+        ConsoleError.println(F("[XTouch][Provision] There is no room for the buffer of the page"));
+    }
+
+    xtouch_heap_trace("after the buffer of the page");
 
     provisionContext = context;
 
@@ -2104,25 +2378,33 @@ static void provision_task(void *parameter)
         provisionNetworksMutex = xSemaphoreCreateMutex();
     }
 
-    // The printer is asked at first.
+    // The networks around the device are only looked for when the device has
+    // no network of its own.
     //
-    // The connection of the printer wants two pieces of sixteen kilobytes in
-    // one piece each, and the look for the networks around the device takes a
-    // piece of the memory of the chip while it is there. So the printer is
-    // asked at first, and the look comes after it.
-    xtouch_provision_wait_for_printer(20000);
-
-    // The networks around the device are looked for while the portal waits,
-    // so the page can offer them without a delay. The device does not look
-    // again and again: the radio cannot receive anything while it is
-    // looking, and the page would not open in the wrong moment.
+    // The radio cannot carry anything while it is looking around: the look
+    // takes the radio away from the connection of the printer and from the
+    // page of the setup. When the device is on the network of the user, the
+    // look is only made when the user asks for it with the link on the page.
+    // When the device has no network, the radio is carrying nothing and the
+    // look costs the page nothing but the seconds it takes — and the user
+    // needs the list to give the device a network.
     //
     // The task of the scan goes away after the scan, so its memory is free
     // again for the connection of the printer.
-    provision_scan_start();
+    if (!xtouch_provision_on_network())
+    {
+        provision_scan_start();
 
-    xtouch_heap_trace("the task of the scan is made");
+        xtouch_heap_trace("the task of the scan is made");
+    }
 
+    // The portal serves from the first moment.
+    //
+    // The user is waiting for the page of the setup, and the page does not
+    // open while the portal waits for something else. The connection of the
+    // printer and the page of the setup talk at the same time — the room of
+    // both was taken at the start of the device, while the memory of the chip
+    // was still in one piece.
     while (provisionRunning)
     {
 #ifdef XTOUCH_PROVISION_TRACE
@@ -2139,23 +2421,45 @@ static void provision_task(void *parameter)
             {
                 lastHeapTrace = millis();
 
-                ConsoleError.printf("[TRACE] the memory of the chip, from the portal: %d bytes free, %d in one piece, stage=%u, beats=%u\n",
+                ConsoleError.printf("[TRACE] the memory of the chip, from the portal: %d bytes free, %d in one piece, stage=%u, beats=%u, the radio: %d, %d dBm\n",
                                     (int)ESP.getFreeHeap(),
                                     (int)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
                                     (unsigned)xtouch_loop_stage,
-                                    (unsigned)xtouch_loop_beats);
+                                    (unsigned)xtouch_loop_beats,
+                                    (int)WiFi.status(),
+                                    (int)WiFi.RSSI());
             }
         }
 #endif
 
+        uint32_t waited = millis();
+
         WiFiClient client = server->available();
+
+#ifdef XTOUCH_PROVISION_TRACE
+        if ((int32_t)(millis() - waited) > 100)
+        {
+            ConsoleError.printf("[TRACE] the portal waited %d ms for a browser\n",
+                                (int)(millis() - waited));
+        }
+#endif
 
         if (!client)
         {
             // The network of the device can change while the portal waits:
             // the address of the portal and the name of the network have to
             // follow it.
+            waited = millis();
+
             provision_read_network_state();
+
+#ifdef XTOUCH_PROVISION_TRACE
+            if ((int32_t)(millis() - waited) > 100)
+            {
+                ConsoleError.printf("[TRACE] the portal waited %d ms for the state of the network\n",
+                                    (int)(millis() - waited));
+            }
+#endif
 
             static uint32_t lastBeat = 0;
 

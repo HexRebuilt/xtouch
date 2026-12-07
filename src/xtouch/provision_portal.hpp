@@ -431,8 +431,7 @@ static void xtouch_portal_head(XTouchPortalPage *page, const char *title)
                       ".note{font-size:14px;color:#6e6e73}\n"
                       "canvas#screen{width:100%;max-width:320px;height:auto;display:block;"
                       "margin:12px 0;background:#000;border-radius:12px;"
-                      "border:1px solid rgba(0,0,0,.12);image-rendering:pixelated}\n"
-                      "a.again{display:inline-block;font-size:14px;color:#0071e3;"
+                      "border:1px solid rgba(0,0,0,.12);image-rendering:pixelated}\n"                      "a.again{display:inline-block;font-size:14px;color:#0071e3;"
                       "text-decoration:none;padding:8px 0}\n"
                       ".steps{list-style:none;display:flex;gap:6px;padding:0;margin:14px 0}\n"
                       ".steps li{flex:1;text-align:center;font-size:12px;color:#86868b;"
@@ -456,7 +455,6 @@ static void xtouch_portal_steps(XTouchPortalPage *page)
                       "<li>Status</li>\n"
                       "<li>Filament</li>\n"
                       "<li>Screen</li>\n"
-                      "<li>Light</li>\n"
                       "<li>Updates</li>\n"
                       "</ol>\n");
 }
@@ -527,7 +525,8 @@ static void xtouch_portal_networks(XTouchPortalPage *page,
     {
         xtouch_portal_add(page,
                           "<p class=\"note\">No network was found around the device yet. The name of "
-                          "the network can be typed in the field above.</p>\n");
+                          "the network can be typed in the field above, and the link under the list "
+                          "looks for the networks around the device.</p>\n");
     }
     else
     {
@@ -546,7 +545,7 @@ static void xtouch_portal_networks(XTouchPortalPage *page,
     }
 
     xtouch_portal_add(page, "</div>\n</div>\n");
-    xtouch_portal_add(page, "<p><a class=\"again\" href=\"/scan\">Look for the networks again</a></p>\n");
+    xtouch_portal_add(page, "<p><a class=\"again\" href=\"/scan\">Look for the networks around the device</a></p>\n");
 }
 
 // The printers of the account of the user.
@@ -649,6 +648,22 @@ static void xtouch_portal_scripts(XTouchPortalPage *page)
                       "var save=document.getElementById('save');\n"
                       "var here=0;\n"
                       "if(!steps.length||!next||!back||!save){return;}\n"
+                      // The step of the page is in the address of the browser.\n"
+                      //
+                      // The address says which step is open, so the user can\n"
+                      // come back to the step they were on — and the phone can\n"
+                      // be sent straight to the step with the screen of the\n"
+                      // device.\n"
+                      "function wanted(){\n"
+                      "var hash=(location.hash||'').replace('#','');\n"
+                      "if(!hash){return 0;}\n"
+                      "for(var q=0;q<steps.length;q++){\n"
+                      "if(steps[q].id===hash){return q;}\n"
+                      "}\n"
+                      "var n=parseInt(hash,10);\n"
+                      "if(!isNaN(n)&&n>=0&&n<steps.length){return n;}\n"
+                      "return 0;\n"
+                      "}\n"
                       "function show(i){\n"
                       "if(i<0){i=0;}\n"
                       "if(i>=steps.length){i=steps.length-1;}\n"
@@ -663,6 +678,9 @@ static void xtouch_portal_scripts(XTouchPortalPage *page)
                       "next.style.display=(i===steps.length-1)?'none':'';\n"
                       "save.style.display=(i===steps.length-1)?'':'none';\n"
                       "window.scrollTo(0,0);\n"
+                      // The address follows the step, so the page may be given\n"
+                      // to somebody with the step it is on.\n"
+                      "try{history.replaceState(null,'','#'+(steps[i].id||i));}catch(e){}\n"
                       // The screen of the device is only watched while its
                       // step is on.
                       "if(canvas){\n"
@@ -674,21 +692,41 @@ static void xtouch_portal_scripts(XTouchPortalPage *page)
                       "back.onclick=function(){show(here-1);};\n"
                       // The screen of the device.
                       //
-                      // The device sends a picture of its screen as long as
-                      // the browser watches. The stream is only opened when
-                      // the step with the screen is shown, and it is closed
-                      // again when the user walks away from it, so the
-                      // portal is free for the rest of the setup.
+                      // The device sends the pieces of its screen as it draws
+                      // them. Every piece says where it is on the screen and
+                      // holds the colours of its pixels, and the browser puts
+                      // the pieces together in a canvas of the size of the
+                      // screen. The stream is only opened when the step with
+                      // the screen is shown, and it is closed again when the
+                      // user walks away from it, so the portal is free for
+                      // the rest of the setup.
                       "var canvas=document.getElementById('screen');\n"
                       "var painting=canvas&&canvas.getContext?canvas.getContext('2d'):null;\n"
                       "var stream=null;\n"
-                      "var width=96,height=72,frame=width*height*2;\n"
-                      "var bytes=new Uint8Array(frame);\n"
-                      "var have=0;\n"
+                      // The head of a piece: the kind of the message, the place
+                      // of the piece on the screen, its size and the flags that
+                      // say how the colours of the piece are carried.
+                      "var head=new Uint8Array(12),headLen=0,state=0;\n"
+                      "var pixels=null,pixelLen=0,tileX=0,tileY=0,tileW=0,tileH=0,tileRuns=false;\n"
                       "function put(){\n"
-                      "if(!painting){return;}\n"
-                      "var words=new Uint16Array(bytes.buffer);\n"
-                      "var image=painting.createImageData(width,height);\n"
+                      "if(!painting||!pixels){return;}\n"
+                      "var image=painting.createImageData(tileW,tileH);\n"
+                      "var total=tileW*tileH;\n"
+                      "if(tileRuns){\n"
+                      // The colours come in runs: the length of the run and its
+                      // colour. The screen of the device is mostly flat, so
+                      // this is a lot shorter than the colours themselves.
+                      "var at=0,out=0;\n"
+                      "while(at+3<=pixels.length&&out<total){\n"
+                      "var run=pixels[at];at++;\n"
+                      "var c=pixels[at]|(pixels[at+1]<<8);at+=2;\n"
+                      "var r=((c>>11)&31)<<3,g=((c>>5)&63)<<2,b=(c&31)<<3;\n"
+                      "for(var i=0;i<run&&out<total;i++,out++){\n"
+                      "image.data[out*4]=r;image.data[out*4+1]=g;image.data[out*4+2]=b;image.data[out*4+3]=255;\n"
+                      "}\n"
+                      "}\n"
+                      "}else{\n"
+                      "var words=new Uint16Array(pixels.buffer,0,pixels.length>>1);\n"
                       "for(var i=0;i<words.length;i++){\n"
                       "var c=words[i];\n"
                       "image.data[i*4]=((c>>11)&31)<<3;\n"
@@ -696,7 +734,8 @@ static void xtouch_portal_scripts(XTouchPortalPage *page)
                       "image.data[i*4+2]=(c&31)<<3;\n"
                       "image.data[i*4+3]=255;\n"
                       "}\n"
-                      "painting.putImageData(image,0,0);\n"
+                      "}\n"
+                      "painting.putImageData(image,tileX,tileY);\n"
                       "}\n"
                       "function read(reader){\n"
                       "return reader.read().then(function(part){\n"
@@ -704,10 +743,31 @@ static void xtouch_portal_scripts(XTouchPortalPage *page)
                       "var chunk=new Uint8Array(part.value);\n"
                       "var at=0;\n"
                       "while(at<chunk.length){\n"
-                      "var take=Math.min(frame-have,chunk.length-at);\n"
-                      "bytes.set(chunk.subarray(at,at+take),have);\n"
-                      "have+=take;at+=take;\n"
-                      "if(have===frame){have=0;put();}\n"
+                      "if(state===0){\n"
+                      "var take=Math.min(12-headLen,chunk.length-at);\n"
+                      "head.set(chunk.subarray(at,at+take),headLen);\n"
+                      "headLen+=take;at+=take;\n"
+                      "if(headLen<12){break;}\n"
+                      "var kind=head[0];\n"
+                      "tileX=head[2]|(head[3]<<8);tileY=head[4]|(head[5]<<8);\n"
+                      "tileW=head[6]|(head[7]<<8);tileH=head[8]|(head[9]<<8);\n"
+                      "var payload=head[10]|(head[11]<<8);\n"
+                      "tileRuns=(head[1]&1)!==0;\n"
+                      "headLen=0;\n"
+                      // The browser empties its canvas: the device is going to
+                      // draw the whole screen again.
+                      "if(kind===1){if(painting){painting.clearRect(0,0,320,240);}continue;}\n"
+                      // The device says that it is still there.
+                      "if(kind!==2){continue;}\n"
+                      "if(tileW<1||tileH<1){continue;}\n"
+                      "pixels=new Uint8Array(payload);pixelLen=0;\n"
+                      "state=1;\n"
+                      "continue;\n"
+                      "}\n"
+                      "var take=Math.min(pixels.length-pixelLen,chunk.length-at);\n"
+                      "pixels.set(chunk.subarray(at,at+take),pixelLen);\n"
+                      "pixelLen+=take;at+=take;\n"
+                      "if(pixelLen===pixels.length){put();pixels=null;state=0;}\n"
                       "}\n"
                       "return read(reader);\n"
                       "});\n"
@@ -721,7 +781,19 @@ static void xtouch_portal_scripts(XTouchPortalPage *page)
                       "}).then(read).catch(function(){\n"
                       "}).then(function(){\n"
                       "stream=null;\n"
+                      "again();\n"
+                      "}).catch(function(){\n"
                       "});\n"
+                      "}\n"
+                      // The stream ends when the device closes it or when the
+                      // browser goes away. When the step with the screen is
+                      // still the one that is shown, the stream is opened
+                      // again: the picture of the device stays alive.
+                      "function again(){\n"
+                      "var step=document.getElementById('screenStep');\n"
+                      "if(!stream&&step&&step.style.display!=='none'){\n"
+                      "setTimeout(function(){if(!stream){watch();}},2000);\n"
+                      "}\n"
                       "}\n"
                       "function unwatch(){\n"
                       "if(!stream){return;}\n"
@@ -729,7 +801,7 @@ static void xtouch_portal_scripts(XTouchPortalPage *page)
                       "stream=null;\n"
                       "try{holder.abort();}catch(e){}\n"
                       "}\n"
-                      "show(0);\n"
+                      "show(wanted());\n"
                       // The search in the list of the networks.
                       "var s=document.getElementById('wifiSearch');\n"
                       "var l=document.getElementById('wifiList');\n"
@@ -1012,52 +1084,24 @@ static size_t xtouch_portal_page_into(XTouchPortalPage *page,
 
     // The fifth step: the screen of the device.
     //
-    // The device draws its screen in pieces. Every piece is copied into a
-    // shadow that the portal sends to the browser, so the phone shows what
-    // the device shows.
+    // The device draws its screen in pieces. Every piece is sent to the
+    // browser as it is drawn, and the browser puts the pieces together, so
+    // the phone shows what the device shows, in the size of the screen of the
+    // device.
     xtouch_portal_add(page, "<div class=\"card step\" id=\"screenStep\">\n<h2>5. The screen of the device</h2>\n");
     xtouch_portal_add(page,
-                      "<p class=\"note\">The screen of the device is shown here as it is. The device "
-                      "sends a picture every time its screen changes.</p>\n"
-                      "<canvas id=\"screen\" width=\"96\" height=\"72\"></canvas>\n"
+                      "<p class=\"note\">The screen of the device is shown here as it is, in the size it "
+                      "has. The device sends every piece of it as it draws it.</p>\n"
+                      "<canvas id=\"screen\" width=\"320\" height=\"240\"></canvas>\n"
+                      "<p class=\"note\">This is a picture of the screen: the page cannot touch the "
+                      "device. The light of the chamber is in the settings of the device.</p>\n"
                       "<p class=\"note\">The portal serves one visitor at a time, so the page of the "
                       "setup waits while the screen is watched. The screen of the device keeps working "
                       "all the time.</p>\n"
                       "</div>\n");
 
-    // The sixth step: the light of the chamber.
-    //
-    // The light is not a setting of the device but a command for the
-    // printer, so the button that sends it has an address of its own: it
-    // posts the form to the address of the light instead of the address of
-    // the settings. A form cannot be inside another form, and the wizard is
-    // one form.
-    //
-    // The step is a step of the wizard and not a card beside it: the light
-    // belongs to the chamber of the printer, and it is not on every page of
-    // the setup.
-    xtouch_portal_add(page, "<div class=\"card step\">\n<h2>6. The light of the chamber</h2>\n");
-    xtouch_portal_add(page,
-                      "<p class=\"note\">The light is the light of the printer. The command goes to "
-                      "the printer as soon as it is sent, and the bulb on the screen of the device "
-                      "follows what the printer says.</p>\n");
-    xtouch_portal_add(page, "<div class=\"choices\">\n"
-                             "<label class=\"choice\"><input type=\"radio\" name=\"");
-    xtouch_portal_add(page, XTOUCH_FORM_LIGHT);
-    xtouch_portal_add(page, "\" value=\"on\"");
-    xtouch_portal_add(page, strcmp(fields.light, "off") == 0 ? "" : " checked");
-    xtouch_portal_add(page, "><span>Turn it on</span></label>\n"
-                             "<label class=\"choice\"><input type=\"radio\" name=\"");
-    xtouch_portal_add(page, XTOUCH_FORM_LIGHT);
-    xtouch_portal_add(page, "\" value=\"off\"");
-    xtouch_portal_add(page, strcmp(fields.light, "off") == 0 ? " checked" : "");
-    xtouch_portal_add(page, "><span>Turn it off</span></label>\n"
-                             "</div>\n");
-    xtouch_portal_add(page, "<button type=\"submit\" formaction=\"/light\" formmethod=\"post\">"
-                             "Send it to the printer</button>\n</div>\n");
-
-    // The seventh step: the updates of the device.
-    xtouch_portal_add(page, "<div class=\"card step\">\n<h2>7. The updates of the device</h2>\n");
+    // The sixth step: the updates of the device.
+    xtouch_portal_add(page, "<div class=\"card step\">\n<h2>6. The updates of the device</h2>\n");
     xtouch_portal_field(page, "Where the device looks for its updates", "otaUrl", XTOUCH_FORM_OTA_URL,
                         fields.otaUrl, "text", "Leave it empty to keep the address the device knows.");
     xtouch_portal_add(page,
@@ -1216,50 +1260,6 @@ static size_t xtouch_portal_error(char *out, size_t outLen, const char *message)
                            "</body>\n"
                            "</html>\n",
                            text);
-
-    if (written <= 0 || (size_t)written >= outLen)
-    {
-        return 0;
-    }
-
-    return (size_t)written;
-}
-
-// The answer to the light of the chamber.
-//
-// The light is a command for the printer and not a setting of the device, so
-// the answer is short: the command went out, or it did not.
-static size_t xtouch_portal_light(char *out, size_t outLen, bool turnOn, bool sent)
-{
-    if (out == NULL || outLen == 0)
-    {
-        return 0;
-    }
-
-    int written = snprintf(out, outLen,
-                           "<!DOCTYPE html>\n"
-                           "<html lang=\"en\">\n"
-                           "<head>\n"
-                           "<meta charset=\"utf-8\">\n"
-                           "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
-                           "<title>xTouch setup</title>\n"
-                           "<style>\n"
-                           "body{margin:0;padding:24px;background:#f5f5f7;color:#1d1d1f;text-align:center;"
-                           "font:16px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}\n"
-                           "h1{font-size:26px;margin:0 0 10px}\n"
-                           "p{color:#6e6e73}\n"
-                           "</style>\n"
-                           "</head>\n"
-                           "<body>\n"
-                           "<h1>%s</h1>\n"
-                           "<p>%s</p>\n"
-                           "<p><a href=\"/\">Back to the page of the device</a></p>\n"
-                           "</body>\n"
-                           "</html>\n",
-                           sent ? "Sent" : "Not sent",
-                           sent ? (turnOn ? "The printer was asked to turn the light of the chamber on."
-                                          : "The printer was asked to turn the light of the chamber off.")
-                                : "The device did not take the command. The printer may be away.");
 
     if (written <= 0 || (size_t)written >= outLen)
     {

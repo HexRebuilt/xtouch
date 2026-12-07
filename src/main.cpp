@@ -82,6 +82,8 @@ void setup()
 
   xtouch_intro_show();
 
+  xtouch_heap_trace("the screen of the start is up");
+
   xtouch_coldboot_check();
 
   xtouch_settings_loadSettings();
@@ -93,6 +95,8 @@ void setup()
   // one piece only here, at the start of the device.
   xtouch_mqtt_prepare();
 
+  xtouch_heap_trace("the reader of the printer is ready");
+
   // The secure side of the page of the setup is made here, before the
   // network of the user is up.
   //
@@ -103,7 +107,7 @@ void setup()
   // the room of the printer, and given back when the browser is gone.
   xtouch_provision_prepare();
 
-  xtouch_heap_trace("after the reader and the secure side");
+  xtouch_heap_trace("the secure side of the page is ready");
 
   // Material library: the built-in generic presets plus the catalogue cached
   // from the remote source (Bambuddy / Bambu Cloud).
@@ -112,9 +116,12 @@ void setup()
 
   xtouch_touch_setup();
 
+  xtouch_heap_trace("before the network");
+
   if (xtouch_wifi_setup())
   {
     xtouch_heap_trace("after the network");
+
     // The portal is always there.
     //
     // The page of the setup has to be there when the user needs it: the
@@ -221,6 +228,17 @@ void loop()
   xtouch_datasource_loop();
   xtouch_loop_stage = 5;
   ui_provision_update();
+  xtouch_loop_stage = 6;
+
+  // The network of the user may go away while the device is on: the router
+  // may restart or the access point may change. The device asks for the
+  // network again by itself, so the page of the setup and the printer come
+  // back without the user doing anything.
+  //
+  // The function does not wait for the network: the radio asks for it and
+  // says when it is there.
+  xtouch_wifi_keep_alive();
+
   xtouch_loop_stage = 0;
 
   // The portal asked for the screen to be drawn again, so the shadow of the
@@ -273,16 +291,6 @@ void loop()
     xTouchAmsFilamentSetting = xtouch_provision_filament;
     xtouch_provision_filament_ready = false;
     lv_msg_send(XTOUCH_COMMAND_AMS_SET_FILAMENT, NULL);
-  }
-
-  // The page of the setup asked for the light of the chamber. The command
-  // goes to the printer from here, for the same reason as the filament.
-  if (xtouch_provision_light_ready)
-  {
-    XTOUCH_MESSAGE_DATA lightData;
-    lightData.data = xtouch_provision_light_on ? 1 : 0;
-    xtouch_provision_light_ready = false;
-    lv_msg_send(XTOUCH_COMMAND_LIGHT_SET, &lightData);
   }
 
   // The number of the AMS units is remembered, so the editor of the AMS is

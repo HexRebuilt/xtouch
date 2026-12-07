@@ -30,10 +30,14 @@ static inline void xtouch_heap_check(const char *when)
 }
 
 // Tells what is left of the memory of the chip.
+//
+// The time is in the line as well: the start of the device is the part where
+// the user waits, and the numbers say where the seconds went.
 static inline void xtouch_heap_trace(const char *when)
 {
 #ifdef XTOUCH_HEAP_TRACE
-    ConsoleError.printf("[TRACE] %s: %d bytes free, %d in one piece\n", when,
+    ConsoleError.printf("[TRACE] %s at %u ms: %d bytes free, %d in one piece\n", when,
+                        (unsigned)millis(),
                         (int)ESP.getFreeHeap(),
                         (int)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
 #else
