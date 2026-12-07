@@ -369,6 +369,311 @@ static void test_the_pages_that_are_written_as_they_are_made(void)
     check(strstr(page, "That slot does not exist.") != NULL, "the page says what the mistake was");
 }
 
+// The choices of the filament, as the browser reads them.
+//
+// The page of the setup asks the device for one level at a time, so the
+// answer has to be a text of JSON that the browser can read: no comma at
+// the end of a list, every name in quotes and every mark closed.
+static bool json_is_well_formed(const char *text)
+{
+    if (text == NULL || text[0] == '\0')
+    {
+        return false;
+    }
+
+    char stack[32];
+    int depth = 0;
+    bool inString = false;
+    bool escaped = false;
+    char previous = '\0';
+
+    for (const char *p = text; *p != '\0'; p++)
+    {
+        char c = *p;
+
+        if (inString)
+        {
+            if (escaped)
+            {
+                escaped = false;
+            }
+            else if (c == '\\')
+            {
+                escaped = true;
+            }
+            else if (c == '"')
+            {
+                inString = false;
+            }
+
+            previous = c;
+            continue;
+        }
+
+        if (c == '"')
+        {
+            inString = true;
+        }
+        else if (c == '{' || c == '[')
+        {
+            if (depth >= (int)sizeof(stack))
+            {
+                return false;
+            }
+
+            stack[depth++] = c;
+        }
+        else if (c == '}' || c == ']')
+        {
+            if (depth <= 0)
+            {
+                return false;
+            }
+
+            char open = stack[--depth];
+
+            if ((c == '}' && open != '{') || (c == ']' && open != '['))
+            {
+                return false;
+            }
+        }
+        else if (c == ',')
+        {
+            // A comma at the end of a list is not a list the browser reads.
+            if (previous == ',' || previous == '{' || previous == '[')
+            {
+                return false;
+            }
+        }
+
+        if (c != ' ')
+        {
+            previous = c;
+        }
+    }
+
+    if (inString || depth != 0)
+    {
+        return false;
+    }
+
+    // The last mark before the end of the text cannot be a comma.
+    return previous != ',';
+}
+
+// Counts how many times a mark is in the text.
+static int count_of(const char *text, const char *mark)
+{
+    int count = 0;
+
+    for (const char *at = text; (at = strstr(at, mark)) != NULL; at++)
+    {
+        count++;
+    }
+
+    return count;
+}
+
+// The slots of the printer, as the browser reads them.
+static void test_the_slots_as_the_browser_reads_them(void)
+{
+    char page[18 * 1024];
+    Sink sink;
+
+    a_printer_with_a_spool();
+
+    memset(&sink, 0, sizeof(sink));
+    sink.out = page;
+    sink.size = sizeof(page);
+
+    xtouch_ams_json_level_to(sink_write, &sink, 0, 0, XTOUCH_AMS_LEVEL_SLOTS, 0, 0);
+
+    check(json_is_well_formed(page), "the list of the slots is a text of JSON");
+    check(strstr(page, "\"level\":\"slots\"") != NULL, "the answer says what it holds");
+    check(strstr(page, "\"choices\":[") != NULL, "the answer holds a list of choices");
+    check(strstr(page, "\"level\":\"slot\"") != NULL, "the choices are slots");
+    check(strstr(page, "\"unit\":0") != NULL, "the slot carries its unit");
+    check(strstr(page, "\"slot\":0") != NULL, "the slot carries its number");
+    check(strstr(page, "The external spool") != NULL, "the external spool is offered");
+    check(strstr(page, "\"unit\":-1") != NULL, "the external spool is the unit minus one");
+
+    // Every slot of the unit and the external spool.
+    // The comma in front tells the choices from the head of the answer.
+    check(count_of(page, ",\"level\":\"slot\"") == 5,
+          "every slot of the unit and the external spool are offered");
+}
+
+// The kinds of material, as the browser reads them.
+static void test_the_kinds_as_the_browser_reads_them(void)
+{
+    char page[18 * 1024];
+    Sink sink;
+
+    a_printer_with_a_spool();
+
+    xtouch_materials_init();
+
+    memset(&sink, 0, sizeof(sink));
+    sink.out = page;
+    sink.size = sizeof(page);
+
+    xtouch_ams_json_level_to(sink_write, &sink, 0, 0, XTOUCH_AMS_LEVEL_KIND, 0, 0);
+
+    check(json_is_well_formed(page), "the list of the kinds is a text of JSON");
+    check(strstr(page, "\"level\":\"kind\"") != NULL, "the choices are kinds of material");
+    check(strstr(page, "\"from\":\"catalogue\"") != NULL, "the kinds come from the catalogue");
+    check(strstr(page, "profiles") != NULL, "the kind says how many profiles it has");
+
+    // The comma in front tells the choices from the head of the answer.
+    check(count_of(page, ",\"level\":\"kind\"") == xtouch_catalogue_type_count(),
+          "every kind of material is offered");
+
+    // The spools of the user come first.
+    xtouch_materials_add("GFLR1", "PLA SILK", "Bambu PLA Silk Galaxy Black",
+                         "000000FF", 190, 230, 2, XTOUCH_MATERIAL_SOURCE_REMOTE);
+
+    memset(&sink, 0, sizeof(sink));
+    sink.out = page;
+    sink.size = sizeof(page);
+
+    xtouch_ams_json_level_to(sink_write, &sink, 0, 0, XTOUCH_AMS_LEVEL_KIND, 0, 0);
+
+    check(json_is_well_formed(page), "the list with the spools of the user is a text of JSON");
+    check(strstr(page, "\"level\":\"own\"") != NULL, "the spools of the user are a choice of their own");
+    check(strstr(page, "My spools") != NULL, "the spools of the user have a name");
+
+    xtouch_materials_init();
+}
+
+// The profiles of a kind of material, as the browser reads them.
+static void test_the_profiles_as_the_browser_reads_them(void)
+{
+    char page[18 * 1024];
+    Sink sink;
+
+    a_printer_with_a_spool();
+
+    int kind = -1;
+    for (int i = 0; i < xtouch_catalogue_type_count(); i++)
+    {
+        if (strcmp(xtouch_catalogue_type_name(i), "PLA") == 0)
+        {
+            kind = i;
+            break;
+        }
+    }
+
+    check(kind >= 0, "the catalogue has the kind PLA");
+    if (kind < 0)
+    {
+        return;
+    }
+
+    memset(&sink, 0, sizeof(sink));
+    sink.out = page;
+    sink.size = sizeof(page);
+
+    xtouch_ams_json_level_to(sink_write, &sink, 0, 0, XTOUCH_AMS_LEVEL_PROFILE, kind, 0);
+
+    check(json_is_well_formed(page), "the list of the profiles is a text of JSON");
+    check(strstr(page, "\"level\":\"profile\"") != NULL, "the choices are profiles");
+    check(strstr(page, "\"kind\":") != NULL, "the profile carries the kind it belongs to");
+    check(strstr(page, "colours") != NULL, "the profile says how many colours it has");
+
+    // The comma in front tells the choices from the head of the answer.
+    check(count_of(page, ",\"level\":\"profile\"") == xtouch_catalogue_type_profile_count(kind),
+          "every profile of the kind is offered");
+}
+
+// The colours of a profile, as the browser reads them.
+static void test_the_colours_as_the_browser_reads_them(void)
+{
+    char page[18 * 1024];
+    Sink sink;
+
+    a_printer_with_a_spool();
+
+    int profile = xtouch_catalogue_type_profile(0, 0);
+    check(profile >= 0, "the catalogue has a profile");
+
+    memset(&sink, 0, sizeof(sink));
+    sink.out = page;
+    sink.size = sizeof(page);
+
+    xtouch_ams_json_level_to(sink_write, &sink, 0, 0, XTOUCH_AMS_LEVEL_COLOUR, 0, profile);
+
+    check(json_is_well_formed(page), "the list of the colours is a text of JSON");
+    check(strstr(page, "\"level\":\"filament\"") != NULL, "the choices are filaments");
+    check(strstr(page, "\"from\":\"catalogue\"") != NULL, "the colours come from the catalogue");
+    check(strstr(page, "\"colour\":\"#") != NULL, "the colour of the filament is given");
+
+    // The comma in front tells the choices from the head of the answer.
+    check(count_of(page, ",\"level\":\"filament\"") == xtouch_catalogue_profile_size(profile),
+          "every colour of the profile is offered");
+}
+
+// The spools of the user, as the browser reads them.
+static void test_the_spools_as_the_browser_reads_them(void)
+{
+    char page[18 * 1024];
+    Sink sink;
+
+    a_printer_with_a_spool();
+
+    xtouch_materials_init();
+    xtouch_materials_add("GFLR1", "PLA SILK", "Bambu PLA Silk Galaxy Black",
+                         "000000FF", 190, 230, 2, XTOUCH_MATERIAL_SOURCE_REMOTE);
+
+    memset(&sink, 0, sizeof(sink));
+    sink.out = page;
+    sink.size = sizeof(page);
+
+    xtouch_ams_json_level_to(sink_write, &sink, 0, 0, XTOUCH_AMS_LEVEL_OWN, 0, 0);
+
+    check(json_is_well_formed(page), "the list of the spools is a text of JSON");
+    check(strstr(page, "\"from\":\"store\"") != NULL, "the spools come from the store of the device");
+    check(strstr(page, "\"level\":\"filament\"") != NULL, "the spools are filaments");
+    check(strstr(page, "Galaxy Black") != NULL, "the spool carries its own name");
+
+    xtouch_materials_init();
+}
+
+// The answer of the device when a filament was written, as the browser reads
+// it.
+static void test_the_answer_of_the_device(void)
+{
+    char page[18 * 1024];
+    Sink sink;
+
+    memset(&sink, 0, sizeof(sink));
+    sink.out = page;
+    sink.size = sizeof(page);
+
+    xtouch_ams_json_done_to(sink_write, &sink, true, "Bambu PLA Basic White");
+    check(json_is_well_formed(page), "the answer of the device is a text of JSON");
+    check(strstr(page, "\"ok\":true") != NULL, "the answer says that it worked");
+    check(strstr(page, "\"name\":\"Bambu PLA Basic White\"") != NULL,
+          "the answer says which filament it was");
+
+    memset(&sink, 0, sizeof(sink));
+    sink.out = page;
+    sink.size = sizeof(page);
+
+    xtouch_ams_json_done_to(sink_write, &sink, false, "The device did not take the filament.");
+    check(json_is_well_formed(page), "the answer of a failure is a text of JSON");
+    check(strstr(page, "\"ok\":false") != NULL, "the answer says that it did not work");
+    check(strstr(page, "\"error\":") != NULL, "the answer says why");
+
+    memset(&sink, 0, sizeof(sink));
+    sink.out = page;
+    sink.size = sizeof(page);
+
+    xtouch_portal_json_error_to(sink_write, &sink, "That slot does not exist.");
+    check(json_is_well_formed(page), "the answer of a mistake is a text of JSON");
+    check(strstr(page, "\"ok\":false") != NULL, "the answer says that it did not work");
+    check(strstr(page, "That slot does not exist.") != NULL, "the answer says what the mistake was");
+}
+
 int main(void)
 {
     printf("provision ams page\n");
@@ -381,6 +686,12 @@ int main(void)
     test_without_a_printer();
     test_the_spools_of_the_user();
     test_the_pages_that_are_written_as_they_are_made();
+    test_the_slots_as_the_browser_reads_them();
+    test_the_kinds_as_the_browser_reads_them();
+    test_the_profiles_as_the_browser_reads_them();
+    test_the_colours_as_the_browser_reads_them();
+    test_the_spools_as_the_browser_reads_them();
+    test_the_answer_of_the_device();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

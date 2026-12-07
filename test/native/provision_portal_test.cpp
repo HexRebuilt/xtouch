@@ -4,6 +4,10 @@
 // page has to be complete, small enough and free of anything the phone
 // cannot load while it is connected to the device.
 //
+// The page is a set of sections and not a walk through a wizard: the user
+// goes to the section he wants, and the way back of the browser walks from
+// one section to the one before it.
+//
 // Build and run:
 //   ./test/native/run.sh
 
@@ -78,48 +82,71 @@ static void test_page(void)
     check(strstr(page, "method=\"POST\"") != NULL, "the form sends what the user typed");
     check(strstr(page, "action=\"/save\"") != NULL, "the form goes to the right place");
 
-    // The page is a wizard: it has steps, and the script of the page walks
-    // through them.
-    check(strstr(page, "class=\"card step\"") != NULL, "the page has steps");
+    // The page is a set of sections and not a wizard: every section is a
+    // link in the menu, so the user goes to the one he wants.
+    check(strstr(page, "<nav class=\"menu\">") != NULL, "the page has a menu of sections");
+    check(strstr(page, "<ol class=\"steps\">") == NULL, "the page is not a walk through a wizard");
+
+    const char *sections[] = {"network", "printer", "status", "filament", "updates"};
+    const char *names[] = {"Network", "Printer", "Status", "Filament", "Updates"};
+
+    for (size_t i = 0; i < sizeof(sections) / sizeof(sections[0]); i++)
+    {
+        char expected[128];
+
+        snprintf(expected, sizeof(expected), "id=\"%s\"", sections[i]);
+        check(strstr(page, expected) != NULL, "the section is on the page");
+
+        snprintf(expected, sizeof(expected), "href=\"#%s\"", sections[i]);
+        check(strstr(page, expected) != NULL, "the section is a link in the menu");
+
+        snprintf(expected, sizeof(expected), ">%s</a>", names[i]);
+        check(strstr(page, expected) != NULL, "the link has the name of the section");
+    }
+
+    // The section that is open is in the address of the browser, so the way
+    // back of the browser walks from one section to the one before it.
+    check(strstr(page, "location.hash") != NULL, "the page reads the section from the address");
+    check(strstr(page, "hashchange") != NULL, "the page follows the way back of the browser");
+    check(strstr(page, "show(wanted())") != NULL, "the page opens the section of the address");
+
+    // The button that saves is always within reach.
+    check(strstr(page, "id=\"save\"") != NULL, "the page has a save button");
     check(strstr(page, "id=\"next\"") != NULL, "the page has a next button");
     check(strstr(page, "id=\"back\"") != NULL, "the page has a back button");
-    check(strstr(page, "id=\"save\"") != NULL, "the page has a save button");
-
-    // The wizard has six steps, in the order the user walks through them.
-    check(strstr(page, "1. The network of the device") != NULL, "the first step is the network");
-    check(strstr(page, "2. The printer") != NULL, "the second step is the printer");
-    check(strstr(page, "3. Where the status comes from") != NULL, "the third step is the source of the status");
-    check(strstr(page, "4. The filament of the slots") != NULL, "the fourth step is the filament");
-    check(strstr(page, "5. The screen of the device") != NULL, "the fifth step is the screen");
-    check(strstr(page, "6. The updates of the device") != NULL, "the sixth step is the updates");
 
     // The light of the chamber belongs to the settings of the device and not
     // to the page of the setup: the bulb is on the screen of the device.
-    check(strstr(page, "6. The light of the chamber") == NULL,
+    check(strstr(page, "The light of the chamber") == NULL,
           "the page of the setup does not have the light of the chamber");
     check(strstr(page, "name=\"light\"") == NULL,
           "the page of the setup does not ask for the light of the chamber");
     check(strstr(page, "formaction=\"/light\"") == NULL,
           "the page of the setup has no way to the light of the chamber");
-    check(strstr(page, "<li>Light</li>") == NULL,
-          "the marks of the wizard do not have the light of the chamber");
 
-    // The filament of the slots has a page of its own: the choice of a
-    // filament is written to the printer as soon as it is made.
-    check(strstr(page, "href=\"/ams\"") != NULL, "the page has a way to the filament of the slots");
+    // The filament of a slot is chosen in the page of the setup and not on a
+    // page of its own.
+    check(strstr(page, "id=\"filamentSlots\"") != NULL, "the page has the list of the slots");
+    check(strstr(page, "id=\"filamentChoices\"") != NULL, "the page has the list of the choices");
+    check(strstr(page, "/ams/list") != NULL, "the page asks the device for the choices");
+    check(strstr(page, "id=\"refreshMaterials\"") != NULL, "the page can fetch the spools now");
+    check(strstr(page, "/materials") != NULL, "the page asks the device for the spools");
 
-    // The screen of the device is shown on a canvas that is filled from the
-    // stream of the device.
-    check(strstr(page, "<canvas id=\"screen\"") != NULL, "the page has a canvas for the screen");
-    check(strstr(page, "fetch('/screen'") != NULL, "the canvas is filled from the device");
-    check(strstr(page, "id=\"screenStep\"") != NULL, "the screen has a step of its own");
+    // The note says what came back, so the user is not left looking at a
+    // note that says the device is still being asked.
+    check(strstr(page, "function filamentName(") != NULL, "the page knows the name of a list");
+    check(strstr(page, "filamentSay(list.length+") != NULL, "the note says how many choices came back");
 
-    // The step of the page is in the address of the browser: the user comes
-    // back to the step they were on, and the phone may be sent straight to
-    // the screen of the device.
-    check(strstr(page, "location.hash") != NULL, "the page reads the step from the address");
-    check(strstr(page, "history.replaceState") != NULL, "the page puts the step in the address");
-    check(strstr(page, "show(wanted())") != NULL, "the page opens the step of the address");
+    // The list of the slots is asked for again when the user comes back to
+    // the section of the filament.
+    check(strstr(page, "else{filamentAsked=false;}") != NULL,
+          "the list of the slots is asked for again when the user comes back");
+
+    // The screen of the device is not a part of the setup: it has a page of
+    // its own.
+    check(strstr(page, "href=\"/mirror\"") != NULL, "the menu has the way to the screen");
+    check(strstr(page, "<canvas id=\"screen\"") == NULL, "the page of the setup has no canvas");
+    check(strstr(page, "fetch('/screen'") == NULL, "the page of the setup does not watch the screen");
 
     // The page must not fetch anything by itself: the phone has no internet
     // while it is on the network of the device.
@@ -154,8 +181,37 @@ static void test_page(void)
     check(written < XTOUCH_PORTAL_PAGE_MAX, "the page is small enough");
 }
 
+// The page of the screen of the device.
+//
+// The screen is a picture and not a part of the setup, so it has a page of
+// its own with the canvas and the stream of the pieces.
+static void test_the_page_of_the_screen(void)
+{
+    char page[XTOUCH_PORTAL_PAGE_MAX];
+
+    size_t written = xtouch_portal_mirror_page(page, sizeof(page), "XTouch-E4F5");
+    check(written > 0, "the page of the screen is built");
+    if (written == 0)
+    {
+        return;
+    }
+
+    check(strstr(page, "<canvas id=\"screen\"") != NULL, "the page has a canvas for the screen");
+    check(strstr(page, "fetch('/screen'") != NULL, "the canvas is filled from the device");
+    check(strstr(page, "width=\"320\"") != NULL, "the canvas is as wide as the screen of the device");
+    check(strstr(page, "height=\"240\"") != NULL, "the canvas is as high as the screen of the device");
+    check(strstr(page, "href=\"/\"") != NULL, "the page offers a way back to the setup");
+
+    // The page of the screen is self-contained as well.
+    check(strstr(page, "src=") == NULL, "the page of the screen loads nothing");
+    check(strstr(page, "href=\"http") == NULL, "the page of the screen links nowhere");
+}
+
 // The source of the status is a choice, not a number: the user picks the
 // place the status comes from and the page offers every source there is.
+//
+// Only the fields of the source that is chosen are shown: a page with the
+// fields of every source at once says nothing about what the device needs.
 static void test_the_sources_of_the_status(void)
 {
     char page[XTOUCH_PORTAL_PAGE_MAX];
@@ -192,6 +248,19 @@ static void test_the_sources_of_the_status(void)
     check(strstr(page, "name=\"topicPrefix\"") != NULL, "the topic of the messages is asked for");
     check(strstr(page, "name=\"remoteSerial\"") != NULL, "the serial of the other printer is asked for");
     check(strstr(page, "name=\"statusTopic\"") != NULL, "the topic of the status is asked for");
+
+    // Every field of a source says which source it belongs to, so the page
+    // can show the fields of the chosen source and the others not.
+    check(strstr(page, "data-for=\"bambuddy ha\"") != NULL,
+          "the fields of the broker say which sources they belong to");
+    check(strstr(page, "data-for=\"ha\"") != NULL,
+          "the fields of the topic of the status say which source they belong to");
+    check(strstr(page, "data-for=\"cloud\"") != NULL,
+          "the fields of the account say which source they belong to");
+    check(strstr(page, "data-for=\"printer\"") != NULL,
+          "the printer is the source that needs nothing else");
+    check(strstr(page, "querySelectorAll('[data-for]')") != NULL,
+          "the script of the page shows the fields of the chosen source");
 
     // The key of BambuBuddy and the password of the broker are never shown.
     check(strstr(page, "value=\"the secret\"") == NULL, "no secret of the source is shown");
@@ -253,9 +322,7 @@ static void test_the_size_of_the_page(void)
     printf("  the biggest page is %d bytes of the %d bytes of the buffer\n",
            (int)written, (int)XTOUCH_PORTAL_PAGE_MAX);
 
-    // The buffer of the device is 24 KB: the page has to be smaller than
-    // that, with room to spare.
-    check(XTOUCH_PORTAL_PAGE_MAX == 24 * 1024, "the buffer of the page is 24 KB");
+    // The buffer of the device has room to grow.
     check(written < XTOUCH_PORTAL_PAGE_MAX - 512, "the page has room to grow in the buffer");
 }
 
@@ -295,7 +362,7 @@ static void test_escape(void)
     // A name with characters that have a meaning in a page must not break
     // the page.
     xtouch_portal_page(page, sizeof(page), "A&B<C>", "Net", "pwd", "https://192.168.4.1/", NULL, NULL, 0, NULL, NULL, 0);
-    check(strstr(page, "A&amp;B&lt;C&gt;") != NULL,
+    check(strstr(page, "A&" "amp;B&" "lt;C&" "gt;") != NULL,
           "the special characters are escaped");
     check(strstr(page, "A&B<C>") == NULL, "no raw special character is left");
 
@@ -342,7 +409,7 @@ static void test_the_printers_of_the_account(void)
           "the printer the device watches is chosen");
 
     // The way out of the cloud: the user can forget the printer.
-    check(strstr(page, "action=\"/unpair\"") != NULL, "the page offers to forget the printer");
+    check(strstr(page, "formaction=\"/unpair\"") != NULL, "the page offers to forget the printer");
     check(strstr(page, "Forget the printer") != NULL, "the button of the forgetting is on the page");
 
     // The name of a printer is put in the page, so it has to be escaped.
@@ -355,7 +422,7 @@ static void test_the_printers_of_the_account(void)
                                   "ABCD2345", "https://192.168.4.1/", NULL, NULL, 0, NULL, NULL, 0);
     check(written > 0, "the page without printers is built");
     check(strstr(page, "name=\"cloudPrinter\"") == NULL, "there is no empty list of printers");
-    check(strstr(page, "action=\"/unpair\"") == NULL, "there is nothing to forget without a printer");
+    check(strstr(page, "formaction=\"/unpair\"") == NULL, "there is nothing to forget without a printer");
     check(strstr(page, "No printer of the account was found") != NULL,
           "the page says that there is no printer yet");
 }
@@ -534,6 +601,7 @@ int main(void)
 {
     printf("provision portal\n");
     test_page();
+    test_the_page_of_the_screen();
     test_the_values_the_device_knows();
     test_the_sources_of_the_status();
     test_the_size_of_the_page();

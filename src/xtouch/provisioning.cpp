@@ -1560,6 +1560,22 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
         // browser, so there is room for it.
         provision_stream_screen(&context->session);
     }
+    else if (parsed.method == XTOUCH_HTTP_GET && strcmp(parsed.path, "/mirror") == 0)
+    {
+        // The screen of the device has a page of its own.
+        //
+        // The screen is a picture and not a part of the setup, so it does
+        // not sit in a section of the setup: the page of the setup stays
+        // small without it, and the picture gets the whole page.
+        if (!provision_write_page(context, "text/html; charset=utf-8"))
+        {
+            ConsoleError.println(F("[XTouch][Provision] The page could not be written"));
+        }
+        else
+        {
+            xtouch_portal_mirror_page_to(provision_page_write, context, provisionSsid);
+        }
+    }
     else if (parsed.method == XTOUCH_HTTP_GET &&
         (strcmp(parsed.path, "/") == 0 || strcmp(parsed.path, "/scan") == 0))
     {
@@ -1646,6 +1662,87 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
             ConsoleError.println(F("[XTouch][Provision] The page could not be written"));
         }
     }
+    else if (parsed.method == XTOUCH_HTTP_GET && strcmp(parsed.path, "/ams/list") == 0)
+    {
+        // The choices of the filament, one level at a time, as the browser
+        // reads them.
+        //
+        // The browser asks for the slots, then for the kinds of material,
+        // then for the profiles of a kind and then for the colours of a
+        // profile. The page of the device stays small, and the choice is
+        // made in the page the user is already in.
+        char unitText[16] = "";
+        char slotText[16] = "";
+        char kindText[16] = "";
+        char profileText[16] = "";
+        char ownText[16] = "";
+
+        size_t queryLen = strlen(parsed.query);
+
+        bool haveUnit = xtouch_form_get(parsed.query, queryLen, XTOUCH_AMS_FORM_UNIT,
+                                        unitText, sizeof(unitText));
+        xtouch_form_get(parsed.query, queryLen, XTOUCH_AMS_FORM_SLOT, slotText, sizeof(slotText));
+        xtouch_form_get(parsed.query, queryLen, XTOUCH_AMS_FORM_KIND, kindText, sizeof(kindText));
+        xtouch_form_get(parsed.query, queryLen, XTOUCH_AMS_FORM_PROFILE, profileText, sizeof(profileText));
+        xtouch_form_get(parsed.query, queryLen, XTOUCH_AMS_FORM_OWN, ownText, sizeof(ownText));
+
+        int unit = haveUnit ? atoi(unitText) : 0;
+        int slot = atoi(slotText);
+        int kind = atoi(kindText);
+        int profile = atoi(profileText);
+
+        // A slot that does not exist is not shown.
+        bool badSlot = haveUnit && (slot < 0 || slot >= XTOUCH_AMS_MAX_TRAYS ||
+                                    unit < XTOUCH_AMS_EXTERNAL_UNIT || unit >= XTOUCH_AMS_MAX_UNITS);
+
+        if (badSlot)
+        {
+            provision_write_page_code(context, 400, "application/json");
+            xtouch_portal_json_error_to(provision_page_write, context, "That slot does not exist.");
+        }
+        else
+        {
+            int level = XTOUCH_AMS_LEVEL_SLOTS;
+
+            if (ownText[0] == '1')
+            {
+                // The spools of the user.
+                level = XTOUCH_AMS_LEVEL_OWN;
+            }
+            else if (haveUnit)
+            {
+                // The kind of the material comes first. When it is given,
+                // the profiles of it are shown, and when the profile is
+                // given too, the colours of it are shown.
+                if (kindText[0] != '\0' && kind >= 0 && kind < xtouch_catalogue_type_count())
+                {
+                    if (profileText[0] != '\0' && profile >= 0 &&
+                        profile < xtouch_catalogue_profile_count())
+                    {
+                        level = XTOUCH_AMS_LEVEL_COLOUR;
+                    }
+                    else
+                    {
+                        level = XTOUCH_AMS_LEVEL_PROFILE;
+                    }
+                }
+                else
+                {
+                    level = XTOUCH_AMS_LEVEL_KIND;
+                }
+            }
+
+            if (!provision_write_page(context, "application/json"))
+            {
+                ConsoleError.println(F("[XTouch][Provision] The answer could not be written"));
+            }
+            else
+            {
+                xtouch_ams_json_level_to(provision_page_write, context,
+                                         unit, slot, level, kind, profile);
+            }
+        }
+    }
     else if (parsed.method == XTOUCH_HTTP_GET && strcmp(parsed.path, "/ams") == 0)
     {
         // The filament of the slots. The page walks the same way the device
@@ -1716,6 +1813,8 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
         char profileText[16] = "";
         char filamentText[16] = "";
         char actionText[24] = "";
+        char fromText[24] = "";
+        char formatText[16] = "";
 
         bool haveUnit = xtouch_form_get(body, bodyLen, XTOUCH_AMS_FORM_UNIT,
                                         unitText, sizeof(unitText));
@@ -1724,6 +1823,12 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
         xtouch_form_get(body, bodyLen, XTOUCH_AMS_FORM_PROFILE, profileText, sizeof(profileText));
         xtouch_form_get(body, bodyLen, XTOUCH_AMS_FORM_FILAMENT, filamentText, sizeof(filamentText));
         xtouch_form_get(body, bodyLen, XTOUCH_AMS_FORM_ACTION, actionText, sizeof(actionText));
+        xtouch_form_get(body, bodyLen, XTOUCH_AMS_FORM_FROM, fromText, sizeof(fromText));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_FORMAT, formatText, sizeof(formatText));
+
+        // The browser of the page of the setup asks for an answer it can
+        // read; the browser of a page without scripts wants a page.
+        bool asJson = strcmp(formatText, XTOUCH_FORMAT_JSON) == 0;
 
         int unit = haveUnit ? atoi(unitText) : 0;
         int slot = atoi(slotText);
@@ -1767,15 +1872,49 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
         else if (strcmp(actionText, XTOUCH_AMS_ACTION_APPLY) == 0)
         {
             // The filament goes into the slot of the printer.
+            //
+            // The filament comes either from the catalogue of the device or
+            // from the spools of the user, and the browser says which one
+            // it is: the spools of the user are in the memory of the
+            // device, and the catalogue lives in its flash.
             int index = atoi(filamentText);
 
             XTouchMaterial material;
             char name[XTOUCH_MATERIAL_NAME_MAX];
+            name[0] = '\0';
 
-            if (index < 0 || !xtouch_catalogue_get(index, &material) ||
-                !xtouch_catalogue_name(index, name, sizeof(name)))
+            bool known = false;
+
+            if (index >= 0 && strcmp(fromText, XTOUCH_AMS_FROM_STORE) == 0)
             {
-                provision_write_error_page(context, 400, "That filament does not exist.");
+                const XTouchMaterial *stored = xtouch_materials_get(index);
+
+                if (stored != NULL)
+                {
+                    material = *stored;
+                    strncpy(name, material.name, sizeof(name) - 1);
+                    name[sizeof(name) - 1] = '\0';
+                    known = true;
+                }
+            }
+            else if (index >= 0)
+            {
+                known = xtouch_catalogue_get(index, &material) &&
+                        xtouch_catalogue_name(index, name, sizeof(name));
+            }
+
+            if (!known)
+            {
+                if (asJson)
+                {
+                    provision_write_page_code(context, 400, "application/json");
+                    xtouch_portal_json_error_to(provision_page_write, context,
+                                             "That filament does not exist.");
+                }
+                else
+                {
+                    provision_write_error_page(context, 400, "That filament does not exist.");
+                }
             }
             else
             {
@@ -1832,13 +1971,77 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
                 // The page is written as it is made: the style of the portal
                 // does not fit in the small buffer of a page that is built in
                 // one piece.
-                provision_write_page(context, "text/html; charset=utf-8");
-                xtouch_ams_page_done_to(provision_page_write, context, name);
+                if (asJson)
+                {
+                    provision_write_page(context, "application/json");
+                    xtouch_ams_json_done_to(provision_page_write, context,
+                                            !xtouch_provision_filament_ready, name);
+                }
+                else
+                {
+                    provision_write_page(context, "text/html; charset=utf-8");
+                    xtouch_ams_page_done_to(provision_page_write, context, name);
+                }
             }
         }
         else
         {
-            provision_write_error_page(context, 400, "Nothing was chosen.");
+            if (asJson)
+            {
+                provision_write_page_code(context, 400, "application/json");
+                xtouch_portal_json_error_to(provision_page_write, context, "Nothing was chosen.");
+            }
+            else
+            {
+                provision_write_error_page(context, 400, "Nothing was chosen.");
+            }
+        }
+    }
+    else if (parsed.method == XTOUCH_HTTP_POST && strcmp(parsed.path, "/materials") == 0)
+    {
+        // The user asks for the spools of the user.
+        //
+        // The address and the key of BambuBuddy are the source of the spools,
+        // so they are stored first and the spools are fetched with them.
+        // The key that is not typed is the key the device knows: the key is
+        // a secret and is not shown in the page.
+        char url[XTOUCH_FORM_BAMBUDDY_URL_MAX] = "";
+        char key[XTOUCH_FORM_BAMBUDDY_KEY_MAX] = "";
+
+        bool haveUrl = xtouch_form_get(body, bodyLen, XTOUCH_FORM_BAMBUDDY_URL,
+                                       url, sizeof(url));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_BAMBUDDY_KEY, key, sizeof(key));
+
+        if (!haveUrl || url[0] == '\0')
+        {
+            provision_write_page_code(context, 400, "application/json");
+            xtouch_portal_json_error_to(provision_page_write, context,
+                                        "The address of BambuBuddy is missing.");
+        }
+        else
+        {
+            if (key[0] == '\0')
+            {
+                strncpy(key, xTouchConfig.xTouchBambuddyApiKey, sizeof(key) - 1);
+                key[sizeof(key) - 1] = '\0';
+            }
+
+            xtouch_materials_set_source(url, key);
+
+            int count = xtouch_materials_refresh_remote();
+
+            if (count < 0)
+            {
+                provision_write_page_code(context, 502, "application/json");
+                xtouch_portal_json_error_to(provision_page_write, context,
+                                            "BambuBuddy did not answer.");
+            }
+            else
+            {
+                ConsoleInfo.printf("[XTouch][Provision] %d spools were fetched from BambuBuddy\n", count);
+                provision_write_page(context, "application/json");
+                xtouch_portal_json_count_to(provision_page_write, context, true, count);
+            }
         }
     }
     else if (parsed.method == XTOUCH_HTTP_POST && strcmp(parsed.path, "/save") == 0)

@@ -29,6 +29,13 @@ extern "C"
 #define XTOUCH_FORM_CLOUD_PASSWORD "cloudPassword"
 #define XTOUCH_FORM_CLOUD_PRINTER "cloudPrinter"
 
+// The key that says in what shape the answer comes back.
+//
+// The page of the setup asks for an answer it can read as data, and a
+// browser without scripts wants a page it can read with its eyes.
+#define XTOUCH_FORM_FORMAT "format"
+#define XTOUCH_FORMAT_JSON "json"
+
 // The keys of the source of the status.
 //
 // They are not part of the printer: they live in the settings of the device,

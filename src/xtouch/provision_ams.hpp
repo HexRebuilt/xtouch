@@ -43,11 +43,17 @@
 #define XTOUCH_AMS_FORM_PROFILE "profile"
 #define XTOUCH_AMS_FORM_FILAMENT "filament"
 #define XTOUCH_AMS_FORM_ACTION "action"
+#define XTOUCH_AMS_FORM_OWN "own"
+#define XTOUCH_AMS_FORM_FROM "from"
 
 // What the form asks the portal to do.
 #define XTOUCH_AMS_ACTION_PROFILES "profiles"
 #define XTOUCH_AMS_ACTION_COLOURS "colours"
 #define XTOUCH_AMS_ACTION_APPLY "apply"
+
+// Where the filament of the choice comes from.
+#define XTOUCH_AMS_FROM_CATALOGUE "catalogue"
+#define XTOUCH_AMS_FROM_STORE "store"
 
 // How many units the printer has.
 //
@@ -820,6 +826,318 @@ static bool xtouch_ams_page_error_to(bool (*write)(void *context, const char *da
     xtouch_portal_add(&page, "</main>\n</body>\n</html>\n");
 
     return !page.full;
+}
+
+// ---------------------------------------------------------------------------
+// the choices of the filament, as the browser reads them
+//
+// The browser asks for one level at a time, so the page of the device stays
+// small and the choice is made in the page the user is already in. The walk
+// is the same walk the device does: the kind of the material, then the
+// profile of it, then the colour of it.
+//
+// The names of the filaments and of the networks come from the outside, so
+// every text is put in the answer as a text of JSON and not as a mark.
+
+// The levels of the list.
+#define XTOUCH_AMS_LEVEL_SLOTS 0
+#define XTOUCH_AMS_LEVEL_KIND 1
+#define XTOUCH_AMS_LEVEL_PROFILE 2
+#define XTOUCH_AMS_LEVEL_COLOUR 3
+#define XTOUCH_AMS_LEVEL_OWN 4
+
+// The name of a level.
+static const char *xtouch_ams_level_name(int level)
+{
+    switch (level)
+    {
+    case XTOUCH_AMS_LEVEL_SLOTS:
+        return "slots";
+    case XTOUCH_AMS_LEVEL_KIND:
+        return "kind";
+    case XTOUCH_AMS_LEVEL_PROFILE:
+        return "profile";
+    case XTOUCH_AMS_LEVEL_OWN:
+        return "own";
+    default:
+        return "colour";
+    }
+}
+
+// The comma between two choices.
+//
+// The comma goes between the choices and not after every one of them: a
+// comma at the end of a list is not a list the browser can read.
+static void xtouch_ams_json_sep(XTouchPortalPage *page, bool *first)
+{
+    if (!*first)
+    {
+        xtouch_portal_add(page, ",");
+    }
+
+    *first = false;
+}
+
+// One choice of the list.
+//
+// The choice says what it is (the level), where it comes from (the catalogue
+// of the device or the spools of the user) and, when it is a profile, the
+// kind of material it belongs to, so the browser can walk on without keeping
+// a list of its own.
+static void xtouch_ams_json_choice(XTouchPortalPage *page,
+                                    const char *value, const char *label,
+                                    const char *signal, const char *colour,
+                                    const char *from, const char *level,
+                                    int kind)
+{
+    xtouch_portal_add(page, "{\"value\":");
+    xtouch_portal_add_json(page, value);
+    xtouch_portal_add(page, ",\"label\":");
+    xtouch_portal_add_json(page, label);
+
+    if (signal != NULL && signal[0] != '\0')
+    {
+        xtouch_portal_add(page, ",\"signal\":");
+        xtouch_portal_add_json(page, signal);
+    }
+
+    if (colour != NULL && colour[0] != '\0')
+    {
+        xtouch_portal_add(page, ",\"colour\":");
+        xtouch_portal_add_json(page, colour);
+    }
+
+    if (from != NULL && from[0] != '\0')
+    {
+        xtouch_portal_add(page, ",\"from\":");
+        xtouch_portal_add_json(page, from);
+    }
+
+    xtouch_portal_add(page, ",\"level\":");
+    xtouch_portal_add_json(page, level);
+
+    if (kind >= 0)
+    {
+        xtouch_portal_add(page, ",\"kind\":");
+        xtouch_portal_addf(page, "%d", kind);
+    }
+
+    xtouch_portal_add(page, "}");
+}
+
+// One slot of the printer.
+//
+// The slot carries the unit and the number of the slot, so the browser can
+// ask for the next level without keeping a list of its own.
+static void xtouch_ams_json_slot(XTouchPortalPage *page, int unit, int slot,
+                                 const char *name, const char *content, const char *colour)
+{
+    char value[16];
+
+    snprintf(value, sizeof(value), "%d:%d", unit, slot);
+
+    xtouch_portal_add(page, "{\"value\":");
+    xtouch_portal_add_json(page, value);
+    xtouch_portal_add(page, ",\"label\":");
+    xtouch_portal_add_json(page, name);
+    xtouch_portal_add(page, ",\"signal\":");
+    xtouch_portal_add_json(page, content);
+
+    if (colour != NULL && colour[0] != '\0')
+    {
+        xtouch_portal_add(page, ",\"colour\":");
+        xtouch_portal_add_json(page, colour);
+    }
+
+    xtouch_portal_add(page, ",\"level\":\"slot\",\"unit\":");
+    xtouch_portal_addf(page, "%d", unit);
+    xtouch_portal_add(page, ",\"slot\":");
+    xtouch_portal_addf(page, "%d", slot);
+    xtouch_portal_add(page, "}");
+}
+
+// The list of the choices of one level, as the browser reads it.
+//
+// The list is written as it is made: the memory of the chip is small, and a
+// list of fifty colours does not fit in a buffer of two kilobytes.
+static void xtouch_ams_json_level_to(bool (*write)(void *context, const char *data, size_t length),
+                                     void *context,
+                                     int unit, int slot, int level, int kind, int profile)
+{
+    XTouchPortalPage page;
+    xtouch_portal_begin_to(&page, write, context);
+
+    bool first = true;
+
+    xtouch_portal_add(&page, "{\"level\":");
+    xtouch_portal_add_json(&page, xtouch_ams_level_name(level));
+    xtouch_portal_add(&page, ",\"unit\":");
+    xtouch_portal_addf(&page, "%d", unit);
+    xtouch_portal_add(&page, ",\"slot\":");
+    xtouch_portal_addf(&page, "%d", slot);
+    xtouch_portal_add(&page, ",\"choices\":[");
+
+    if (level == XTOUCH_AMS_LEVEL_SLOTS)
+    {
+        // The slots of every unit, and the external spool.
+        int unitCount = xtouch_ams_unit_count();
+
+        for (int u = 0; u < unitCount; u++)
+        {
+            for (int s = 0; s < XTOUCH_AMS_MAX_TRAYS; s++)
+            {
+                const XTouchAmsTray *tray = xtouch_ams_tray(u, s);
+
+                char slotName[48];
+                xtouch_ams_slot_name(u, s, slotName, sizeof(slotName));
+
+                char content[64];
+                xtouch_ams_slot_content(tray, content, sizeof(content));
+
+                char swatch[16];
+                xtouch_ams_colour(tray != NULL ? tray->tray_color : "", swatch, sizeof(swatch));
+
+                xtouch_ams_json_sep(&page, &first);
+                xtouch_ams_json_slot(&page, u, s, slotName, content, swatch);
+            }
+        }
+
+        {
+            const XTouchAmsTray *tray = xtouch_ams_tray(XTOUCH_AMS_EXTERNAL_UNIT, 0);
+
+            char content[64];
+            xtouch_ams_slot_content(tray, content, sizeof(content));
+
+            char swatch[16];
+            xtouch_ams_colour(tray != NULL ? tray->tray_color : "", swatch, sizeof(swatch));
+
+            xtouch_ams_json_sep(&page, &first);
+            xtouch_ams_json_slot(&page, XTOUCH_AMS_EXTERNAL_UNIT, 0,
+                                 "The external spool", content, swatch);
+        }
+    }
+    else if (level == XTOUCH_AMS_LEVEL_KIND)
+    {
+        // The kinds of material. The spools of the user come first: they
+        // are the spools that are on the shelf.
+        if (xtouch_materials_count() > 0)
+        {
+            xtouch_ams_json_sep(&page, &first);
+            xtouch_ams_json_choice(&page, "-1", "My spools", NULL, NULL, "own", "own", -1);
+        }
+
+        for (int i = 0; i < xtouch_catalogue_type_count(); i++)
+        {
+            char value[16];
+            snprintf(value, sizeof(value), "%d", i);
+
+            char signal[32];
+            snprintf(signal, sizeof(signal), "%d profiles", xtouch_catalogue_type_profile_count(i));
+
+            xtouch_ams_json_sep(&page, &first);
+            xtouch_ams_json_choice(&page, value, xtouch_catalogue_type_name(i), signal,
+                                    NULL, "catalogue", "kind", -1);
+        }
+    }
+    else if (level == XTOUCH_AMS_LEVEL_PROFILE)
+    {
+        // The profiles of the kind of material.
+        int count = xtouch_catalogue_type_profile_count(kind);
+
+        for (int i = 0; i < count; i++)
+        {
+            int index = xtouch_catalogue_type_profile(kind, i);
+
+            if (index < 0)
+            {
+                continue;
+            }
+
+            char value[16];
+            snprintf(value, sizeof(value), "%d", index);
+
+            char signal[32];
+            snprintf(signal, sizeof(signal), "%d colours", xtouch_catalogue_profile_size(index));
+
+            // The profile carries the kind it belongs to, so the browser can
+            // ask for the colours of it without keeping a list of its own.
+            xtouch_ams_json_sep(&page, &first);
+            xtouch_ams_json_choice(&page, value, xtouch_catalogue_profile_name(index), signal,
+                                    NULL, "catalogue", "profile", kind);
+        }
+    }
+    else if (level == XTOUCH_AMS_LEVEL_OWN)
+    {
+        // The spools of the user.
+        int count = xtouch_materials_count();
+
+        for (int i = 0; i < count; i++)
+        {
+            const XTouchMaterial *material = xtouch_materials_get(i);
+
+            if (material == NULL)
+            {
+                continue;
+            }
+
+            char value[16];
+            snprintf(value, sizeof(value), "%d", i);
+
+            char swatch[16];
+            xtouch_ams_colour(material->color, swatch, sizeof(swatch));
+
+            xtouch_ams_json_sep(&page, &first);
+            xtouch_ams_json_choice(&page, value, material->name, NULL, swatch,
+                                    "store", "filament", -1);
+        }
+    }
+    else
+    {
+        // The colours of the profile.
+        int firstColour = xtouch_catalogue_profile_first(profile);
+        int size = xtouch_catalogue_profile_size(profile);
+
+        for (int i = 0; i < size; i++)
+        {
+            int index = firstColour + i;
+
+            XTouchMaterial material;
+
+            if (!xtouch_catalogue_get(index, &material))
+            {
+                continue;
+            }
+
+            char value[16];
+            snprintf(value, sizeof(value), "%d", index);
+
+            char swatch[16];
+            xtouch_ams_colour(material.color, swatch, sizeof(swatch));
+
+            xtouch_ams_json_sep(&page, &first);
+            xtouch_ams_json_choice(&page, value, xtouch_catalogue_colour_name(index), NULL,
+                                    swatch, "catalogue", "filament", -1);
+        }
+    }
+
+    xtouch_portal_add(&page, "]}");
+}
+
+// The answer of the device when a filament was written, as the browser reads
+// it.
+static void xtouch_ams_json_done_to(bool (*write)(void *context, const char *data, size_t length),
+                                     void *context, bool ok, const char *name)
+{
+    XTouchPortalPage page;
+    xtouch_portal_begin_to(&page, write, context);
+
+    xtouch_portal_add(&page, "{\"ok\":");
+    xtouch_portal_add(&page, ok ? "true" : "false");
+    xtouch_portal_add(&page, ",\"name\":");
+    xtouch_portal_add_json(&page, name != NULL ? name : "");
+    xtouch_portal_add(&page, ",\"error\":");
+    xtouch_portal_add_json(&page, ok ? "" : (name != NULL ? name : "The filament was not written."));
+    xtouch_portal_add(&page, "}");
 }
 
 #endif

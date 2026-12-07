@@ -27,23 +27,19 @@
 
 #include "provision_fields.h"
 
-// The largest page that is built. The page is a few kilobytes; the buffer
-// only has to be big enough for it. The list of the networks around the
-// device and the scripts of the page take a good part of it.
+// The largest page that is built in a buffer.
 //
-// The buffer lives in the heap of the chip and not in the memory of the
-// program: the page is only needed while a device is being set up, and the
-// memory of the program is small.
+// The page of the portal is written to the browser as it is built: the memory
+// of the chip is small, and a page of a few kilobytes does not fit beside the
+// connection of the browser. This buffer is therefore the buffer of the
+// tests, which walk over the page and look at what is in it.
 //
-// The choices of the page are a list and not a closed box, so every choice
-// carries its own mark and its own line. That takes more room than a box
-// with the names in it, and the page has to have room for the worst case:
-// many networks, long names, printers of the account and every field of
-// every source.
+// The list of the networks around the device and the scripts of the page
+// take a good part of it.
 //
 // The page of the wizard is 16 851 bytes in the worst case. The buffer has
 // room to grow, so a field can be added without the page being cut short.
-#define XTOUCH_PORTAL_PAGE_MAX (24 * 1024)
+#define XTOUCH_PORTAL_PAGE_MAX (32 * 1024)
 
 // The list of the printers of the account. It is a part of the page, so it
 // has a room of its own.
@@ -381,6 +377,74 @@ static void xtouch_portal_add_escaped(XTouchPortalPage *page, const char *value)
 // ---------------------------------------------------------------------------
 // the pieces of the page
 
+// Writes a text as a text of JSON.
+//
+// The text of JSON is put in quotes, and the characters that have a meaning
+// of their own are turned into what they mean: a quote, a backslash and the
+// characters that are not there. The names of the filaments and of the
+// networks come from the outside, so they have to be safe to put in a page.
+static void xtouch_portal_add_json(XTouchPortalPage *page, const char *value)
+{
+    if (page == NULL || page->full)
+    {
+        return;
+    }
+
+    xtouch_portal_add(page, "\"");
+
+    for (const char *p = (value != NULL) ? value : ""; *p != '\0'; p++)
+    {
+        unsigned char character = (unsigned char)*p;
+
+        if (character == '"' || character == '\\')
+        {
+            char escaped[3] = {'\\', (char)character, '\0'};
+            xtouch_portal_add(page, escaped);
+        }
+        else if (character < 0x20)
+        {
+            char escaped[8];
+            snprintf(escaped, sizeof(escaped), "\\u%04x", character);
+            xtouch_portal_add(page, escaped);
+        }
+        else
+        {
+            xtouch_portal_add_char(page, (char)character);
+        }
+    }
+
+    xtouch_portal_add(page, "\"");
+}
+
+// The answer of the device with a number of things in it.
+//
+// The browser of the page of the setup asks for an answer it can read as
+// data: the number of the spools that were fetched, for instance.
+static void xtouch_portal_json_count_to(bool (*write)(void *context, const char *data, size_t length),
+                                        void *context, bool ok, int count)
+{
+    XTouchPortalPage page;
+    xtouch_portal_begin_to(&page, write, context);
+
+    xtouch_portal_add(&page, "{\"ok\":");
+    xtouch_portal_add(&page, ok ? "true" : "false");
+    xtouch_portal_add(&page, ",\"count\":");
+    xtouch_portal_addf(&page, "%d", count);
+    xtouch_portal_add(&page, "}");
+}
+
+// The answer of the device when something went wrong.
+static void xtouch_portal_json_error_to(bool (*write)(void *context, const char *data, size_t length),
+                                        void *context, const char *message)
+{
+    XTouchPortalPage page;
+    xtouch_portal_begin_to(&page, write, context);
+
+    xtouch_portal_add(&page, "{\"ok\":false,\"error\":");
+    xtouch_portal_add_json(&page, message != NULL ? message : "Something went wrong.");
+    xtouch_portal_add(&page, "}");
+}
+
 // The head of the page: the title, the look and the way the phone shows it.
 static void xtouch_portal_head(XTouchPortalPage *page, const char *title)
 {
@@ -431,54 +495,97 @@ static void xtouch_portal_head(XTouchPortalPage *page, const char *title)
                       ".note{font-size:14px;color:#6e6e73}\n"
                       "canvas#screen{width:100%;max-width:320px;height:auto;display:block;"
                       "margin:12px 0;background:#000;border-radius:12px;"
-                      "border:1px solid rgba(0,0,0,.12);image-rendering:pixelated}\n"                      "a.again{display:inline-block;font-size:14px;color:#0071e3;"
+                      "border:1px solid rgba(0,0,0,.12);image-rendering:pixelated}\n"
+                      "a.again{display:inline-block;font-size:14px;color:#0071e3;"
                       "text-decoration:none;padding:8px 0}\n"
-                      ".steps{list-style:none;display:flex;gap:6px;padding:0;margin:14px 0}\n"
-                      ".steps li{flex:1;text-align:center;font-size:12px;color:#86868b;"
-                      "border-top:3px solid #d2d2d7;padding-top:6px}\n"
-                      ".steps li.on{color:#0071e3;border-top-color:#0071e3}\n"
+                      // The menu of the sections: every section is a link, so
+                      // the user walks to the one he wants and not through the
+                      // ones before it.
+                      ".menu{display:flex;gap:6px;padding:0;margin:14px 0;overflow-x:auto}\n"
+                      ".menuItem{flex:0 0 auto;padding:9px 14px;font-size:14px;font-weight:600;"
+                      "color:#0071e3;background:#fff;border:1px solid #d2d2d7;"
+                      "border-radius:999px;text-decoration:none;white-space:nowrap}\n"
+                      ".menuItem.on{color:#fff;background:#0071e3;border-color:#0071e3}\n"
+                      // The fields of the source of the status. Only the
+                      // fields of the chosen source are shown.
+                      ".sourceFields{margin:0 0 12px}\n"
+                      // The mark of a colour: a square of its own, so a white
+                      // filament is not a white bar on a white card.
+                      ".swatch{flex:0 0 auto;display:inline-block;width:26px;height:26px;"
+                      "border-radius:8px;border:1px solid rgba(0,0,0,.18);margin-right:10px}\n"
+                      ".colours{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}\n"
+                      ".colours .choice{margin:0;border:1px solid #f0f0f5;border-radius:10px;"
+                      "padding:9px 10px}\n"
                       ".actions{display:flex;gap:10px}\n"
                       ".actions button{width:50%}\n"
+                      "#save{width:100%;margin-top:10px}\n"
                       "</style>\n"
                       "</head>\n"
                       "<body>\n"
                       "<main>\n");
 }
 
-// The ways the wizard shows the steps it is on.
-static void xtouch_portal_steps(XTouchPortalPage *page)
+// The menu of the sections.
+//
+// Every section is a link and not a mark of a wizard, so the user goes to
+// the section he wants without walking through the ones before it.
+//
+// The link of a section carries the name of the section in the address of the
+// browser. The way back of the browser therefore walks from one section to
+// the one before it, instead of leaving the page and starting over.
+//
+// The last entry of the menu is not a section of the setup: the screen of the
+// device has a page of its own, because it is a picture and not a part of
+// the setup.
+static void xtouch_portal_menu(XTouchPortalPage *page)
 {
     xtouch_portal_add(page,
-                      "<ol class=\"steps\">\n"
-                      "<li>Network</li>\n"
-                      "<li>Printer</li>\n"
-                      "<li>Status</li>\n"
-                      "<li>Filament</li>\n"
-                      "<li>Screen</li>\n"
-                      "<li>Updates</li>\n"
-                      "</ol>\n");
+                      "<nav class=\"menu\">\n"
+                      "<a class=\"menuItem\" href=\"#network\">Network</a>\n"
+                      "<a class=\"menuItem\" href=\"#printer\">Printer</a>\n"
+                      "<a class=\"menuItem\" href=\"#status\">Status</a>\n"
+                      "<a class=\"menuItem\" href=\"#filament\">Filament</a>\n"
+                      "<a class=\"menuItem\" href=\"#updates\">Updates</a>\n"
+                      "<a class=\"menuItem\" href=\"/mirror\">Screen</a>\n"
+                      "</nav>\n");
 }
 
-// The buttons that walk through the steps.
+// The buttons that walk through the sections.
 //
-// The buttons do nothing in a browser that does not run scripts: the steps
-// are all there then, and the button that saves is the one that matters.
+// The button that saves is always there: the user does not have to walk to
+// the last section to store what he has typed. The button that saves is the
+// one that matters, and it is the one that is always within reach.
 static void xtouch_portal_actions(XTouchPortalPage *page)
 {
     xtouch_portal_add(page,
                       "<div class=\"actions\">\n"
                       "<button type=\"button\" class=\"secondary\" id=\"back\">Back</button>\n"
                       "<button type=\"button\" id=\"next\">Next</button>\n"
-                      "<button type=\"submit\" id=\"save\">Save and restart</button>\n"
-                      "</div>\n");
+                      "</div>\n"
+                      "<button type=\"submit\" id=\"save\">Save and restart</button>\n");
 }
 
 // A field of the form.
+//
+// The field may belong to one source of the status and to no other. The
+// script of the page then shows only the fields of the source that is
+// chosen, so the page says what the device needs and not what it could use.
 static void xtouch_portal_field(XTouchPortalPage *page, const char *label,
                                 const char *id, const char *name, const char *value,
-                                const char *type, const char *hint)
+                                const char *type, const char *hint, const char *forSource)
 {
-    xtouch_portal_addf(page, "<label>%s<input id=\"%s\" name=\"%s\" type=\"%s\" value=\"",
+    if (forSource != NULL && forSource[0] != '\0')
+    {
+        xtouch_portal_add(page, "<label data-for=\"");
+        xtouch_portal_add_escaped(page, forSource);
+        xtouch_portal_add(page, "\">");
+    }
+    else
+    {
+        xtouch_portal_add(page, "<label>");
+    }
+
+    xtouch_portal_addf(page, "%s<input id=\"%s\" name=\"%s\" type=\"%s\" value=\"",
                        label, id, name, type);
     xtouch_portal_add_escaped(page, value);
     xtouch_portal_add(page, "\" autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\">");
@@ -548,6 +655,24 @@ static void xtouch_portal_networks(XTouchPortalPage *page,
     xtouch_portal_add(page, "<p><a class=\"again\" href=\"/scan\">Look for the networks around the device</a></p>\n");
 }
 
+// A note that belongs to the sources of the status that are given.
+//
+// The text of the note is put on the page as it is: it is written by the
+// firmware and not by the user.
+static void xtouch_portal_source_note(XTouchPortalPage *page, const char *forSource, const char *text)
+{
+    if (page == NULL || text == NULL)
+    {
+        return;
+    }
+
+    xtouch_portal_add(page, "<p class=\"note\" data-for=\"");
+    xtouch_portal_add_escaped(page, forSource);
+    xtouch_portal_add(page, "\">");
+    xtouch_portal_add(page, text);
+    xtouch_portal_add(page, "</p>\n");
+}
+
 // The printers of the account of the user.
 static void xtouch_portal_printers(XTouchPortalPage *page,
                                    const XTouchPortalPrinter *printers, int printerCount,
@@ -556,12 +681,17 @@ static void xtouch_portal_printers(XTouchPortalPage *page,
     if (printers == NULL || printerCount <= 0)
     {
         xtouch_portal_add(page,
-                          "<p class=\"note\">No printer of the account was found yet. The device asks "
+                          "<p class=\"note\" data-for=\"");
+        xtouch_portal_add(page, XTOUCH_SOURCE_BAMBU_CLOUD);
+        xtouch_portal_add(page,
+                          "\">No printer of the account was found yet. The device asks "
                           "the cloud for the printers of the account when it starts.</p>\n");
         return;
     }
 
-    xtouch_portal_add(page, "<div class=\"field\">\n"
+    xtouch_portal_add(page, "<div class=\"field\" data-for=\"");
+    xtouch_portal_add(page, XTOUCH_SOURCE_BAMBU_CLOUD);
+    xtouch_portal_add(page, "\">\n"
                             "<span class=\"caption\">The printer of the account</span>\n"
                             "<div class=\"choices\">\n");
 
@@ -590,11 +720,17 @@ static void xtouch_portal_printers(XTouchPortalPage *page,
 
     xtouch_portal_add(page, "</div>\n</div>\n");
     xtouch_portal_add(page,
-                      "<p class=\"note\">The device watches this printer. The filaments of the account "
+                      "<p class=\"note\" data-for=\"");
+    xtouch_portal_add(page, XTOUCH_SOURCE_BAMBU_CLOUD);
+    xtouch_portal_add(page,
+                      "\">The device watches this printer. The filaments of the account "
                       "are offered in the material picker of the device.</p>\n");
 }
 
 // The way out of the cloud: the user forgets the printer of the account.
+//
+// The button is a part of the form of the setup, but it goes to the page
+// that forgets the printer: the form of the setup is not sent there.
 static void xtouch_portal_unlink(XTouchPortalPage *page, const char *pairedId,
                                  const XTouchPortalPrinter *printers, int printerCount)
 {
@@ -614,192 +750,257 @@ static void xtouch_portal_unlink(XTouchPortalPage *page, const char *pairedId,
         }
     }
 
-    xtouch_portal_add(page,
-                      "<div class=\"card\">\n"
-                      "<h2>The printer of the account</h2>\n"
-                      "<p class=\"note\">The device watches <b>");
+    xtouch_portal_add(page, "<div class=\"field\" data-for=\"");
+    xtouch_portal_add(page, XTOUCH_SOURCE_BAMBU_CLOUD);
+    xtouch_portal_add(page, "\">\n");
+    xtouch_portal_add(page, "<p class=\"note\">The device watches <b>");
     xtouch_portal_add_escaped(page, name);
     xtouch_portal_add(page,
                       "</b>. Forget it when the printer is not wanted any more; the device goes back "
                       "to the printer on the network.</p>\n"
-                      "<form method=\"POST\" action=\"/unpair\">\n"
-                      "<button type=\"submit\" class=\"secondary\">Forget the printer</button>\n"
-                      "</form>\n"
+                      "<button type=\"submit\" formaction=\"/unpair\" class=\"secondary\">Forget the "
+                      "printer</button>\n"
                       "</div>\n");
 }
 
 // The scripts of the page.
 //
-// The page is a wizard, the list of the networks can be searched and the
-// printer can be read from a picture. The reader of the pictures is the one
-// thing that comes from outside, and it is only fetched when the user asks
-// for it: the phone may have no internet while it is on the network of the
-// device.
+// The page is a set of sections that the user walks in and out of, the list
+// of the networks can be searched and the printer can be read from a
+// picture. The reader of the pictures is the one thing that comes from
+// outside, and it is only fetched when the user asks for it: the phone may
+// have no internet while it is on the network of the device.
 static void xtouch_portal_scripts(XTouchPortalPage *page)
 {
     xtouch_portal_add(page,
                       "<script>\n"
                       "(function(){\n"
-                      // The wizard: one step at a time.
-                      "var steps=document.querySelectorAll('.step');\n"
-                      "var marks=document.querySelectorAll('.steps li');\n"
+                      // The sections of the page.
+                      //
+                      // Every section is a link in the menu, and the address
+                      // of the browser says which one is open. The way back of
+                      // the browser therefore walks from one section to the
+                      // one before it, instead of leaving the page and
+                      // starting the walk over.
+                      "var sections=document.querySelectorAll('.step');\n"
+                      "var items=document.querySelectorAll('.menuItem');\n"
                       "var next=document.getElementById('next');\n"
                       "var back=document.getElementById('back');\n"
                       "var save=document.getElementById('save');\n"
-                      "var here=0;\n"
-                      "if(!steps.length||!next||!back||!save){return;}\n"
-                      // The step of the page is in the address of the browser.\n"
-                      //
-                      // The address says which step is open, so the user can\n"
-                      // come back to the step they were on — and the phone can\n"
-                      // be sent straight to the step with the screen of the\n"
-                      // device.\n"
+                      "if(!sections.length){return;}\n"
                       "function wanted(){\n"
                       "var hash=(location.hash||'').replace('#','');\n"
-                      "if(!hash){return 0;}\n"
-                      "for(var q=0;q<steps.length;q++){\n"
-                      "if(steps[q].id===hash){return q;}\n"
+                      "if(hash){\n"
+                      "for(var q=0;q<sections.length;q++){\n"
+                      "if(sections[q].id===hash){return hash;}\n"
                       "}\n"
-                      "var n=parseInt(hash,10);\n"
-                      "if(!isNaN(n)&&n>=0&&n<steps.length){return n;}\n"
+                      "}\n"
+                      "return sections[0].id;\n"
+                      "}\n"
+                      "function indexOf(id){\n"
+                      "for(var q=0;q<sections.length;q++){\n"
+                      "if(sections[q].id===id){return q;}\n"
+                      "}\n"
                       "return 0;\n"
                       "}\n"
-                      "function show(i){\n"
-                      "if(i<0){i=0;}\n"
-                      "if(i>=steps.length){i=steps.length-1;}\n"
-                      "here=i;\n"
-                      "for(var k=0;k<steps.length;k++){\n"
-                      "steps[k].style.display=(k===i)?'':'none';\n"
+                      "function show(id){\n"
+                      "var index=indexOf(id);\n"
+                      "for(var k=0;k<sections.length;k++){\n"
+                      "sections[k].style.display=(k===index)?'':'none';\n"
                       "}\n"
-                      "for(var m=0;m<marks.length;m++){\n"
-                      "marks[m].className=(m<=i)?'on':'';\n"
+                      "for(var m=0;m<items.length;m++){\n"
+                      "var link=items[m].getAttribute('href')||'';\n"
+                      "items[m].className=(link==='#'+sections[index].id)?'menuItem on':'menuItem';\n"
                       "}\n"
-                      "back.style.display=(i===0)?'none':'';\n"
-                      "next.style.display=(i===steps.length-1)?'none':'';\n"
-                      "save.style.display=(i===steps.length-1)?'':'none';\n"
+                      // The button that saves is always there: the user does
+                      // not have to walk to the last section to store what he
+                      // has typed.
+                      "if(back){back.style.display=(index===0)?'none':'';}\n"
+                      "if(next){next.style.display=(index===sections.length-1)?'none':'';}\n"
+                      "if(save){save.style.display='';}\n"
                       "window.scrollTo(0,0);\n"
-                      // The address follows the step, so the page may be given\n"
-                      // to somebody with the step it is on.\n"
-                      "try{history.replaceState(null,'','#'+(steps[i].id||i));}catch(e){}\n"
-                      // The screen of the device is only watched while its
-                      // step is on.
-                      "if(canvas){\n"
-                      "var on=(steps[i]&&steps[i].id==='screenStep');\n"
-                      "if(on){watch();}else{unwatch();}\n"
+                      // The list of the slots is asked for when the section of
+                      // the filament is opened, and not before: the device
+                      // has no reason to work for a section nobody looks at.
+                      // The list is asked for again when the user comes back
+                      // to the section, because the slots of the printer may
+                      // have changed in the meantime.
+                      "if(sections[index].id==='filament'){filamentSlotsLoad();}\n"
+                      "else{filamentAsked=false;}\n"
+                      "return index;\n"
                       "}\n"
-                      "}\n"
-                      "next.onclick=function(){show(here+1);};\n"
-                      "back.onclick=function(){show(here-1);};\n"
-                      // The screen of the device.
+                      "window.addEventListener('hashchange',function(){show(wanted());});\n"
+                      "if(next){next.onclick=function(){\n"
+                      "var i=indexOf(wanted())+1;\n"
+                      "if(i<sections.length){location.hash=sections[i].id;}\n"
+                      "};}\n"
+                      "if(back){back.onclick=function(){\n"
+                      "var i=indexOf(wanted())-1;\n"
+                      "if(i>=0){location.hash=sections[i].id;}\n"
+                      "};}\n"
+                      // The source of the status.
                       //
-                      // The device sends the pieces of its screen as it draws
-                      // them. Every piece says where it is on the screen and
-                      // holds the colours of its pixels, and the browser puts
-                      // the pieces together in a canvas of the size of the
-                      // screen. The stream is only opened when the step with
-                      // the screen is shown, and it is closed again when the
-                      // user walks away from it, so the portal is free for
-                      // the rest of the setup.
-                      "var canvas=document.getElementById('screen');\n"
-                      "var painting=canvas&&canvas.getContext?canvas.getContext('2d'):null;\n"
-                      "var stream=null;\n"
-                      // The head of a piece: the kind of the message, the place
-                      // of the piece on the screen, its size and the flags that
-                      // say how the colours of the piece are carried.
-                      "var head=new Uint8Array(12),headLen=0,state=0;\n"
-                      "var pixels=null,pixelLen=0,tileX=0,tileY=0,tileW=0,tileH=0,tileRuns=false;\n"
-                      "function put(){\n"
-                      "if(!painting||!pixels){return;}\n"
-                      "var image=painting.createImageData(tileW,tileH);\n"
-                      "var total=tileW*tileH;\n"
-                      "if(tileRuns){\n"
-                      // The colours come in runs: the length of the run and its
-                      // colour. The screen of the device is mostly flat, so
-                      // this is a lot shorter than the colours themselves.
-                      "var at=0,out=0;\n"
-                      "while(at+3<=pixels.length&&out<total){\n"
-                      "var run=pixels[at];at++;\n"
-                      "var c=pixels[at]|(pixels[at+1]<<8);at+=2;\n"
-                      "var r=((c>>11)&31)<<3,g=((c>>5)&63)<<2,b=(c&31)<<3;\n"
-                      "for(var i=0;i<run&&out<total;i++,out++){\n"
-                      "image.data[out*4]=r;image.data[out*4+1]=g;image.data[out*4+2]=b;image.data[out*4+3]=255;\n"
+                      // Only the fields of the source that is chosen are
+                      // shown: a page with the fields of every source at
+                      // once is a page that says nothing about what the
+                      // device needs.
+                      "var sourceInputs=document.querySelectorAll('input[name=\"dataSource\"]');\n"
+                      "var tagged=document.querySelectorAll('[data-for]');\n"
+                      "function sourceName(){\n"
+                      "for(var i=0;i<sourceInputs.length;i++){\n"
+                      "if(sourceInputs[i].checked){return sourceInputs[i].value;}\n"
+                      "}\n"
+                      "return 'printer';\n"
+                      "}\n"
+                      "function showSource(){\n"
+                      "var chosen=sourceName();\n"
+                      "for(var i=0;i<tagged.length;i++){\n"
+                      "var list=(tagged[i].getAttribute('data-for')||'').split(' ');\n"
+                      "tagged[i].style.display=(list.indexOf(chosen)>=0)?'':'none';\n"
                       "}\n"
                       "}\n"
-                      "}else{\n"
-                      "var words=new Uint16Array(pixels.buffer,0,pixels.length>>1);\n"
-                      "for(var i=0;i<words.length;i++){\n"
-                      "var c=words[i];\n"
-                      "image.data[i*4]=((c>>11)&31)<<3;\n"
-                      "image.data[i*4+1]=((c>>5)&63)<<2;\n"
-                      "image.data[i*4+2]=(c&31)<<3;\n"
-                      "image.data[i*4+3]=255;\n"
+                      "for(var i=0;i<sourceInputs.length;i++){\n"
+                      "sourceInputs[i].onchange=showSource;\n"
+                      "}\n"
+                      "showSource();\n"
+                      // The filament of the slots.
+                      //
+                      // The device has the list of the slots and the
+                      // catalogue of the materials. The browser asks for one
+                      // level at a time: the slots, then the kinds of
+                      // material, then the profiles of the kind and then the
+                      // colours of the profile. The page of the device stays
+                      // small, and the choice is made in the page the user is
+                      // already in.
+                      "var filamentSlots=document.getElementById('filamentSlots');\n"
+                      "var filamentChoices=document.getElementById('filamentChoices');\n"
+                      "var filamentNote=document.getElementById('filamentNote');\n"
+                      "var filamentUnit=-1,filamentSlot=-1,filamentAsked=false;\n"
+                      "function filamentSay(text){if(filamentNote){filamentNote.textContent=text;}}\n"
+                      // The name of a list of choices, in the words of the user.
+                      "function filamentName(list){\n"
+                      "if(!list||!list.length){return 'choices';}\n"
+                      "var level=list[0].level;\n"
+                      "if(level==='slot'){return 'slots';}\n"
+                      "if(level==='kind'){return 'kinds of material';}\n"
+                      "if(level==='own'){return 'spools of your own';}\n"
+                      "if(level==='profile'){return 'profiles';}\n"
+                      "if(level==='filament'){return 'colours';}\n"
+                      "return 'choices';\n"
+                      "}\n"
+                      // The names of the filaments come from the outside, so
+                      // they are put in the page as text and not as marks.
+                      "function esc(text){return String(text).replace(/&/g,'&amp;').replace(/</g,'&lt;')"
+                      ".replace(/>/g,'&gt;').replace(/\"/g,'&quot;');}\n"
+                      "function filamentDraw(list,box){\n"
+                      "if(!box||!list){return;}\n"
+                      "var html='';\n"
+                      "for(var i=0;i<list.length;i++){\n"
+                      "var c=list[i];\n"
+                      "var mark=c.colour?'<span class=\"swatch\" style=\"background:'+esc(c.colour)+'\"></span>':'';\n"
+                      "var signal=c.signal?'<span class=\"signal\">'+esc(c.signal)+'</span>':'';\n"
+                      "html+='<label class=\"choice\"><input type=\"radio\" name=\"filamentPick\">'+mark+"
+                      "'<span>'+esc(c.label)+'</span>'+signal+'</label>';\n"
+                      "}\n"
+                      "box.innerHTML=html;\n"
+                      // The note says what came back, so the user is not left
+                      // looking at a note that says the device is still being
+                      // asked.
+                      "filamentSay(list.length+' '+filamentName(list)+' - choose one.');\n"
+                      "var rows=box.querySelectorAll('.choice');\n"
+                      "for(var r=0;r<rows.length;r++){\n"
+                      "(function(row,choice){\n"
+                      "row.onclick=function(){row.querySelector('input').checked=true;filamentChosen(choice);};\n"
+                      "})(rows[r],list[r]);\n"
                       "}\n"
                       "}\n"
-                      "painting.putImageData(image,tileX,tileY);\n"
-                      "}\n"
-                      "function read(reader){\n"
-                      "return reader.read().then(function(part){\n"
-                      "if(part.done){return;}\n"
-                      "var chunk=new Uint8Array(part.value);\n"
-                      "var at=0;\n"
-                      "while(at<chunk.length){\n"
-                      "if(state===0){\n"
-                      "var take=Math.min(12-headLen,chunk.length-at);\n"
-                      "head.set(chunk.subarray(at,at+take),headLen);\n"
-                      "headLen+=take;at+=take;\n"
-                      "if(headLen<12){break;}\n"
-                      "var kind=head[0];\n"
-                      "tileX=head[2]|(head[3]<<8);tileY=head[4]|(head[5]<<8);\n"
-                      "tileW=head[6]|(head[7]<<8);tileH=head[8]|(head[9]<<8);\n"
-                      "var payload=head[10]|(head[11]<<8);\n"
-                      "tileRuns=(head[1]&1)!==0;\n"
-                      "headLen=0;\n"
-                      // The browser empties its canvas: the device is going to
-                      // draw the whole screen again.
-                      "if(kind===1){if(painting){painting.clearRect(0,0,320,240);}continue;}\n"
-                      // The device says that it is still there.
-                      "if(kind!==2){continue;}\n"
-                      "if(tileW<1||tileH<1){continue;}\n"
-                      "pixels=new Uint8Array(payload);pixelLen=0;\n"
-                      "state=1;\n"
-                      "continue;\n"
-                      "}\n"
-                      "var take=Math.min(pixels.length-pixelLen,chunk.length-at);\n"
-                      "pixels.set(chunk.subarray(at,at+take),pixelLen);\n"
-                      "pixelLen+=take;at+=take;\n"
-                      "if(pixelLen===pixels.length){put();pixels=null;state=0;}\n"
-                      "}\n"
-                      "return read(reader);\n"
-                      "});\n"
-                      "}\n"
-                      "function watch(){\n"
-                      "if(stream||!painting){return;}\n"
-                      "var holder=new AbortController();\n"
-                      "stream=holder;\n"
-                      "fetch('/screen',{signal:holder.signal,cache:'no-store'}).then(function(r){\n"
-                      "return r.body.getReader();\n"
-                      "}).then(read).catch(function(){\n"
-                      "}).then(function(){\n"
-                      "stream=null;\n"
-                      "again();\n"
+                      "function filamentAsk(url,then){\n"
+                      "filamentSay('The device is being asked...');\n"
+                      "fetch(url,{cache:'no-store'}).then(function(answer){\n"
+                      "return answer.text();\n"
+                      "}).then(function(text){\n"
+                      "var data=null;\n"
+                      "try{data=JSON.parse(text);}catch(e){data=null;}\n"
+                      "if(!data){filamentSay('The device did not answer.');return;}\n"
+                      "then(data);\n"
                       "}).catch(function(){\n"
+                      "filamentSay('The device could not be reached.');\n"
                       "});\n"
                       "}\n"
-                      // The stream ends when the device closes it or when the
-                      // browser goes away. When the step with the screen is
-                      // still the one that is shown, the stream is opened
-                      // again: the picture of the device stays alive.
-                      "function again(){\n"
-                      "var step=document.getElementById('screenStep');\n"
-                      "if(!stream&&step&&step.style.display!=='none'){\n"
-                      "setTimeout(function(){if(!stream){watch();}},2000);\n"
+                      "function filamentChosen(choice){\n"
+                      "if(choice.level==='slot'){\n"
+                      "filamentUnit=choice.unit;\n"
+                      "filamentSlot=choice.slot;\n"
+                      "filamentAsk('/ams/list?unit='+filamentUnit+'&slot='+filamentSlot,function(data){\n"
+                      "filamentDraw(data.choices,filamentChoices);\n"
+                      "});\n"
+                      "return;\n"
                       "}\n"
+                      "if(choice.level==='kind'){\n"
+                      "filamentAsk('/ams/list?unit='+filamentUnit+'&slot='+filamentSlot+'&kind='+encodeURIComponent(choice.value),function(data){\n"
+                      "filamentDraw(data.choices,filamentChoices);\n"
+                      "});\n"
+                      "return;\n"
                       "}\n"
-                      "function unwatch(){\n"
-                      "if(!stream){return;}\n"
-                      "var holder=stream;\n"
-                      "stream=null;\n"
-                      "try{holder.abort();}catch(e){}\n"
+                      // The spools of the user: they are the spools that are
+                      // on the shelf, and they come from BambuBuddy.
+                      "if(choice.level==='own'){\n"
+                      "filamentAsk('/ams/list?unit='+filamentUnit+'&slot='+filamentSlot+'&own=1',function(data){\n"
+                      "filamentDraw(data.choices,filamentChoices);\n"
+                      "});\n"
+                      "return;\n"
+                      "}\n"
+                      "if(choice.level==='profile'){\n"
+                      "filamentAsk('/ams/list?unit='+filamentUnit+'&slot='+filamentSlot+'&kind='+encodeURIComponent(choice.kind)+'&profile='+encodeURIComponent(choice.value),function(data){\n"
+                      "filamentDraw(data.choices,filamentChoices);\n"
+                      "});\n"
+                      "return;\n"
+                      "}\n"
+                      // A filament is chosen: it goes to the printer.
+                      "var body='unit='+filamentUnit+'&slot='+filamentSlot+'&filament='+encodeURIComponent(choice.value)+'&from='+encodeURIComponent(choice.from||'catalogue')+'&action=apply&format=json';\n"
+                      "filamentSay('The filament is written to the printer...');\n"
+                      "fetch('/ams',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body}).then(function(answer){\n"
+                      "return answer.text();\n"
+                      "}).then(function(text){\n"
+                      "var data=null;\n"
+                      "try{data=JSON.parse(text);}catch(e){data=null;}\n"
+                      "if(data&&data.ok){filamentSay('The filament is in the slot.');}\n"
+                      "else{filamentSay('The filament was not written.');}\n"
+                      "}).catch(function(){\n"
+                      "filamentSay('The device could not be reached.');\n"
+                      "});\n"
+                      "}\n"
+                      "function filamentSlotsLoad(){\n"
+                      "if(filamentAsked||!filamentSlots){return;}\n"
+                      "filamentAsked=true;\n"
+                      "filamentAsk('/ams/list',function(data){\n"
+                      "filamentDraw(data.choices,filamentSlots);\n"
+                      "});\n"
+                      "}\n"
+                      // The spools of the user.
+                      //
+                      // The address and the key of BambuBuddy are the source
+                      // of the spools of the user, so they are fetched from
+                      // there without waiting for the setup to be stored.
+                      "var refresh=document.getElementById('refreshMaterials');\n"
+                      "var materialsNote=document.getElementById('materialsNote');\n"
+                      "if(refresh&&materialsNote){\n"
+                      "refresh.onclick=function(){\n"
+                      "var address=document.getElementById('bambuddyUrl');\n"
+                      "var key=document.getElementById('bambuddyKey');\n"
+                      "var body='bambuddyUrl='+encodeURIComponent(address?address.value:'')+'&bambuddyKey='+encodeURIComponent(key?key.value:'');\n"
+                      "materialsNote.textContent='The device is asking BambuBuddy...';\n"
+                      "fetch('/materials',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body}).then(function(answer){\n"
+                      "return answer.text();\n"
+                      "}).then(function(text){\n"
+                      "var data=null;\n"
+                      "try{data=JSON.parse(text);}catch(e){data=null;}\n"
+                      "if(data&&data.ok){materialsNote.textContent=data.count+' spools were added.';}\n"
+                      "else{materialsNote.textContent=(data&&data.error)?data.error:'The spools could not be fetched.';}\n"
+                      "}).catch(function(){\n"
+                      "materialsNote.textContent='The device could not be reached.';\n"
+                      "});\n"
+                      "};\n"
                       "}\n"
                       "show(wanted());\n"
                       // The search in the list of the networks.
@@ -878,6 +1079,185 @@ static void xtouch_portal_scripts(XTouchPortalPage *page)
                       "</html>\n");
 }
 
+// The script that draws the screen of the device.
+//
+// The device sends the pieces of its screen as it draws them. Every piece
+// says where it is on the screen and holds the colours of its pixels, and
+// the browser puts the pieces together in a canvas of the size of the screen
+// of the device.
+//
+// The script is on a page of its own: the screen of the device is not a part
+// of the setup, and the page of the setup stays small without it.
+static void xtouch_portal_mirror_script(XTouchPortalPage *page)
+{
+    xtouch_portal_add(page,
+                      "<script>\n"
+                      "(function(){\n"
+                      "var canvas=document.getElementById('screen');\n"
+                      "var painting=canvas&&canvas.getContext?canvas.getContext('2d'):null;\n"
+                      "if(!painting){return;}\n"
+                      "var stream=null;\n"
+                      // The head of a piece: the kind of the message, the place
+                      // of the piece on the screen, its size and the flags that
+                      // say how the colours of the piece are carried.
+                      "var head=new Uint8Array(12),headLen=0,state=0;\n"
+                      "var pixels=null,pixelLen=0,tileX=0,tileY=0,tileW=0,tileH=0,tileRuns=false;\n"
+                      "function put(){\n"
+                      "if(!pixels){return;}\n"
+                      "var image=painting.createImageData(tileW,tileH);\n"
+                      "var total=tileW*tileH;\n"
+                      "if(tileRuns){\n"
+                      // The colours come in runs: the length of the run and its
+                      // colour. The screen of the device is mostly flat, so
+                      // this is a lot shorter than the colours themselves.
+                      "var at=0,out=0;\n"
+                      "while(at+3<=pixels.length&&out<total){\n"
+                      "var run=pixels[at];at++;\n"
+                      "var c=pixels[at]|(pixels[at+1]<<8);at+=2;\n"
+                      "var r=((c>>11)&31)<<3,g=((c>>5)&63)<<2,b=(c&31)<<3;\n"
+                      "for(var i=0;i<run&&out<total;i++,out++){\n"
+                      "image.data[out*4]=r;image.data[out*4+1]=g;image.data[out*4+2]=b;image.data[out*4+3]=255;\n"
+                      "}\n"
+                      "}\n"
+                      "}else{\n"
+                      "var words=new Uint16Array(pixels.buffer,0,pixels.length>>1);\n"
+                      "for(var i=0;i<words.length;i++){\n"
+                      "var c=words[i];\n"
+                      "image.data[i*4]=((c>>11)&31)<<3;\n"
+                      "image.data[i*4+1]=((c>>5)&63)<<2;\n"
+                      "image.data[i*4+2]=(c&31)<<3;\n"
+                      "image.data[i*4+3]=255;\n"
+                      "}\n"
+                      "}\n"
+                      "painting.putImageData(image,tileX,tileY);\n"
+                      "}\n"
+                      "function read(reader){\n"
+                      "return reader.read().then(function(part){\n"
+                      "if(part.done){return;}\n"
+                      "var chunk=new Uint8Array(part.value);\n"
+                      "var at=0;\n"
+                      "while(at<chunk.length){\n"
+                      "if(state===0){\n"
+                      "var take=Math.min(12-headLen,chunk.length-at);\n"
+                      "head.set(chunk.subarray(at,at+take),headLen);\n"
+                      "headLen+=take;at+=take;\n"
+                      "if(headLen<12){break;}\n"
+                      "var kind=head[0];\n"
+                      "tileX=head[2]|(head[3]<<8);tileY=head[4]|(head[5]<<8);\n"
+                      "tileW=head[6]|(head[7]<<8);tileH=head[8]|(head[9]<<8);\n"
+                      "var payload=head[10]|(head[11]<<8);\n"
+                      "tileRuns=(head[1]&1)!==0;\n"
+                      "headLen=0;\n"
+                      // The browser empties its canvas: the device is going to
+                      // draw the whole screen again.
+                      "if(kind===1){painting.clearRect(0,0,320,240);continue;}\n"
+                      // The device says that it is still there.
+                      "if(kind!==2){continue;}\n"
+                      "if(tileW<1||tileH<1){continue;}\n"
+                      "pixels=new Uint8Array(payload);pixelLen=0;\n"
+                      "state=1;\n"
+                      "continue;\n"
+                      "}\n"
+                      "var take=Math.min(pixels.length-pixelLen,chunk.length-at);\n"
+                      "pixels.set(chunk.subarray(at,at+take),pixelLen);\n"
+                      "pixelLen+=take;at+=take;\n"
+                      "if(pixelLen===pixels.length){put();pixels=null;state=0;}\n"
+                      "}\n"
+                      "return read(reader);\n"
+                      "});\n"
+                      "}\n"
+                      "function watch(){\n"
+                      "if(stream||!painting){return;}\n"
+                      "var holder=new AbortController();\n"
+                      "stream=holder;\n"
+                      "fetch('/screen',{signal:holder.signal,cache:'no-store'}).then(function(r){\n"
+                      "return r.body.getReader();\n"
+                      "}).then(read).catch(function(){\n"
+                      "}).then(function(){\n"
+                      "stream=null;\n"
+                      "again();\n"
+                      "}).catch(function(){\n"
+                      "});\n"
+                      "}\n"
+                      // The stream ends when the device closes it or when the
+                      // browser goes away. When the page is still there, the
+                      // stream is opened again: the picture of the device stays
+                      // alive.
+                      "function again(){\n"
+                      "if(!stream){setTimeout(function(){if(!stream){watch();}},2000);}\n"
+                      "}\n"
+                      "watch();\n"
+                      "})();\n"
+                      "</script>\n");
+}
+
+// The page that shows the screen of the device.
+//
+// The device draws its screen in pieces. Every piece is sent to the browser
+// as it is drawn, and the browser puts the pieces together, so the phone
+// shows what the device shows, in the size of the screen of the device.
+//
+// The page has a canvas of the size of the screen of the device and little
+// else: the picture is the whole point of the page.
+static size_t xtouch_portal_mirror_into(XTouchPortalPage *page, const char *deviceName)
+{
+    xtouch_portal_head(page, "xTouch screen");
+
+    xtouch_portal_add(page, "<h1>The screen of the device</h1>\n");
+    xtouch_portal_add(page, "<p class=\"note\">Device ");
+    xtouch_portal_add_escaped(page, deviceName);
+    xtouch_portal_add(page, "</p>\n");
+    xtouch_portal_add(page, "<canvas id=\"screen\" width=\"320\" height=\"240\"></canvas>\n");
+    xtouch_portal_add(page,
+                      "<p class=\"note\">This is a picture of the screen: the page cannot touch the "
+                      "device. The light of the chamber is in the settings of the device.</p>\n"
+                      "<p class=\"note\">The portal serves one visitor at a time, so the page of the "
+                      "setup waits while the screen is watched. The screen of the device keeps working "
+                      "all the time.</p>\n"
+                      "<p><a class=\"again\" href=\"/\">Back to the setup</a></p>\n");
+
+    xtouch_portal_mirror_script(page);
+
+    xtouch_portal_add(page, "</main>\n</body>\n</html>\n");
+
+    return page->len;
+}
+
+// The page of the screen of the device, built in a buffer.
+static size_t xtouch_portal_mirror_page(char *out, size_t outLen, const char *deviceName)
+{
+    if (out == NULL || outLen == 0)
+    {
+        return 0;
+    }
+
+    XTouchPortalPage page;
+    xtouch_portal_begin(&page, out, outLen);
+
+    size_t length = xtouch_portal_mirror_into(&page, deviceName);
+
+    if (page.full)
+    {
+        out[0] = '\0';
+        return 0;
+    }
+
+    return length;
+}
+
+// The page of the screen of the device, written to the browser as it is built.
+static bool xtouch_portal_mirror_page_to(bool (*write)(void *context, const char *data, size_t length),
+                                         void *context,
+                                         const char *deviceName)
+{
+    XTouchPortalPage page;
+    xtouch_portal_begin_to(&page, write, context);
+
+    xtouch_portal_mirror_into(&page, deviceName);
+
+    return !page.full;
+}
+
 // ---------------------------------------------------------------------------
 // the page
 
@@ -948,28 +1328,33 @@ static size_t xtouch_portal_page_into(XTouchPortalPage *page,
                           "</div>\n");
     }
 
-    xtouch_portal_steps(page);
+    // The menu of the sections.
+    //
+    // Every section is a link, so the user goes to the section he wants
+    // without walking through the ones before it, and the way back of the
+    // browser walks from one section to the one before it.
+    xtouch_portal_menu(page);
 
     xtouch_portal_add(page, "<form method=\"POST\" action=\"/save\">\n");
 
-    // The first step: the network of the device.
-    xtouch_portal_add(page, "<div class=\"card step\">\n<h2>1. The network of the device</h2>\n");
+    // The network of the device.
+    xtouch_portal_add(page, "<section class=\"card step\" id=\"network\">\n<h2>The network of the device</h2>\n");
     xtouch_portal_ssid_field(page, fields.ssid);
     xtouch_portal_networks(page, networks, networkCount);
     xtouch_portal_field(page, "Network password", "pwd", XTOUCH_FORM_PASSWORD, "",
-                        "password", "Leave it empty to keep the password the device knows.");
-    xtouch_portal_add(page, "</div>\n");
+                        "password", "Leave it empty to keep the password the device knows.", NULL);
+    xtouch_portal_add(page, "</section>\n");
 
-    // The second step: the printer.
-    xtouch_portal_add(page, "<div class=\"card step\">\n<h2>2. The printer</h2>\n");
+    // The printer.
+    xtouch_portal_add(page, "<section class=\"card step\" id=\"printer\">\n<h2>The printer</h2>\n");
     xtouch_portal_field(page, "Address of the printer", "host", XTOUCH_FORM_HOST, fields.host,
-                        "text", "The address of the printer on the network of the user.");
+                        "text", "The address of the printer on the network of the user.", NULL);
     xtouch_portal_field(page, "Access code", "accessCode", XTOUCH_FORM_ACCESS_CODE, fields.accessCode,
-                        "text", "The eight characters on the back of the printer.");
+                        "text", "The eight characters on the back of the printer.", NULL);
     xtouch_portal_field(page, "Serial number", "serial", XTOUCH_FORM_SERIAL, fields.serial,
-                        "text", "On the label of the printer.");
+                        "text", "On the label of the printer.", NULL);
     xtouch_portal_field(page, "Model", "model", XTOUCH_FORM_MODEL, fields.model,
-                        "text", "For instance P1P.");
+                        "text", "For instance P1P.", NULL);
 
     // The reader of the pictures.
     xtouch_portal_add(page,
@@ -981,10 +1366,10 @@ static size_t xtouch_portal_page_into(XTouchPortalPage *page,
                       "<input type=\"file\" id=\"photo\" accept=\"image/*\" capture=\"environment\">\n"
                       "<button type=\"button\" class=\"secondary\" id=\"readPhoto\">Read the picture</button>\n"
                       "<p class=\"note\" id=\"photoResult\"></p>\n");
-    xtouch_portal_add(page, "</div>\n");
+    xtouch_portal_add(page, "</section>\n");
 
-    // The third step: where the status comes from.
-    xtouch_portal_add(page, "<div class=\"card step\">\n<h2>3. Where the status comes from</h2>\n");
+    // Where the status comes from.
+    xtouch_portal_add(page, "<section class=\"card step\" id=\"status\">\n<h2>Where the status comes from</h2>\n");
 
     xtouch_portal_add(page, "<div class=\"field\">\n"
                               "<span class=\"caption\">Source of the status</span>\n"
@@ -1023,31 +1408,55 @@ static size_t xtouch_portal_page_into(XTouchPortalPage *page,
 
     xtouch_portal_add(page, "</div>\n</div>\n");
 
-    xtouch_portal_field(page, "Address of BambuBuddy", "bambuddyUrl", XTOUCH_FORM_BAMBUDDY_URL,
-                        fields.bambuddyUrl, "text", "For instance http://bambuddy.local:8000");
-    xtouch_portal_field(page, "Key of BambuBuddy", "bambuddyKey", XTOUCH_FORM_BAMBUDDY_KEY,
-                        "", "password", "Leave it empty to keep the key the device knows.");
-    xtouch_portal_field(page, "Broker of the messages", "brokerHost", XTOUCH_FORM_BROKER_HOST,
-                        fields.brokerHost, "text", "The address of the broker of the user.");
-    xtouch_portal_field(page, "Port of the broker", "brokerPort", XTOUCH_FORM_BROKER_PORT,
-                        fields.brokerPort, "text", "1883 is the usual port.");
-    xtouch_portal_field(page, "User of the broker", "brokerUser", XTOUCH_FORM_BROKER_USER,
-                        fields.brokerUser, "text", NULL);
-    xtouch_portal_field(page, "Password of the broker", "brokerPassword", XTOUCH_FORM_BROKER_PASSWORD,
-                        "", "password", "Leave it empty to keep the password the device knows.");
-    xtouch_portal_field(page, "Prefix of the topics", "topicPrefix", XTOUCH_FORM_TOPIC_PREFIX,
-                        fields.topicPrefix, "text", NULL);
-    xtouch_portal_field(page, "Serial of the source", "remoteSerial", XTOUCH_FORM_REMOTE_SERIAL,
-                        fields.remoteSerial, "text", NULL);
-    xtouch_portal_field(page, "Topic of the status", "statusTopic", XTOUCH_FORM_STATUS_TOPIC,
-                        fields.statusTopic, "text", NULL);
+    // What every source needs, said in a sentence.
+    xtouch_portal_source_note(page, XTOUCH_SOURCE_PRINTER,
+                              "The device reads the status of the printer itself. Nothing else is needed.");
+    xtouch_portal_source_note(page, XTOUCH_SOURCE_BAMBUDDY_MQTT,
+                              "The device reads the status of the printer from the broker of BambuBuddy.");
+    xtouch_portal_source_note(page, XTOUCH_SOURCE_BAMBUDDY_REST,
+                              "The device asks BambuBuddy for the status of the printer over its web "
+                              "address. The address and the key of BambuBuddy are in the section "
+                              "<a href=\"#filament\">Filament</a>.");
+    xtouch_portal_source_note(page, XTOUCH_SOURCE_HA_MQTT,
+                              "The device reads the status of the printer from the broker of the user, "
+                              "the way Home Assistant publishes it.");
+    xtouch_portal_source_note(page, XTOUCH_SOURCE_BAMBU_CLOUD,
+                              "The device reads the status of the printer from the Bambu Cloud. The "
+                              "device asks for the account by itself.");
 
+    // The fields of the sources. A field belongs to the sources that are
+    // given and to no other, so the page shows what the chosen source
+    // needs.
+    xtouch_portal_field(page, "Broker of the messages", "brokerHost", XTOUCH_FORM_BROKER_HOST,
+                        fields.brokerHost, "text", "The address of the broker of the user.",
+                        XTOUCH_SOURCE_BAMBUDDY_MQTT " " XTOUCH_SOURCE_HA_MQTT);
+    xtouch_portal_field(page, "Port of the broker", "brokerPort", XTOUCH_FORM_BROKER_PORT,
+                        fields.brokerPort, "text", "1883 is the usual port.",
+                        XTOUCH_SOURCE_BAMBUDDY_MQTT " " XTOUCH_SOURCE_HA_MQTT);
+    xtouch_portal_field(page, "User of the broker", "brokerUser", XTOUCH_FORM_BROKER_USER,
+                        fields.brokerUser, "text", NULL,
+                        XTOUCH_SOURCE_BAMBUDDY_MQTT " " XTOUCH_SOURCE_HA_MQTT);
+    xtouch_portal_field(page, "Password of the broker", "brokerPassword", XTOUCH_FORM_BROKER_PASSWORD,
+                        "", "password", "Leave it empty to keep the password the device knows.",
+                        XTOUCH_SOURCE_BAMBUDDY_MQTT " " XTOUCH_SOURCE_HA_MQTT);
+    xtouch_portal_field(page, "Prefix of the topics", "topicPrefix", XTOUCH_FORM_TOPIC_PREFIX,
+                        fields.topicPrefix, "text", NULL,
+                        XTOUCH_SOURCE_BAMBUDDY_MQTT " " XTOUCH_SOURCE_HA_MQTT);
+    xtouch_portal_field(page, "Serial of the source", "remoteSerial", XTOUCH_FORM_REMOTE_SERIAL,
+                        fields.remoteSerial, "text", "The serial of the printer the source talks about.",
+                        XTOUCH_SOURCE_BAMBUDDY_MQTT " " XTOUCH_SOURCE_BAMBUDDY_REST " " XTOUCH_SOURCE_HA_MQTT);
+    xtouch_portal_field(page, "Topic of the status", "statusTopic", XTOUCH_FORM_STATUS_TOPIC,
+                        fields.statusTopic, "text", NULL, XTOUCH_SOURCE_HA_MQTT);
+
+    // The account of the cloud.
     xtouch_portal_add(page,
                       "<h3>The account of the Bambu Cloud</h3>\n"
                       "<p class=\"note\">With an account the device finds the printers of the account "
                       "and the filaments of the account. The device asks for the account by itself.</p>\n");
 
-    xtouch_portal_add(page, "<div class=\"field\">\n"
+    xtouch_portal_add(page, "<div class=\"field\" data-for=\"");
+    xtouch_portal_add(page, XTOUCH_SOURCE_BAMBU_CLOUD);
+    xtouch_portal_add(page, "\">\n"
                               "<span class=\"caption\">Region</span>\n"
                               "<div class=\"choices\">\n"
                               "<label class=\"choice\"><input type=\"radio\" name=\"");
@@ -1063,55 +1472,65 @@ static size_t xtouch_portal_page_into(XTouchPortalPage *page,
                               "</div>\n</div>\n");
 
     xtouch_portal_field(page, "Email of the account", "cloudEmail", XTOUCH_FORM_CLOUD_EMAIL,
-                        fields.cloudEmail, "text", NULL);
+                        fields.cloudEmail, "text", NULL, XTOUCH_SOURCE_BAMBU_CLOUD);
     xtouch_portal_field(page, "Password of the account", "cloudPassword", XTOUCH_FORM_CLOUD_PASSWORD,
-                        "", "password", "Leave it empty to keep the password the device knows.");
+                        "", "password", "Leave it empty to keep the password the device knows.",
+                        XTOUCH_SOURCE_BAMBU_CLOUD);
 
     xtouch_portal_printers(page, printers, printerCount, pairedId);
 
-    xtouch_portal_add(page, "</div>\n");
+    // The way out of the cloud.
+    xtouch_portal_unlink(page, pairedId, printers, printerCount);
 
-    // The fourth step: the filament of the slots.
-    //
-    // The choice of a filament is not a part of the form: it is written to
-    // the printer as soon as it is made, so it has a page of its own.
-    xtouch_portal_add(page, "<div class=\"card step\">\n<h2>4. The filament of the slots</h2>\n");
+    xtouch_portal_add(page, "</section>\n");
+
+    // The filaments.
+    xtouch_portal_add(page, "<section class=\"card step\" id=\"filament\">\n<h2>The filaments</h2>\n");
+
     xtouch_portal_add(page,
+                      "<p class=\"note\">The list of the device is always there: every kind of "
+                      "material with its colours. The spools of the user come from BambuBuddy, and "
+                      "the address and the key of BambuBuddy are here.</p>\n");
+
+    xtouch_portal_field(page, "Address of BambuBuddy", "bambuddyUrl", XTOUCH_FORM_BAMBUDDY_URL,
+                        fields.bambuddyUrl, "text", "For instance http://bambuddy.local:8000", NULL);
+    xtouch_portal_field(page, "Key of BambuBuddy", "bambuddyKey", XTOUCH_FORM_BAMBUDDY_KEY,
+                        "", "password", "Leave it empty to keep the key the device knows.", NULL);
+
+    xtouch_portal_add(page,
+                      "<button type=\"button\" class=\"secondary\" id=\"refreshMaterials\">Fetch the "
+                      "spools now</button>\n"
+                      "<p class=\"note\" id=\"materialsNote\"></p>\n");
+
+    xtouch_portal_add(page,
+                      "<h3>The filament of a slot</h3>\n"
                       "<p class=\"note\">The filament of a slot is written to the printer as soon as "
                       "it is chosen. The device has the same choice on its own screen.</p>\n"
+                      "<div class=\"choices\" id=\"filamentSlots\"></div>\n"
+                      "<div class=\"choices\" id=\"filamentChoices\"></div>\n"
+                      "<p class=\"note\" id=\"filamentNote\"></p>\n"
+                      // The choice is made in this page and not on a page of
+                      // its own. A browser without scripts cannot walk the
+                      // list, so it gets the old page: it is the way out for
+                      // the few browsers that do not run scripts, and it is
+                      // hidden from the browsers that do.
+                      "<noscript><p class=\"note\">This browser does not run scripts, so the "
+                      "filament of a slot is chosen on a page of its own.</p>\n"
                       "<p><a class=\"again\" href=\"/ams\">Choose the filament of a slot</a></p>\n"
-                      "</div>\n");
+                      "</noscript>\n");
 
-    // The fifth step: the screen of the device.
-    //
-    // The device draws its screen in pieces. Every piece is sent to the
-    // browser as it is drawn, and the browser puts the pieces together, so
-    // the phone shows what the device shows, in the size of the screen of the
-    // device.
-    xtouch_portal_add(page, "<div class=\"card step\" id=\"screenStep\">\n<h2>5. The screen of the device</h2>\n");
-    xtouch_portal_add(page,
-                      "<p class=\"note\">The screen of the device is shown here as it is, in the size it "
-                      "has. The device sends every piece of it as it draws it.</p>\n"
-                      "<canvas id=\"screen\" width=\"320\" height=\"240\"></canvas>\n"
-                      "<p class=\"note\">This is a picture of the screen: the page cannot touch the "
-                      "device. The light of the chamber is in the settings of the device.</p>\n"
-                      "<p class=\"note\">The portal serves one visitor at a time, so the page of the "
-                      "setup waits while the screen is watched. The screen of the device keeps working "
-                      "all the time.</p>\n"
-                      "</div>\n");
+    xtouch_portal_add(page, "</section>\n");
 
-    // The sixth step: the updates of the device.
-    xtouch_portal_add(page, "<div class=\"card step\">\n<h2>6. The updates of the device</h2>\n");
+    // The updates of the device.
+    xtouch_portal_add(page, "<section class=\"card step\" id=\"updates\">\n<h2>The updates of the device</h2>\n");
     xtouch_portal_field(page, "Where the device looks for its updates", "otaUrl", XTOUCH_FORM_OTA_URL,
-                        fields.otaUrl, "text", "Leave it empty to keep the address the device knows.");
+                        fields.otaUrl, "text", "Leave it empty to keep the address the device knows.", NULL);
     xtouch_portal_add(page,
                       "<p class=\"note\">The address of the page that flashes the device.</p>\n"
-                      "</div>\n");
+                      "</section>\n");
 
     xtouch_portal_actions(page);
     xtouch_portal_add(page, "</form>\n");
-
-    xtouch_portal_unlink(page, pairedId, printers, printerCount);
 
     xtouch_portal_scripts(page);
 
