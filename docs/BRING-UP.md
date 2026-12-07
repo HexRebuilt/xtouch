@@ -102,10 +102,13 @@ cannot be anything else. Go on.
 - the field of the network of the user, empty or filled in with the network
   the device knows,
 - **a search and a list of the networks around the device**. The device
-  looks for them in the background, so the list is there when the page
-  opens; the strongest network comes first and the strength of the signal is
-  written next to the name. Choosing a network puts its name in the field
-  above; a network that is not in the list can still be typed there,
+  looks for them while it has no network of its own — the radio is carrying
+  nothing then — so the list is there when the page opens; the strongest
+  network comes first and the strength of the signal is written next to the
+  name. Choosing a network puts its name in the field above; a network that
+  is not in the list can still be typed there. When the device is already on
+  the network of the user, the radio carries the connection of the printer and
+  the list is only made when the user asks for it with the link under it,
 - the field of the password of the network — **always empty**, the device
   never shows it again,
 - the field of the host of the printer, the field of the code of the printer,
@@ -125,7 +128,7 @@ again, or type the name of the network by hand.
 
 ### 1.1 The page of the portal is a wizard
 
-The page has seven steps, and the phone walks through them one at a time:
+The page has six steps, and the phone walks through them one at a time:
 
 | Step | What is in it |
 |---|---|
@@ -134,8 +137,7 @@ The page has seven steps, and the phone walks through them one at a time:
 | 3. Where the status comes from | the source of the status and the fields of that source |
 | 4. The filament of the slots | the slots of the AMS of the printer, and the kind, the profile and the colour of every slot |
 | 5. The screen of the device | the screen of the device as it is, picture by picture |
-| 6. The light of the chamber | the light of the printer, with the state the printer reported |
-| 7. The updates of the device | the place of the updates and the way out of the cloud |
+| 6. The updates of the device | the place of the updates and the way out of the cloud |
 
 The buttons at the foot of the page (`BACK`, `NEXT`, `SAVE`) walk through the
 steps. A browser that does not run scripts shows every step at once, and the
@@ -156,6 +158,45 @@ internet for it**. The page says so when the reader cannot be fetched, and
 every field can be typed by hand. The device itself never sees the picture
 and never needs internet.
 
+**How the page goes out.** The page is written to the browser as it is built:
+the page of seventeen kilobytes does not fit beside the connection of the
+browser in the memory of the chip. The pieces are gathered in a buffer of two
+kilobytes before they go out, so the page is a handful of records of TLS and
+not two hundred small ones.
+
+**How fast the page opens.** The page opens as soon as the device is on the
+network. The portal serves the page and the connection of the printer talk at
+the same time, and the page does not wait for anything else.
+
+The one thing the page used to wait for was the look for the networks around
+the device. **The radio cannot receive anything while it is looking around**,
+so the look took the radio away from the browser that was already waiting for
+an answer: the page came after the look was over, and every page after it took
+two seconds.
+
+The look around is now only made when the radio is carrying nothing:
+
+- the device has **no network of its own**: it opens one, the radio carries
+  nothing, and the look is made right away. The user needs the list to give
+  the device a network.
+- the device **is on the network of the user**: the radio carries the
+  connection of the printer, so the look is only made when the user asks for
+  it with the link under the list. The page opens at once, with the network
+  the device is on in the field.
+
+| The time | What it is |
+|---|---|
+| about two seconds | the handshake of TLS: the device has to make a lot of maths for it |
+| the rest of a third of a second | the page itself goes out in ten pieces |
+
+The page opens in **two and a half seconds** when the connection of the
+printer is quiet. When the device is trying to reach the printer at the same
+time, the two want the same radio and the same memory of the chip, and the
+page has to wait: the page was measured at **fourteen seconds** in that case.
+The connection of the printer is made in the background and the page does not
+wait for it on purpose — but the two cannot be at the same place at the same
+time.
+
 ### 1.1.1 The filament of the slots (step 4)
 
 The step shows the slots of the AMS of the printer. Every slot is a list of
@@ -175,25 +216,69 @@ is not enough on a small screen.
 
 ### 1.1.2 The screen of the device (step 5)
 
-The fifth step shows the screen of the device as it is. The device keeps a
-picture of its own screen (96 by 72 pixels, 13 824 bytes) and sends it to the
-browser as it changes.
+The fifth step shows the screen of the device **as it is**, in the size it has
+(320 by 240 pixels). The device draws its screen in pieces, and every piece
+is sent to the browser as it is drawn: the piece says where it is on the
+screen and carries the colours of its pixels, and the browser puts the pieces
+together in a canvas of the size of the screen. The letters of the device are
+the letters of the browser.
 
-The picture is made **on demand**: the room for it is only asked for when a
-browser asks for it, and it is given back when the browser goes away. The
-portal serves **one visitor at a time**, so the watch of the screen holds the
-portal while it lasts. The screen of the device keeps working all the time in
-every case — the watch does not take the memory of the screen.
+It is a **picture**: the page cannot touch the device, so the light of the
+chamber and everything else that is touched is done on the device itself.
 
-### 1.1.3 The light of the chamber (step 6)
+The room for the pieces is made **on demand**: it is only asked for when a
+browser asks for it, and it is given back when the browser goes away. It is a
+room of eight kilobytes — two pieces of the screen — and the printer has the
+room of the chip that is left. The portal serves **one visitor at a time**, so
+the watch of the screen holds the portal while it lasts. The screen of the
+device keeps working all the time in every case — the watch does not take the
+memory of the screen.
 
-The sixth step is the light of the chamber. The page shows the state the
-**printer** reported (`lights_report`), not the state the page asked for: the
-printer is the only one that knows. The choice is sent to the printer as soon
-as it is made, and the page shows what the printer says afterwards.
+When a piece does not fit (a browser that reads too slowly), the piece is
+dropped and the device is asked to draw the screen again, so the browser gets
+a whole picture in the end.
 
-The light is in the settings of the device as well, and both places tell the
-same story.
+**The address of the step.** The step that is open is in the address of the
+browser: `https://192.168.0.83/#screenStep` opens the step with the screen of
+the device at once, and the address follows the step when the user walks
+through the wizard. A phone may be sent straight to the screen of the device.
+
+**The shape of the stream.** The stream is a row of messages. Every message
+has a head of twelve bytes and, for a piece, the colours of its pixels:
+
+| Byte | What it is |
+|---|---|
+| 0 | the kind: 1 = clear the canvas, 2 = a piece, 3 = the browser is still there |
+| 1 | the flags: bit 0 = the colours come in runs |
+| 2-3 | where the piece is on the screen, from the left |
+| 4-5 | where the piece is on the screen, from the top |
+| 6-7 | how wide the piece is |
+| 8-9 | how high the piece is |
+| 10-11 | how many bytes of colours the piece carries |
+
+The colours of a piece are either the colours themselves (two bytes for every
+pixel, red in the highest five bits, green in the six in the middle and blue
+in the lowest five) or the colours **in runs**: the length of the run (one
+byte, so at most 255 pixels) and its colour (two bytes). The screen of the
+device is mostly flat, so the runs are much shorter: a band of the screen
+comes down from 3 852 bytes to about a hundred.
+
+The runs matter. The radio of the device has one pipe and the connection of
+the printer has to get through it as well: a screen of raw colours is a
+quarter of a megabyte, and the browser that cannot be fed at that speed gets a
+picture with holes in it. A whole screen in runs is a few kilobytes.
+
+### 1.1.3 The light of the chamber is in the settings of the device
+
+The light of the chamber is **not** on the page of the setup. It is a command
+for the printer and not a setting of the device, so it belongs to the day and
+not to the setup: the bulb is in the **settings** of the screen.
+
+There the bulb shows the state the **printer** reported (`lights_report`), not
+the state the button would like: the printer is the only one that knows. The
+bulb is red when the printer is away, because the command cannot go out.
+
+See [§7.2](#72-the-light-of-the-chamber).
 
 ### 1.2 The device is already on the network of the user
 
@@ -219,6 +304,112 @@ The screen of the setup changes with it:
 The password of the network of the user is only shown when the device has no
 network of its own to offer — that is, when the phone has to join the access
 point of the device first.
+
+### 1.3 The network goes away and comes back
+
+The network of the user may go away for a moment: the router may restart, the
+access point may change or the radio of the device may lose the connection for
+a moment. The device used to stay off the network for ever after that, and
+the page of the setup could not be reached any more without pulling the plug
+of the device.
+
+The device now asks for the network again by itself, every ten seconds, with
+the network it was told about:
+
+```
+[XTOUCH][CONNECTION] The network was left, the reason is 8
+[XTOUCH][CONNECTION] The network "HexRebuilt-WiFi" was lost, the device tries to get back on it
+[XTOUCH][CONNECTION] The device is back on the network with the IP: 192.168.0.83
+```
+
+The radio asks for the network by itself and says when it is there, so the
+device does not wait for it: the screen and the rest of the device go on
+working while the network comes back.
+
+**The configuration of the network is never erased.** The device only gives
+the network up for a moment and asks for it again, and the password of the
+network stays in the store of the secrets. The NVS partition (`0x9000`) is
+never written.
+
+**What to look for.** After the network comes back, the portal answers on the
+address of the device again — and on a new address if the router gave the
+device a new one. The QR code on the screen of the device and the address in
+the log follow the new address.
+
+### 1.4 The radio of the device does not go to sleep
+
+The radio of the device goes to sleep between the beacons of the network when
+the framework of the network is left to itself. The device then answers a
+packet of the network of the user **a whole second later**, and that is
+enough to break the portal and the connection of the printer:
+
+- the page of the setup takes seconds to open, and the handshake of the
+  browser may not be made in time,
+- the reports of the printer are big, and the connection of the printer is
+  given up and made again and again.
+
+The radio of the device stays awake (`WiFi.setSleep(false)`), listens with a
+narrow band (`WIFI_BW_HT20`) and comes back by itself
+(`WiFi.setAutoReconnect(true)`). The device is on the network of the user and
+not on a battery, so the radio may stay awake.
+
+**How to tell.** The answer of the device to a packet of the network is the
+time between the packet and the answer:
+
+```sh
+ping -c 5 192.168.0.83
+```
+
+| The answer | What it means |
+|---|---|
+| under 20 ms | the radio is awake: everything works |
+| over 500 ms | the radio is asleep: the page and the printer will both suffer |
+
+**The strength of the signal matters.** The device of the bench sees the
+access point at **-56 dBm** when it stands near it, and at **-80 dBm** when it
+does not. The connection of the printer holds at -80 dBm — it was watched for
+**seven minutes** with **413 reports** and not one failure — but everything
+about the network is slower at that strength. A device that is far away sees
+it at -90 dBm, and no firmware can make that otherwise: the device wants to
+be near the access point, and the antenna of the board wants to be in the
+open.
+
+### 1.5 How long the device takes to come up
+
+The device is ready for the user when the portal listens. The log of the
+device says when every part of the start was done (`XTOUCH_HEAP_TRACE` writes
+the time of every step of the start):
+
+```
+[TRACE] the device starts at 50 ms
+[TRACE] the screen of the start is up at 815 ms
+[TRACE] the reader of the printer is ready at 2029 ms
+[TRACE] the secure side of the page is ready at 2359 ms
+[TRACE] the radio asks for the network at 2757 ms
+[TRACE] the network is there at 4683 ms
+[TRACE] the server of the portal listens at 4732 ms
+```
+
+| The time | What it is |
+|---|---|
+| about 0.7 s | the screen of the panel is set up and the screen of the start is drawn |
+| about 1.2 s | the reader of the printer takes its room |
+| about 0.3 s | the secure side of the page takes its room |
+| about 2.5 s | the radio asks for the network |
+| about 1.9 s more | the radio gets the network and the address |
+| the rest of a tenth of a second | the portal listens |
+
+Two waits used to make the start much longer and are gone:
+
+- the device waited **five seconds** on the screen of the start when it was
+  given power, so the user could see that it came up. A second is enough, and
+  the wait can still be set with the `coldboot` key of the configuration.
+- the device waited **two seconds** after the radio got the network before it
+  went on.
+
+The check for an update of the firmware is a request to the internet and
+takes a couple of seconds. It is made after the device is on the network, and
+the page of the setup does not wait for it.
 
 ---
 
@@ -574,7 +765,7 @@ The device can update itself over the air. The place where it looks for its
 updates is published with the build: the list of the updates (`ota.json`) is
 served next to the program, on the address of the page of the project.
 
-The seventh step of the portal has the field of that address, so the place of
+The sixth step of the portal has the field of that address, so the place of
 the updates can be pointed somewhere else — a server of the user, or a copy
 of the list of the updates next to the printer.
 

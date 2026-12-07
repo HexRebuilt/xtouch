@@ -99,11 +99,27 @@ of the setup answering while the printer pushes its status every second.
 
 The room that the fix gives back is not spent on nothing: the pool of the screen
 of the device is 44 KB (it was 32 KB while the TLS problem was open), the buffer
-of the drawing is 2 048 lines, and the shadow of the screen of the portal is
-13 824 bytes and is only asked for when a browser asks for it.
+of the drawing is 2 048 lines, and the room of the pieces of the screen of the
+portal is 8 216 bytes (a head of twelve bytes and the colours of 2 048 pixels,
+twice) and is only asked for when a browser asks for it.
 
 The two connections no longer take turns: the secure side of the portal is made
 **once**, at the start, while the memory of the chip is still in one piece, and
 every browser that comes takes it again with `mbedtls_ssl_session_reset`. The
 context is never given back — it is made once and it stays.
+
+### The record of the page
+
+The page of the portal goes out in **pieces of two kilobytes**: the pieces are
+gathered in a buffer of their own before they are written, so the page is a
+handful of records of TLS and not two hundred small ones. The overhead of a
+record is twenty-one bytes (the head of five and the mark of sixteen), so two
+hundred records would carry four kilobytes of nothing on top of a page of
+seventeen.
+
+The write does not wait for the browser: the socket is asked whether it can
+take the bytes now, and the answer "not now" goes back to the library of TLS,
+which comes back later. The framework of the network writes in blocks and waits
+for the socket when it is full — and it waits for ten whole seconds, which
+would close the page of the setup for everybody else.
 

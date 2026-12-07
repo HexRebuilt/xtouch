@@ -109,8 +109,9 @@ The choice between USB and the JST 1.25 4-pin connector depends on your preferen
 - **The material is chosen in three steps**: a row of chips for the kinds that are used most, a list of all the kinds with the number of profiles of each, then the profiles of the kind and the colours of the profile. The spools of the user come first.
 - **Where the status comes from**: The screen always sends its commands to the printer itself. The state it shows can come from the printer, from a Home Assistant feed of the user (MQTT), from a Bambuddy instance (MQTT or HTTPS) or from the Bambu Cloud.
 - **The Bambu Cloud**: The account of the user gives the screen its printers and the spools of the user, so the screen can be paired with a printer without typing the code of the printer by hand. The account is filled in on the phone, in the page of the setup.
-- **The page of the setup is a wizard**: seven steps — the network of the screen, the printer, the place the status comes from, the filament of the slots, the screen of the screen, the light of the chamber and the updates. The page is on the network of the user when the screen is on it, so the phone does not have to join a network of the screen first, and the QR code on the screen opens the page.
-- **The screen of the screen is in the page**: the fifth step shows the screen of the device as it is, picture by picture. The screen of the device keeps working all the time; the page only watches it.
+- **The page of the setup is a wizard**: six steps — the network of the screen, the printer, the place the status comes from, the filament of the slots, the screen of the screen and the updates. The page is on the network of the user when the screen is on it, so the phone does not have to join a network of the screen first, and the QR code on the screen opens the page.
+- **The screen of the screen is in the page**: the fifth step shows the screen of the device as it is, piece by piece, in the size the device has. The device sends every piece of its screen as it draws it, and the browser puts the pieces together. The screen of the device keeps working all the time; the page only watches it.
+- **The light of the chamber is in the settings of the device**: the bulb in the settings of the screen turns the light of the printer on and off. It is not on the page of the setup: the page is for the setup, the light is for the day.
 - **The phone reads the label of the printer**: a button in the page of the setup reads a picture of the label of the printer with the camera of the phone and fills in the host, the code, the serial and the model. The picture never leaves the phone. The reader is a program of the internet, so the phone needs internet for it; every field can also be typed by hand.
 - **The page of the setup is a page of the device, not a page of a server**: it is served by the device itself, over HTTPS, with a certificate the device made for itself. Nothing is sent to any cloud account unless an account is filled in.
 - **No SD card**: Everything the screen needs lives in its own memory. The passwords of the screen live in the NVS of the chip, not in the files of the screen.
@@ -167,15 +168,14 @@ The screen has no network yet, so it opens one of its own and shows it on the sc
 
 Join that network with the phone and open `https://192.168.4.1/` in the browser of the phone. The browser will warn that the certificate of the screen is not known — that is expected, the screen makes its own certificate, and the warning is the price of not sending the phone to a certificate office. Continue anyway.
 
-The page is a **wizard** of seven steps:
+The page is a **wizard** of six steps:
 
-1. **The network of the screen** — a list of the networks around the screen with a search; pick one or type the name. The password of the network is only needed here.
+1. **The network of the screen** — a list of the networks around the screen with a search; pick one or type the name. The password of the network is only needed here. The screen only looks around when the radio is carrying nothing, so the list is there when the screen has no network of its own; when it is already on your network, the link under the list looks for the networks around it.
 2. **The printer** — the address, the access code, the serial number and the model. The button **Read the picture** lets the phone read the label of the printer with its camera and fill these in; the picture never leaves the phone. The account of the Bambu Cloud is filled in here as well, with the printer of the account in a list.
 3. **Where the status comes from** — the printer itself, a Bambuddy instance, a Home Assistant feed or the Bambu Cloud, with the fields of the source that is chosen.
 4. **The filament of the slots** — the slots of the AMS of the printer, the kind of the material of every slot, the profile and the colour. The choice is written to the printer as soon as it is made.
-5. **The screen of the screen** — the screen of the device as it is. The device keeps working all the time; the page only watches it.
-6. **The light of the chamber** — the light of the printer. The page shows the state the printer reported, and the command goes out as soon as it is sent.
-7. **The updates of the screen** — where the screen looks for its updates, and the way out of the cloud.
+5. **The screen of the screen** — the screen of the device as it is, piece by piece, in the size the device has. The device keeps working all the time; the page only watches it, and it cannot touch the device.
+6. **The updates of the screen** — where the screen looks for its updates, and the way out of the cloud.
 
 Then press **Save and restart**.
 
@@ -332,7 +332,7 @@ The tests run on the computer, without the device:
 ./test/host/site/run.sh       # the page that flashes the device
 ```
 
-The page that flashes the device is built from `webflash/index.html` and published by the build on the server, together with the firmware. The place where the device looks for its updates is the address of that page, so the device and the page are always served from the same place. It can be pointed somewhere else with the environment variable `XTOUCH_OTA_BASE_URL`, and the address is also a field of the fourth step of the page of the setup, so it can be changed on the device itself.
+The page that flashes the device is built from `webflash/index.html` and published by the build on the server, together with the firmware. The place where the device looks for its updates is the address of that page, so the device and the page are always served from the same place. It can be pointed somewhere else with the environment variable `XTOUCH_OTA_BASE_URL`, and the address is also a field of the sixth step of the page of the setup, so it can be changed on the device itself.
 
 Every build on the server gets a version of its own, so the device knows that there is something new to install.
 
@@ -344,11 +344,27 @@ browser warns that the certificate is not known — that is the price of not
 sending the phone to a certificate office.
 
 The page is **written as it is built** (`xtouch_portal_begin_to()`): the device
-does not hold the whole page in its memory, so a page of ten kilobytes costs
-almost nothing. The page has no outside files — no picture, no font, no
+does not hold the whole page in its memory, so a page of seventeen kilobytes
+costs almost nothing. The pieces are gathered in a buffer of two kilobytes
+before they go out, so the page is a handful of records of TLS and not two
+hundred small ones. The page has no outside files — no picture, no font, no
 script from another place — so it works on a network without internet. The one
 thing that is fetched from the internet is the reader of the pictures, and only
 when the phone asks for it.
+
+The step that is open is in the address of the browser: the address follows the
+step, and `https://<address of the device>/#screenStep` opens the step with
+the screen of the device at once.
+
+The page opens in about two and a half seconds: the device makes a lot of
+maths for the handshake of TLS, and the page itself goes out in a handful of
+pieces. The page does not wait for anything else — in particular it does not
+wait for the look around for the networks, because **the radio cannot receive
+anything while it is looking around**. The look is made when the radio is
+carrying nothing (the device has no network of its own) or when the user asks
+for it with the link under the list of the networks. When the device is trying
+to reach the printer at the same time, the two want the same radio and the
+same memory, and the page waits for the printer.
 
 The device serves **one visitor at a time**. The fifth step watches the screen
 of the device, and that watch holds the portal while it lasts; the other steps
