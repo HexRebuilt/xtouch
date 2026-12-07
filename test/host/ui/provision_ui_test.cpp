@@ -2825,6 +2825,128 @@ static void test_the_slots_in_the_top_bar(void)
     forgetScreen(&ui_homeScreen);
 }
 
+// The mark of the code of the page in the top bar.
+//
+// The mark is the way to the page of the setup from the home screen, so it
+// has to be there, it has to be touchable and it must not push the boxes of
+// the slots out of their place.
+static void test_the_mark_of_the_code(void)
+{
+    printf("the mark of the code in the top bar\n");
+
+    // The state of the portal is put back at the end of the test, so the
+    // tests that come after it see the device as they left it.
+    const char *savedSsid = harnessProvisionSsid;
+    const char *savedPassword = harnessProvisionPassword;
+    bool savedOnNetwork = harnessProvisionOnNetwork;
+
+    memset(&bambuStatus, 0, sizeof(bambuStatus));
+
+    loadScreen(0);
+    lv_timer_handler();
+    lv_refr_now(lv_disp_get_default());
+
+    lv_obj_t *mark = ui_home_code_mark();
+
+    check(mark != NULL, "the home screen has the mark of the code");
+    check(mark != NULL && isReallyVisible(mark), "the mark of the code is on the screen");
+
+    lv_obj_t *strip = ui_home_ams_strip();
+
+    check(strip != NULL, "the home screen has the strip of the slots");
+
+    if (mark == NULL || strip == NULL)
+    {
+        return;
+    }
+
+    lv_area_t markArea;
+    areaOf(mark, &markArea);
+
+    lv_area_t stripArea;
+    areaOf(strip, &stripArea);
+
+    // The mark stands between the marks of the printer and the boxes of the
+    // slots, and it touches neither of them.
+    check(markArea.x2 < stripArea.x1, "the mark of the code does not touch the boxes of the slots");
+    check(markArea.x1 > 95, "the mark of the code stands after the marks of the printer");
+
+    // The boxes of the slots keep their place: the strip ends where the top
+    // bar ends, with the margin of the bar.
+    lv_area_t barArea;
+    areaOf(lv_obj_get_parent(strip), &barArea);
+
+    check(stripArea.x2 == barArea.x2 - 8,
+          "the boxes of the slots keep their place in the top bar");
+
+    // The mark of the code is a picture of a code: it has dark squares and
+    // light ones, and the light ones are the colour of the top bar.
+    lv_area_t middle;
+    middle.x1 = markArea.x1 + 1;
+    middle.x2 = markArea.x1 + 5;
+    middle.y1 = markArea.y1 + 1;
+    middle.y2 = markArea.y1 + 5;
+
+    int dark = harness_count_different(&middle, lv_color_hex(0x555555));
+
+    check(dark > 0, "the mark of the code has the dark squares of a code");
+
+    // The camera of the printer can come and go: the mark of the camera goes
+    // with it, and the boxes of the slots and the mark of the code keep their
+    // place. A box of a filament that moves every time the printer says
+    // something about its camera is a box that lies to the user.
+    lv_area_t markAreaAfter;
+    lv_area_t stripAreaAfter;
+
+    bambuStatus.has_ipcam = true;
+    bambuStatus.camera_timelapse = true;
+    lv_msg_send(XTOUCH_ON_IPCAM, NULL);
+    lv_timer_handler();
+    lv_refr_now(lv_disp_get_default());
+
+    check(harness_find_text(lv_scr_act(), "y 2") != NULL,
+          "the mark of the camera grows when the camera takes a picture every layer");
+
+    areaOf(strip, &stripAreaAfter);
+
+    check(stripAreaAfter.x2 == barArea.x2 - 8,
+          "the boxes of the slots keep their place when the camera is there");
+
+    bambuStatus.has_ipcam = false;
+    lv_msg_send(XTOUCH_ON_IPCAM, NULL);
+    lv_timer_handler();
+    lv_refr_now(lv_disp_get_default());
+
+    areaOf(mark, &markAreaAfter);
+
+    areaOf(strip, &stripAreaAfter);
+
+    check(markAreaAfter.x1 == markArea.x1,
+          "the mark of the code keeps its place when the camera is gone");
+    check(stripAreaAfter.x2 == barArea.x2 - 8,
+          "the boxes of the slots keep their place when the camera is gone");
+    check(harness_find_text(lv_scr_act(), "y") == NULL,
+          "the mark of the camera is gone when the printer has no camera");
+
+    // A touch on the mark opens the page of the setup with the code of it.
+    harnessProvisionSsid = "HexRebuilt-WiFi";
+    harnessProvisionOnNetwork = true;
+
+    lv_event_send(mark, LV_EVENT_CLICKED, NULL);
+    lv_timer_handler();
+
+    check(ui_provision_is_open(), "the mark of the code opens the screen of the setup");
+
+    ui_provision_close();
+    lv_timer_handler();
+
+    harnessProvisionSsid = savedSsid;
+    harnessProvisionPassword = savedPassword;
+    harnessProvisionOnNetwork = savedOnNetwork;
+
+    forgetScreen(&ui_homeScreen);
+}
+
 // The editor of the AMS is never empty. When the printer does not say
 // anything - it is asleep, or the status comes from somewhere else - the
 // editor still shows a unit and the external spool.
@@ -2985,6 +3107,7 @@ int main(int argc, char **argv)
     test_the_screen_of_the_filament();
     test_the_light_of_the_chamber();
     test_the_slots_in_the_top_bar();
+    test_the_mark_of_the_code();
     test_the_editor_without_a_printer();
     test_the_portal_at_the_start_of_the_device();
     test_when_the_memory_is_full();

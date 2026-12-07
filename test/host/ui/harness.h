@@ -135,6 +135,9 @@ extern "C" {
     lv_obj_t *ui_home_ams_strip(void);
     void ui_home_update_ams(void);
 
+    // The mark of the code of the page in the top bar of the home screen.
+    lv_obj_t *ui_home_code_mark(void);
+
     // The screen of the introduction. The device shows it while it starts,
     // so the portal opens over it when the device has no network.
     void ui_introScreen_screen_init(void);

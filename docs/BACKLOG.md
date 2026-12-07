@@ -173,56 +173,46 @@ about ten records of TLS and not two hundred small ones. The overhead of a
 record is twenty-one bytes, so two hundred records would carry four kilobytes
 of nothing on top of a page of seventeen.
 
----
-
-## B1 — The code of the page of the setup in the top bar
-
-**Wanted by:** the user of the device, on the device in the hand.
-
-### What
+### B1 — The code of the page of the setup in the top bar — **done**
 
 The top bar of the home screen carries the mark of the network, the mark of the
-camera and the boxes of the filaments. A mark of the code goes with them: a
-phone that reads it opens the page of the setup of the device.
+camera, the mark of the code and the boxes of the filaments. A touch on the mark
+of the code opens the screen of the setup with the code of the address of the
+page — the very same code and the very same payload the page of the network
+shows: `https://<address of the device>/` when the device is on the network of
+the user, and the code that joins the network of the device when it has none.
 
-The mark opens the code of the address of the page — the very same code and the
-very same payload as the page of the network shows when the device is on the
-network of the user: `https://<address of the device>/`.
+The mark is **not** a glyph of the icon font. Three letters of the font are not
+used yet — `j`, `m` and `o` — and none of them reads as a code: `j` is a disc
+with a slash through it, `m` is a narrow tower and `o` is a table of dots. A
+mark that lies about what it is is worse than no mark at all, so the code is a
+picture of the framework: one bit for every square, a code of twenty-one
+squares with the three finder patterns of a real code.
 
-### Why
+The picture is in the flash of the program — seventy-one bytes of squares and
+colours — and the object that shows it takes **88 bytes** of the pool of the
+screen. The worst screen of the device still needs 21 568 bytes of the 45 056
+bytes of the pool, and the most the device has to carry at the same time is
+30 144 bytes.
 
-The page of the setup is where the printer, the filaments, the source of the
-status and the account of the cloud are set. Getting there today means going
-to the page of the network first. A mark in the top bar is one touch away, and
-the top bar is on every screen of the device.
+The boxes of the filaments **keep their place**: the strip of the slots has a
+width of its own (77 pixels) and does not grow with the room that is left; the
+room that is left goes to the mark of the camera, which is the mark that can
+grow ("y 2" when the camera takes a picture every layer). The mark of the code
+stands at 136 to 156 on the screen and 7 to 27 down, and the boxes of the slots
+still end where the top bar ends.
 
-### How
+The mark of the camera **comes and goes** with the camera of the printer, and it
+takes its room with it: it is emptied and not hidden, because a hidden object
+is not in the row of the top bar at all and the boxes of the slots would move
+to the left every time the printer says something about its camera.
 
-- The address of the page comes from `xtouch_provision_url()` — the same call
-  the page of the network uses, so the two can never say different things.
-- The code is drawn by the overlay of the setup
-  (`ui_provision_draw_code()` in `src/ui/components/ui_comp_provision.c`): the
-  white card, the margin of four squares and the code itself are already
-  right. The overlay of the top bar reuses it instead of drawing its own.
-- The mark goes into the top bar of the home screen
-  (`src/ui/components/ui_comp_homecomponent.c`), next to the mark of the
-  network and the mark of the camera, and it takes the room of the boxes of the
-  filaments that is left — the filament section must not move.
-- The mark of the network, the mark of the camera and the mark of the code
-  need a glyph each in `ui_font_xlcd`. The font has no glyph for a code yet:
-  it needs one that is in the font, or the mark is a hole on the screen. The
-  same trap as the bulb of the light, which had no glyph for a warning.
-
-### Done when
-
-- The mark is in the top bar of the home screen, with the other marks, and it
-  does not move the filament section.
-- A touch on the mark opens the code of `https://<address of the device>/`,
-  and the code is the same one the page of the network shows.
-- A device without a network shows the address of the access point in the code
-  (or says that there is no page yet) instead of a code of nothing.
-- The host test measures the top bar: the marks do not overlap, the boxes of
-  the filaments keep their place, and the mark of the code is there.
+Measured on the device: the mark is drawn where it should be, with its three
+finder patterns, in the stream of the screen of the device itself (276 pieces
+in ten seconds). The host test measures the top bar as well: the marks do not
+overlap, the boxes of the slots keep their place — with a camera and without
+one —, the mark has the dark squares of a code, and a touch on it opens the
+screen of the setup (2 559 checks).
 
 ---
 

@@ -101,6 +101,7 @@ The choice between USB and the JST 1.25 4-pin connector depends on your preferen
 - **Advanced Touch Screen**: A touch screen interface for intuitive printer control.
 - **Status Indicators**: Top bar indicating WiFi connectivity, camera status, timelapse recording, and AMS status.
 - **The slots of the AMS in the top bar**: the four boxes of the top bar of the home screen show the colour of the filaments of the first unit of the AMS. They are always there, even when the printer says nothing, and a touch on them opens the editor of the slots.
+- **The code of the page of the setup in the top bar**: the fourth mark of the top bar is a picture of a code. A touch on it opens the screen of the setup with the code of the address of the page, so the phone is one touch away from the page of the setup.
 - **Temperature Monitoring**: Real-time display of nozzle, bed, and chamber temperatures.
 - **Printing Control**: Full control over your print job, including the ability to change print speed during printing.
 - **Precise Control**: Control your printer's XYZ position with adjustable head movement steps (1mm and 10mm).
@@ -200,7 +201,7 @@ Nothing is sent to any cloud account unless you fill in an account, and no brows
 
 ### Main Screen
 
-- **Top Bar**: Displays WiFi, camera, timelapse, and AMS status. The four boxes on the right of the bar show the colour of the filaments of the first unit of the AMS; the first box is the external spool when the printer has no AMS. A touch on them opens the editor of the slots.
+- **Top Bar**: Displays WiFi, camera, timelapse, and AMS status. The fourth mark of the bar is a picture of a code: a touch on it opens the screen of the setup with the code of the address of the page. The four boxes on the right of the bar show the colour of the filaments of the first unit of the AMS; the first box is the external spool when the printer has no AMS. A touch on them opens the editor of the slots.
 - **Temperature Indicators**: Real-time nozzle, bed, and chamber temperature indicators.
 - **Status Area**: The Status Area on the touch screen serves two main purposes:
 

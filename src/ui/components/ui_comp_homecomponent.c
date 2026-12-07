@@ -4,7 +4,92 @@
 #include <string.h>
 #include "../ui.h"
 #include "ui_comp_amseditor.h"
+#include "ui_comp_provision.h"
 #include "xtouch/globals.h"
+
+// The mark of the code of the page.
+//
+// The mark is a picture of a code of twenty-one squares, the same shape as a
+// real code of the first size: three finder patterns in the corners, the
+// timing patterns next to them and a texture of squares everywhere else.
+//
+// The mark is **not** a code that a phone can read. It is a sign that says
+// "there is a code here", and a touch on it shows the real one, which is
+// big enough to be read.
+//
+// The picture is one bit for every square: a one is a dark square and a zero
+// is a light one. The colours come first in the picture: the light one is the
+// first, the dark one is the second.
+//
+// The dark squares of the mark are the colour of the text of the device, so
+// the mark looks like the other marks of the top bar. The light squares are
+// the colour of the top bar itself, so the mark does not stand on a card of
+// its own.
+//
+//     #######.......#######
+//     #.....#.......#.....#
+//     #.###.#.......#.###.#
+//     #.###.#.......#.###.#
+//     #.###.#.......#.###.#
+//     #.....#.......#.....#
+//     #######.#.#.#.#######
+//     ........##.#.##.##.##
+//     ......#......#.##.###
+//     .......#.###...##.#..
+//     ......#.##.##..#..#.#
+//     ........#..#.#.#.#...
+//     ......#.#.#.#.##.###.
+//     .......##...#.###...#
+//     ###########..##..#...
+//     #.....#..#..##.#..##.
+//     #.###.#.#...........#
+//     #.###.#..#....#####.#
+//     #.###.#....#.#...#..#
+//     #.....#.#..##.#..#.#
+//     #########..#.##.#..##
+#define UI_HOME_CODE_SIZE 21
+
+// The dark squares of the mark are the colour of the text of the device, so
+// the mark looks like the other marks of the top bar.
+#define UI_HOME_CODE_DARK 0xffffff
+
+// The light squares of the mark are the colour of the top bar itself, so
+// the mark does not stand on a card of its own. The picture of the mark
+// carries this colour in its own colours, so the two have to be the same.
+#define UI_HOME_CODE_LIGHT 0x555555
+
+static const uint8_t ui_homeCodeImageData[] = {
+    // The colours of the picture: the light square is the colour of the top
+    // bar and the dark square is the colour of the text of the device.
+    0x55, 0x55, 0x55, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xfe, 0x03, 0xff, 0x82, 0x02, 0x0f, 0xba, 0x02, 0xef, 0xba, 0x02, 0xef,
+    0xba, 0x02, 0xef, 0x82, 0x02, 0x0f, 0xfe, 0xab, 0xff, 0x00, 0xd6, 0xdf,
+    0x02, 0x05, 0xbf, 0x01, 0x71, 0xa7, 0x02, 0xd9, 0x2f, 0x00, 0x95, 0x47,
+    0x02, 0xab, 0x77, 0x01, 0x8b, 0x8f, 0xff, 0xe6, 0x47, 0x82, 0x4d, 0x37,
+    0xba, 0x80, 0x0f, 0xba, 0x43, 0xef, 0xba, 0x14, 0x4f, 0x82, 0x9a, 0x5f,
+    0xff, 0x96, 0x9f,
+};
+
+static const lv_img_dsc_t ui_homeCodeImage = {
+    .header = {.cf = LV_IMG_CF_INDEXED_1BIT,
+               .w = UI_HOME_CODE_SIZE,
+               .h = UI_HOME_CODE_SIZE,
+               .always_zero = 0,
+               .reserved = 0},
+    .data_size = sizeof(ui_homeCodeImageData),
+    .data = ui_homeCodeImageData,
+};
+
+// The width of the strip of the slots.
+//
+// The strip is the one part of the top bar that must not move: the boxes of
+// the slots carry the colours of the filaments, and a box that changes its
+// place every time the top bar is built is a box that lies to the user. The
+// width is therefore written down here and the room that is left goes to the
+// marks around it.
+//
+// The width is the width of four boxes and the three gaps between them.
+#define UI_HOME_AMS_WIDTH 77
 
 const char *xtouch_device_get_print_state()
 {
@@ -149,6 +234,21 @@ void onXTouchBedTempTarget(lv_event_t *e)
 // away, so a new screen starts with a clean sheet.
 static lv_obj_t *ui_homeAmsStrip = NULL;
 
+// The mark of the code of the page in the top bar, or NULL when the home
+// screen is not on the screen.
+static lv_obj_t *ui_homeCodeMark = NULL;
+
+// The mark of the code is touched: the code of the page of the setup opens.
+//
+// The screen of the setup is the same one the button of the settings opens,
+// so the code of the page is always the same code.
+static void ui_home_code_on_clicked(lv_event_t *e)
+{
+    (void)e;
+
+    ui_provision_open(true);
+}
+
 // The colours that are on the screen now. A box is only painted when its
 // colour is different from the one it has, so the screen is not woken up
 // for nothing.
@@ -162,6 +262,12 @@ static void ui_home_ams_on_delete(lv_event_t *e)
 {
     ui_homeAmsStrip = NULL;
     memset(ui_homeAmsPainted, 0, sizeof(ui_homeAmsPainted));
+}
+
+// The mark of the code goes away with the screen.
+static void ui_home_code_on_delete(lv_event_t *e)
+{
+    ui_homeCodeMark = NULL;
 }
 
 // A box of the strip is touched: the list of the slots of the AMS opens.
@@ -180,6 +286,13 @@ static void ui_home_ams_on_slot_clicked(lv_event_t *e)
 lv_obj_t *ui_home_ams_strip(void)
 {
     return ui_homeAmsStrip;
+}
+
+// The mark of the code of the page in the top bar of the home screen, or
+// NULL when the home screen is not on the screen.
+lv_obj_t *ui_home_code_mark(void)
+{
+    return ui_homeCodeMark;
 }
 
 // Paints the boxes of the slots with the colours of the filaments that are
@@ -269,7 +382,15 @@ void onXTouchIPCam(lv_event_t *e)
     }
     else
     {
-        lv_obj_add_flag(target, LV_OBJ_FLAG_HIDDEN);
+        // The mark of the camera goes away, but its room does not.
+        //
+        // The room of the mark of the camera is the room that is left in the
+        // top bar, and the boxes of the slots have to keep their place: a box
+        // of a filament that moves every time the printer says something
+        // about its camera is a box that lies to the user. The mark is taken
+        // away by emptying it and not by hiding it, because a hidden object
+        // is not in the row of the top bar at all.
+        lv_label_set_text(target, "");
     }
 }
 
@@ -419,7 +540,7 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_flex_align(cui_mainScreenStatusBar, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_clear_flag(cui_mainScreenStatusBar, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SNAPPABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_CHAIN); /// Flags
     lv_obj_set_scrollbar_mode(cui_mainScreenStatusBar, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_set_style_bg_color(cui_mainScreenStatusBar, lv_color_hex(0x555555), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_color(cui_mainScreenStatusBar, lv_color_hex(UI_HOME_CODE_LIGHT), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(cui_mainScreenStatusBar, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_border_width(cui_mainScreenStatusBar, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_left(cui_mainScreenStatusBar, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
@@ -428,7 +549,7 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_style_pad_bottom(cui_mainScreenStatusBar, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_row(cui_mainScreenStatusBar, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_column(cui_mainScreenStatusBar, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_color(cui_mainScreenStatusBar, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(cui_mainScreenStatusBar, lv_color_hex(UI_HOME_CODE_DARK), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_opa(cui_mainScreenStatusBar, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
 
     lv_obj_t *cui_mainScreenWifiIcon;
@@ -449,14 +570,43 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_scrollbar_mode(cui_mainScreenCameraIcon, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_style_text_font(cui_mainScreenCameraIcon, &ui_font_xlcdmin, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_left(cui_mainScreenCameraIcon, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_right(cui_mainScreenCameraIcon, 32, LV_PART_MAIN | LV_STATE_DEFAULT);
+    // The room on the right of the mark of the camera is the room of the
+    // mark of the code now. The mark of the camera is the first of the two
+    // marks that can grow ("y 2" when the camera takes a picture every
+    // layer), so it needs a room that is big enough for the two of them.
+    lv_obj_set_style_pad_right(cui_mainScreenCameraIcon, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_top(cui_mainScreenCameraIcon, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_bottom(cui_mainScreenCameraIcon, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+
+    // The mark of the code of the page.
+    //
+    // A touch on the mark opens the code of the page of the setup, the very
+    // same code the screen of the setup shows. The page of the setup is where
+    // the printer, the filaments, the place the status comes from and the
+    // account of the cloud are set, so the mark is the way to it from the
+    // home screen.
+    lv_obj_t *cui_mainScreenCodeIcon;
+    cui_mainScreenCodeIcon = lv_img_create(cui_mainScreenStatusBar);
+    lv_img_set_src(cui_mainScreenCodeIcon, &ui_homeCodeImage);
+    lv_obj_set_width(cui_mainScreenCodeIcon, UI_HOME_CODE_SIZE);
+    lv_obj_set_height(cui_mainScreenCodeIcon, UI_HOME_CODE_SIZE);
+    lv_obj_set_flex_grow(cui_mainScreenCodeIcon, 0);
+    lv_obj_clear_flag(cui_mainScreenCodeIcon, LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SNAPPABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_CHAIN); /// Flags
+    lv_obj_set_scrollbar_mode(cui_mainScreenCodeIcon, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(cui_mainScreenCodeIcon, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(cui_mainScreenCodeIcon, ui_home_code_on_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(cui_mainScreenCodeIcon, ui_home_code_on_delete, LV_EVENT_DELETE, NULL);
+    ui_homeCodeMark = cui_mainScreenCodeIcon;
 
     lv_obj_t *cui_mainScreenAMS;
     cui_mainScreenAMS = lv_obj_create(cui_mainScreenStatusBar);
     lv_obj_set_height(cui_mainScreenAMS, lv_pct(70));
-    lv_obj_set_flex_grow(cui_mainScreenAMS, 1);
+    // The strip keeps its width and its place: the boxes of the slots carry
+    // the colours of the filaments, and they must not move when a mark is
+    // added to the top bar. The room that is left goes to the mark of the
+    // camera, which is the mark that can grow.
+    lv_obj_set_flex_grow(cui_mainScreenAMS, 0);
+    lv_obj_set_width(cui_mainScreenAMS, UI_HOME_AMS_WIDTH);
     lv_obj_set_x(cui_mainScreenAMS, 386);
     lv_obj_set_y(cui_mainScreenAMS, 178);
     lv_obj_set_flex_flow(cui_mainScreenAMS, LV_FLEX_FLOW_ROW);

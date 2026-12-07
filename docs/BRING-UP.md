@@ -305,6 +305,11 @@ The password of the network of the user is only shown when the device has no
 network of its own to offer — that is, when the phone has to join the access
 point of the device first.
 
+The screen of the setup is **one touch away** from the home screen: the mark of
+the code in the top bar — the picture of a code between the mark of the camera
+and the boxes of the filaments — opens the very same screen with the very same
+code.
+
 ### 1.3 The network goes away and comes back
 
 The network of the user may go away for a moment: the router may restart, the
@@ -693,6 +698,11 @@ were checked on the host and that the glass shows best.
 - **The boxes of the top bar with no AMS**: the first box shows the external
   spool, and with no data at all all four boxes are the grey of an empty
   slot. The boxes are always there and always touchable.
+- **The mark of the code in the top bar**: the mark stands between the mark of
+  the camera and the boxes of the slots, and it touches neither of them. A
+  touch on it opens the screen of the setup with the code of the address of
+  the page. The mark of the camera comes and goes with the camera of the
+  printer, and the boxes of the slots keep their place when it goes.
 
 ### 7.1 The memory of the screen
 

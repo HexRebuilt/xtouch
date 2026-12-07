@@ -69,6 +69,10 @@ extern "C"
     // is not on the screen.
     lv_obj_t *ui_home_ams_strip(void);
 
+    // The mark of the code of the page in the top bar, or NULL when the home
+    // screen is not on the screen.
+    lv_obj_t *ui_home_code_mark(void);
+
 #ifdef __cplusplus
 } /*extern "C"*/
 #endif
