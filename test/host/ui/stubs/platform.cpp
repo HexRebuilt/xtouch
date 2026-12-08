@@ -9,6 +9,8 @@
 
 static unsigned long harnessClock = 1000;
 
+extern "C" {
+
 unsigned long millis(void)
 {
     return harnessClock;
@@ -24,6 +26,8 @@ void harness_advance(unsigned long milliseconds)
 {
     harnessClock += milliseconds;
 }
+
+} /*extern "C"*/
 
 // The number as text, the way the framework of the device writes it.
 void itoa(int value, char *result, int base)

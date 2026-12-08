@@ -12,6 +12,8 @@
 #include "bbl-certs.h"
 #include "provisioning.h"
 #include "heap.h"
+#include "objects.h"
+#include "mqtt_filter.hpp"
 // #include "xtouch/ams-status.hpp"
 
 WiFiClientSecure xtouch_wiFiClientSecure;
@@ -372,6 +374,54 @@ void xtouch_mqtt_processPushStatus(JsonDocument &incomingJson)
         if (incomingJson["print"].containsKey("gcode_state"))
         {
             xtouch_device_set_print_state(incomingJson["print"]["gcode_state"].as<String>());
+        }
+
+        // The bits of what the printer can do.
+        //
+        // The bit forty-nine of them says that the printer can skip the
+        // objects of the plate. The bits come as a number or as a text with
+        // the number in it.
+        if (incomingJson["print"].containsKey("fun"))
+        {
+            JsonVariant fun = incomingJson["print"]["fun"];
+
+            if (fun.is<const char*>())
+            {
+                bambuStatus.print_fun = strtoull(fun.as<const char*>(), NULL, 10);
+            }
+            else
+            {
+                bambuStatus.print_fun = fun.as<unsigned long long>();
+            }
+
+            bambuStatus.print_fun_known = true;
+        }
+
+        // The objects of the plate that are skipped.
+        //
+        // The printer replaces the list every time it sends one, so an
+        // object that is not in it any more is not skipped any more.
+        if (incomingJson["print"].containsKey("s_obj"))
+        {
+            JsonVariant skipped = incomingJson["print"]["s_obj"];
+
+            if (skipped.is<JsonArray>())
+            {
+                int ids[XTOUCH_OBJECTS_MAX];
+                int count = 0;
+
+                for (JsonVariant value : skipped.as<JsonArray>())
+                {
+                    if (count >= XTOUCH_OBJECTS_MAX)
+                    {
+                        break;
+                    }
+
+                    ids[count++] = value.as<int>();
+                }
+
+                xtouch_objects_report_skipped(ids, count);
+            }
         }
 
         if (incomingJson["print"].containsKey("queue_number"))
@@ -880,38 +930,7 @@ void xtouch_mqtt_build_filter()
         xtouch_mqtt_filter->clear();
     }
 
-    // The state of the print itself.
-    JsonObject print = xtouch_mqtt_filter->createNestedObject("print");
-
-    const char *printKeys[] = {
-        "command", "print_type", "home_flag", "hw_switch_state", "mc_remaining_time",
-        "mc_percent", "mc_print_sub_stage", "mc_print_stage", "mc_print_error_code",
-        "mc_print_line_number", "print_error", "printer_type", "subtask_name",
-        "layer_num", "total_layer_num", "gcode_state", "queue_number", "task_id",
-        "gcode_file", "gcode_file_prepare_percent", "project_id", "profile_id",
-        "subtask_id", "bed_temper", "bed_target_temper", "frame_temper",
-        "nozzle_temper", "nozzle_target_temper", "chamber_temper", "wifi_signal",
-        "fan_gear", "cooling_fan_speed", "big_fan1_speed", "big_fan2_speed",
-        "spd_lvl", "spd_mag", "lights_report", "nozzle_diameter", "ipcam",
-        "hms", "vt_tray", "ams",
-    };
-
-    for (size_t i = 0; i < sizeof(printKeys) / sizeof(printKeys[0]); i++)
-    {
-        print[printKeys[i]] = true;
-    }
-
-    // The camera and the ipcam come in messages of their own.
-    xtouch_mqtt_filter->createNestedObject("camera")["*"] = true;
-    xtouch_mqtt_filter->createNestedObject("ipcam")["*"] = true;
-
-    // A Bambuddy puts the ams at the root of the message, where the printer
-    // puts it under the print.
-    xtouch_mqtt_filter->createNestedObject("ams")["*"] = true;
-    xtouch_mqtt_filter->createNestedObject("vt_tray")["*"] = true;
-    (*xtouch_mqtt_filter)["ams_status"] = true;
-
-    if (xtouch_mqtt_filter->overflowed())
+    if (xtouch_mqtt_fill_filter(*xtouch_mqtt_filter))
     {
         // A filter that does not fit keeps things it should not and drops
         // things it should keep, and the device would read a state that is
@@ -1360,6 +1379,7 @@ void xtouch_mqtt_setup()
     lv_msg_subscribe(XTOUCH_COMMAND_AMS_CONTROL, xtouch_device_command_ams_control, NULL);
     lv_msg_subscribe(XTOUCH_COMMAND_AMS_SET_FILAMENT, xtouch_device_command_ams_set_filament, NULL);
     lv_msg_subscribe(XTOUCH_COMMAND_AMS_LOAD_SLOT, xtouch_device_command_ams_load_slot, NULL);
+    lv_msg_subscribe(XTOUCH_COMMAND_SKIP_OBJECTS, xtouch_device_command_skip_objects, NULL);
     lv_msg_subscribe(XTOUCH_COMMAND_CLEAN_PRINT_ERROR, xtouch_device_command_clean_print_error, NULL);
 
     /* filament */

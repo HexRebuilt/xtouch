@@ -141,6 +141,16 @@ extern "C"
         bool camera_recording_when_printing;
         bool camera_timelapse;
         bool has_ipcam;
+
+        // The bits of what the printer can do.
+        //
+        // The bit forty-nine says that the printer can skip the objects of
+        // the plate. A printer that does not say anything about it is a
+        // printer that says nothing about many things, and the device does
+        // not hold the door shut on it because of that.
+        unsigned long long print_fun;
+        bool print_fun_known;
+
         long int ams_exist_bits;
         bool ams;
         int ams_status_sub;

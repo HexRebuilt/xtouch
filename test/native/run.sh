@@ -190,6 +190,18 @@ if command -v openssl > /dev/null 2>&1; then
     echo "openssl accepted the certificate"
 fi
 
+# The objects of the plate of the running print: the command that skips them
+# and the reading of the answer of Bambuddy about them.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$ARDUINO_JSON" \
+    -DARDUINOJSON_ENABLE_STD_STRING=0 \
+    -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 \
+    "$ROOT/test/native/objects_test.cpp" \
+    -o "$OUT/objects_test"
+
+"$OUT/objects_test"
+
 # The list of the updates is written by a script of the build, so it has a
 # test of its own.
 python3 "$ROOT/test/native/ota_manifest_test.py"

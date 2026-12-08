@@ -19,6 +19,7 @@
 #include "datasource.h"
 #include "ams_data.hpp"
 #include "http.hpp"
+#include "printer_id.h"
 #include "types.h"
 #include "datasource_cloud.hpp"
 
@@ -189,53 +190,21 @@ static void xtouch_datasource_onMessage(char *topic, byte *payload, unsigned int
 // REST transport
 
 // Looks up the numeric printer id Bambuddy uses for the configured serial.
+//
+// The number is looked up in a place of its own, because the list of the
+// objects of the plate needs it as well.
 static bool xtouch_datasource_resolve_printer_id()
 {
-    if (xtouch_datasource_printerIdKnown)
-    {
-        return true;
-    }
+    int id = 0;
 
-    if (xTouchConfig.xTouchBambuddyUrl[0] == '\0')
+    if (!xtouch_printer_id(&id))
     {
         return false;
     }
 
-    String url = String(xTouchConfig.xTouchBambuddyUrl);
-    while (url.endsWith("/"))
-    {
-        url.remove(url.length() - 1);
-    }
-    url += "/api/v1/printers";
-
-    String body;
-    int status = 0;
-    if (!xtouch_http_get(url.c_str(), xTouchConfig.xTouchBambuddyApiKey, body, status))
-    {
-        return false;
-    }
-
-    DynamicJsonDocument doc(4096);
-    if (deserializeJson(doc, body) != DeserializationError::Ok)
-    {
-        return false;
-    }
-
-    JsonArray printers = doc.as<JsonArray>();
-    for (JsonObject printer : printers)
-    {
-        const char *serial = printer["serial_number"] | printer["serial"] | printer["printer_serial"] | "";
-        if (xTouchConfig.xTouchRemoteSerial[0] != '\0' && strcmp(serial, xTouchConfig.xTouchRemoteSerial) != 0)
-        {
-            continue;
-        }
-
-        xtouch_datasource_printerId = printer["id"] | 0;
-        xtouch_datasource_printerIdKnown = true;
-        return true;
-    }
-
-    return false;
+    xtouch_datasource_printerId = id;
+    xtouch_datasource_printerIdKnown = true;
+    return true;
 }
 
 static void xtouch_datasource_poll_rest()

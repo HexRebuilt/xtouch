@@ -6,6 +6,7 @@
 #include <Arduino.h>
 #include "debug.h"
 #include "materials.hpp"
+#include "printer_id.h"
 #include "types.h"
 #include "filesystem.h"
 #include "paths.h"
@@ -43,6 +44,10 @@ extern "C" void xtouch_materials_set_source(const char *url, const char *key)
         strncpy(xTouchConfig.xTouchBambuddyApiKey, key, sizeof(xTouchConfig.xTouchBambuddyApiKey) - 1);
         xTouchConfig.xTouchBambuddyApiKey[sizeof(xTouchConfig.xTouchBambuddyApiKey) - 1] = '\0';
     }
+
+    // The number that Bambuddy gives to the printer belongs to the address
+    // of Bambuddy, so it is looked up again when the address changes.
+    xtouch_printer_id_forget();
 
     // The settings file holds more than the source address, so it is read,
     // updated and written back.

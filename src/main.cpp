@@ -35,6 +35,7 @@
 #include "xtouch/provisioning.h"
 #include "xtouch/mirror.h"
 #include "xtouch/heap.h"
+#include "ui/components/ui_comp_objectskip.h"
 
 // The diagnosis of the memory of the device.
 //
@@ -258,6 +259,30 @@ void loop()
   // printer. They are painted here, so the colours are right whichever
   // source the status comes from.
   ui_home_update_ams();
+
+#ifdef XTOUCH_DEBUG_OBJECTS
+  // The build of the test of the objects of the plate.
+  //
+  // The device pretends that the printer is printing, so the button of the
+  // objects is on the screen without a print, and it opens the panel of the
+  // objects by itself after a while, so the panel can be looked at from the
+  // page of the portal.
+  bambuStatus.print_status = XTOUCH_PRINT_STATUS_RUNNING;
+
+  {
+    static uint32_t openedAt = 0;
+
+    if (openedAt == 0)
+    {
+      openedAt = millis();
+    }
+    else if ((int32_t)(millis() - openedAt) > 8000 && ui_objectSkip_plate() == NULL)
+    {
+      ConsoleInfo.println(F("[TRACE] The build of the test opens the panel of the objects"));
+      ui_objectSkip_open();
+    }
+  }
+#endif
 
 #ifdef XTOUCH_TOUCH_TRACE
   // The state of the finger on the screen.

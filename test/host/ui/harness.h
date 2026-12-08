@@ -122,6 +122,31 @@ extern "C" {
     void ui_homeScreen_screen_init(void);
     extern lv_obj_t *ui_homeComponent;
 
+    // The panel of the objects of the plate.
+    void ui_objectSkip_open(void);
+    void ui_objectSkip_close(void);
+    int ui_objectSkip_object_at(int x, int y);
+    lv_obj_t *ui_objectSkip_plate(void);
+
+    // The objects of the plate, which the test puts there itself: the
+    // harness has no Bambuddy to ask.
+    void harness_objects_place(int count, const int *ids, const float *x, const float *y);
+    void harness_objects_bed(float width, float height);
+    void harness_objects_answer(bool answers);
+    void harness_objects_skip_goes_out(bool goesOut);
+    void harness_objects_watch(void);
+
+    // The finger of the user: a pointer whose place and whose state the
+    // test decides.
+    lv_indev_t *harness_finger(void);
+    void harness_finger_at(int x, int y);
+    void harness_finger_press(void);
+    void harness_finger_release(void);
+    void harness_finger_touch(int x, int y);
+
+    // Moves the clock of the harness forward.
+    void harness_advance(unsigned long milliseconds);
+
     // The screen of the temperatures and the screen of the controls. Every
     // screen of the device has to fit in the pool of the screen, so every
     // screen of the device is measured.

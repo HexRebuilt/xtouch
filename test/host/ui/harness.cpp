@@ -572,3 +572,74 @@ void harness_teardown(void)
     // is only emptied.
     lv_obj_clean(lv_layer_top());
 }
+
+// The finger of the user.
+//
+// The harness has no screen to touch, so the finger is made here: a pointer
+// whose place and whose state the test decides. The framework does the rest,
+// so a touch in the test is a touch in the device.
+static lv_indev_t *harnessFinger = NULL;
+static lv_point_t harnessFingerPoint;
+static lv_indev_state_t harnessFingerState = LV_INDEV_STATE_RELEASED;
+
+static void harness_read_finger(lv_indev_drv_t *driver, lv_indev_data_t *data)
+{
+    (void)driver;
+
+    data->point = harnessFingerPoint;
+    data->state = harnessFingerState;
+}
+
+lv_indev_t *harness_finger(void)
+{
+    if (harnessFinger == NULL)
+    {
+        static lv_indev_drv_t driver;
+
+        lv_indev_drv_init(&driver);
+        driver.type = LV_INDEV_TYPE_POINTER;
+        driver.read_cb = harness_read_finger;
+
+        harnessFinger = lv_indev_drv_register(&driver);
+    }
+
+    return harnessFinger;
+}
+
+void harness_finger_at(int x, int y)
+{
+    harnessFingerPoint.x = x;
+    harnessFingerPoint.y = y;
+}
+
+void harness_finger_press(void)
+{
+    harnessFingerState = LV_INDEV_STATE_PRESSED;
+}
+
+void harness_finger_release(void)
+{
+    harnessFingerState = LV_INDEV_STATE_RELEASED;
+}
+
+// A touch of the finger at the place that is given.
+//
+// The framework reads the finger every thirty milliseconds, so the clock of
+// the framework is moved for the touch to happen: a touch in the test is a
+// touch in the device, and not a message that is made up.
+void harness_finger_touch(int x, int y)
+{
+    harness_finger();
+
+    harnessFingerPoint.x = x;
+    harnessFingerPoint.y = y;
+    harnessFingerState = LV_INDEV_STATE_PRESSED;
+
+    harness_advance(50);
+    lv_timer_handler();
+
+    harnessFingerState = LV_INDEV_STATE_RELEASED;
+
+    harness_advance(50);
+    lv_timer_handler();
+}

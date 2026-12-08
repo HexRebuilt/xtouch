@@ -3,6 +3,8 @@
 
 #include <Arduino.h>
 #include "ams_command.hpp"
+#include "objects.h"
+#include "objects_command.hpp"
 
 #define XTOUCH_DEVICE_CONTROL_MOVE_SPEED_XY 3000
 #define XTOUCH_DEVICE_CONTROL_MOVE_SPEED_Z 1500
@@ -73,6 +75,14 @@ bool xtouch_device_publish(String request)
 
     bool sent = xtouch_pubSubClient.publish(xtouch_mqtt_request_topic.c_str(), request.c_str());
 
+#ifdef XTOUCH_MQTT_TRACE
+    // What goes out to the printer.
+    //
+    // The command is the only thing that tells the user that the printer
+    // heard of it, so the trace shows what was sent.
+    ConsoleInfo.printf("[TRACE] the command goes out: %s\n", request.c_str());
+#endif
+
     xtouch_mqtt_client_give();
 
     delay(10);
@@ -142,6 +152,55 @@ void xtouch_device_ams_load_slot(int amsId, int slotId)
 void xtouch_device_command_ams_load_slot(void *s, lv_msg_t *m)
 {
     xtouch_device_ams_load_slot(xTouchAmsSlotTarget.ams_id, xTouchAmsSlotTarget.slot_id);
+}
+
+// Skips the objects of the plate that are given.
+//
+// The ids are the ones of the objects of the plate: the "identify_id" of the
+// sliced file, which is the id the printer knows the objects by.
+//
+// The printer does not take the skip back: what is skipped stays skipped,
+// and the change is made when the layer that is being printed is done.
+//
+// The answer is whether the command went out. A command that did not go out
+// is a command the printer never heard of, and the user has to know that.
+bool xtouch_device_skip_objects(const int *ids, int count)
+{
+    char buffer[512];
+    String sequence = xtouch_device_next_sequence();
+
+    if (xtouch_objects_build_skip(buffer, sizeof(buffer), sequence.c_str(), ids, count) == 0)
+    {
+        ConsoleError.println(F("[XTouch][Device] The skip command did not fit"));
+        return false;
+    }
+
+    return xtouch_device_publish(String(buffer));
+}
+
+// The user chose the objects of the plate that are to be skipped.
+//
+// The objects that are chosen are held by the list of the objects, so the
+// command does not have to carry them: it only has to say that the skip is
+// wanted.
+//
+// The panel is told what happened, so it does not tell the user that the
+// printer is skipping the objects when the command never left the device.
+void xtouch_device_command_skip_objects(void *s, lv_msg_t *m)
+{
+    (void)s;
+    (void)m;
+
+    int ids[XTOUCH_OBJECTS_MAX];
+    int count = xtouch_objects_selection(ids, XTOUCH_OBJECTS_MAX);
+
+    if (count <= 0)
+    {
+        xtouch_objects_report_skip_result(false);
+        return;
+    }
+
+    xtouch_objects_report_skip_result(xtouch_device_skip_objects(ids, count));
 }
 
 void xtouch_device_pushall()

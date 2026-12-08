@@ -19,6 +19,7 @@
 #include "xtouch/types.h"
 #include "xtouch/datasource.h"
 #include "xtouch/materials.h"
+#include "xtouch/objects.h"
 
 // The way the device makes the panels of the top layer and the way it
 // changes the screen.
@@ -3063,6 +3064,207 @@ static void test_the_screen_of_the_filament(void)
 
     forgetScreen(&ui_filamentScreen);
 }
+
+// The objects of the plate.
+//
+// The button of the objects is on the home screen while the printer prints,
+// and it opens a panel with the plate of the printer on it. The front of the
+// printer is at the bottom of the plate, the way the user sees it when he
+// looks into the printer.
+static void test_the_objects_of_the_plate(void)
+{
+    printf("the objects of the plate\n");
+
+    memset(&bambuStatus, 0, sizeof(bambuStatus));
+    bambuStatus.print_status = XTOUCH_PRINT_STATUS_RUNNING;
+
+    // Two objects on the plate: one near the front left corner and one near
+    // the back right corner.
+    const int ids[2] = {504, 505};
+    const float x[2] = {64.0f, 192.0f};
+    const float y[2] = {64.0f, 192.0f};
+
+    harness_objects_place(2, ids, x, y);
+    harness_objects_bed(256.0f, 256.0f);
+    harness_objects_watch();
+
+    loadScreen(0);
+    lv_timer_handler();
+
+    // The picture of the home screen is taken while it is still there.
+    lv_refr_now(lv_disp_get_default());
+    harness_save("/tmp/xtouch-home-objects.ppm");
+
+    // The button of the objects is on the home screen.
+    lv_obj_t *button = findByText(ui_homeComponent, "OBJECTS");
+
+    check(button != NULL, "the home screen has the button of the objects");
+    check(button != NULL && isReallyVisible(button), "the button of the objects is on the screen");
+
+    // The button does not stand on the buttons of the transport.
+    lv_obj_t *play = findExactText(ui_homeComponent, "0");
+    lv_obj_t *stop = findExactText(ui_homeComponent, "1");
+
+    check(play != NULL, "the home screen has the button of the pause");
+    check(stop != NULL, "the home screen has the button of the stop");
+
+    if (button != NULL && play != NULL && stop != NULL)
+    {
+        lv_area_t buttonArea;
+        lv_area_t playArea;
+        lv_area_t stopArea;
+
+        areaOf(button, &buttonArea);
+        areaOf(play, &playArea);
+        areaOf(stop, &stopArea);
+
+        printf("  the button of the objects is in %d,%d - %d,%d\n",
+               buttonArea.x1, buttonArea.y1, buttonArea.x2, buttonArea.y2);
+        printf("  the pause is in %d,%d - %d,%d and the stop in %d,%d - %d,%d\n",
+               playArea.x1, playArea.y1, playArea.x2, playArea.y2,
+               stopArea.x1, stopArea.y1, stopArea.x2, stopArea.y2);
+
+        check(buttonArea.x1 >= playArea.x2, "the button of the objects is at the right of the pause");
+        check(buttonArea.x1 >= stopArea.x2, "the button of the objects is at the right of the stop");
+        check(buttonArea.x2 <= 320, "the button of the objects is on the screen of the device");
+    }
+
+    // The touch on the button opens the panel of the objects.
+    lv_event_send(button, LV_EVENT_CLICKED, NULL);
+    lv_timer_handler();
+
+    check(findByText(lv_layer_top(), "OBJECTS") != NULL, "the panel of the objects opens");
+    check(findByText(lv_layer_top(), "SKIP") != NULL, "the panel of the objects has the button of the skip");
+    check(findByText(lv_layer_top(), "CLEAR") != NULL, "the panel of the objects has the button that gives the choice up");
+    check(findByText(lv_layer_top(), "RELOAD") != NULL, "the panel of the objects has the button that reads the plate again");
+
+    // The plate is on the panel, and it is drawn.
+    lv_obj_t *plate = ui_objectSkip_plate();
+
+    check(plate != NULL, "the panel of the objects has the plate");
+
+    lv_timer_handler();
+    lv_refr_now(lv_disp_get_default());
+    harness_save("/tmp/xtouch-objects.ppm");
+
+    if (plate == NULL)
+    {
+        return;
+    }
+
+    lv_area_t plateArea;
+    areaOf(plate, &plateArea);
+
+    // The bed of the printer is drawn on the plate.
+    lv_color_t bed = lv_color_hex(0x2c2c2e);
+    lv_color_t pixel;
+
+    check(harness_pixel(plateArea.x1 + 4, plateArea.y1 + 4, &pixel) && pixel.full == bed.full,
+          "the plate of the printer is drawn");
+
+    // The front of the printer is at the bottom of the plate: an object that
+    // is near the front of the plate (a small y in millimetres) is near the
+    // bottom of the drawing (a big y in pixels).
+    check(ui_objectSkip_object_at(plateArea.x1 + 1 + 43, plateArea.y1 + 1 + 130) == 1,
+          "the object that is near the front of the plate is at the bottom of the drawing");
+    check(ui_objectSkip_object_at(plateArea.x1 + 1 + 130, plateArea.y1 + 1 + 43) == 2,
+          "the object that is near the back of the plate is at the top of the drawing");
+    check(ui_objectSkip_object_at(plateArea.x1 + 2, plateArea.y1 + 2) == -1,
+          "there is no object in the corner of the plate");
+
+    // A touch on the plate chooses the object under the finger.
+    harness_finger_touch(plateArea.x1 + 1 + 43, plateArea.y1 + 1 + 130);
+
+    check(xtouch_objects_selected(0), "the object under the finger is chosen");
+    check(!xtouch_objects_selected(1), "the other object is not chosen");
+
+    // The panel says which object was chosen.
+    check(findByText(lv_layer_top(), "1 object504.stl") != NULL,
+          "the panel says which object was chosen");
+
+    // The button of the skip tells the printer to skip the chosen objects.
+    //
+    // The button is looked for by its exact text: the note of the panel
+    // says "SKIPS" as well, and a press on a note is a press on nothing.
+    pressExact(lv_layer_top(), "SKIP");
+    lv_timer_handler();
+
+    check(findByText(lv_layer_top(), "THE PRINTER SKIPS THEM AFTER THIS LAYER") != NULL,
+          "the panel says when the printer skips the objects");
+
+    // When the command does not go out, the panel says so: a panel that says
+    // the printer is skipping the objects when nothing went out is a lie.
+    harness_objects_skip_goes_out(false);
+
+    pressExact(lv_layer_top(), "SKIP");
+    lv_timer_handler();
+
+    check(findByText(lv_layer_top(), "THE COMMAND DID NOT GO OUT") != NULL,
+          "the panel says when the command did not go out");
+
+    harness_objects_skip_goes_out(true);
+
+    // The button that gives the choice up takes it back.
+    pressButton(lv_layer_top(), "CLEAR");
+    lv_timer_handler();
+
+    check(!xtouch_objects_selected(0), "the choice is given up");
+    check(findByText(lv_layer_top(), "THE CHOICE IS GIVEN UP") != NULL,
+          "the panel says that the choice is given up");
+
+    // The printer says that the object is skipped. The panel says so when
+    // the object is touched: what is skipped cannot be taken back.
+    {
+        int skipped[1] = {504};
+
+        xtouch_objects_report_skipped(skipped, 1);
+
+        harness_finger_touch(plateArea.x1 + 1 + 43, plateArea.y1 + 1 + 130);
+
+        check(findByText(lv_layer_top(), "THE PRINTER SKIPPED IT ALREADY") != NULL,
+              "the panel says that the printer skipped the object already");
+    }
+
+    // The panel closes and the home screen comes back.
+    pressExact(lv_layer_top(), "X");
+    lv_timer_handler();
+
+    check(findByText(ui_homeComponent, "OBJECTS") != NULL,
+          "the home screen is there again with the button of the objects");
+
+    // Without a Bambuddy there is no list of objects, and the panel says so.
+    strcpy(xTouchConfig.xTouchBambuddyUrl, "http://bambuddy.local");
+
+    harness_objects_answer(false);
+    harness_objects_place(0, NULL, NULL, NULL);
+
+    ui_objectSkip_open();
+    lv_timer_handler();
+
+    check(findByText(lv_layer_top(), "BAMBUBUDDY DID NOT ANSWER") != NULL,
+          "the panel says that Bambuddy did not answer");
+
+    ui_objectSkip_close();
+    lv_timer_handler();
+
+    // Without the address of a Bambuddy the panel says where the list of the
+    // objects comes from.
+    xTouchConfig.xTouchBambuddyUrl[0] = '\0';
+
+    ui_objectSkip_open();
+    lv_timer_handler();
+
+    check(findByText(lv_layer_top(), "THE LIST OF THE OBJECTS COMES FROM BAMBUBUDDY") != NULL,
+          "the panel says where the list of the objects comes from");
+
+    ui_objectSkip_close();
+    lv_timer_handler();
+
+    harness_objects_answer(true);
+
+    forgetScreen(&ui_homeScreen);
+}
+
 int main(int argc, char **argv)
 {
     // The output has to appear at once, so a crash does not swallow it.
@@ -3108,6 +3310,7 @@ int main(int argc, char **argv)
     test_the_light_of_the_chamber();
     test_the_slots_in_the_top_bar();
     test_the_mark_of_the_code();
+    test_the_objects_of_the_plate();
     test_the_editor_without_a_printer();
     test_the_portal_at_the_start_of_the_device();
     test_when_the_memory_is_full();

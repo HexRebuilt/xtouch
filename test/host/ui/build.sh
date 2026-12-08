@@ -181,6 +181,11 @@ gcc $CFLAGS -c "$ROOT/src/ui/screens/ui_homeScreen.c" -o "$OUT/ui_homeScreen.o"
 gcc $CFLAGS -c "$ROOT/src/ui/components/ui_comp_homecomponent.c" -o "$OUT/ui_comp_homecomponent.o"
 gcc $CFLAGS -c "$ROOT/src/ui/components/ui_comp_mainscreenstatus.c" -o "$OUT/ui_comp_mainscreenstatus.o"
 
+# The panel of the objects of the plate. It is on the top layer of the
+# device, over the screen of the home, and the memory it needs comes out of
+# the screen it covers.
+gcc $CFLAGS -c "$ROOT/src/ui/components/ui_comp_objectskip.c" -o "$OUT/ui_comp_objectskip.o"
+
 # The screen of the temperatures and the screen of the controls. Every
 # screen of the device has to fit in the pool of the screen, so every
 # screen of the device is measured.
@@ -197,6 +202,7 @@ g++ $CXXFLAGS \
     "$HERE/harness.cpp" \
     "$HERE/stubs/platform.cpp" \
     "$HERE/stubs/settings_stubs.cpp" \
+    "$HERE/stubs/objects_stubs.cpp" \
     "$HERE/provision_ui_test.cpp" \
     "$OUT/ui_comp_provision.o" \
     "$OUT/ui_screen.o" \
@@ -217,6 +223,7 @@ g++ $CXXFLAGS \
     "$OUT/ui_homeScreen.o" \
     "$OUT/ui_comp_homecomponent.o" \
     "$OUT/ui_comp_mainscreenstatus.o" \
+    "$OUT/ui_comp_objectskip.o" \
     "$OUT/ui_temperatureScreen.o" \
     "$OUT/ui_comp_temperaturecomponent.o" \
     "$OUT/ui_controlScreen.o" \

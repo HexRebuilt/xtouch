@@ -4,6 +4,7 @@
 #include <string.h>
 #include "../ui.h"
 #include "ui_comp_amseditor.h"
+#include "ui_comp_objectskip.h"
 #include "ui_comp_provision.h"
 #include "xtouch/globals.h"
 
@@ -126,6 +127,18 @@ void ui_event_comp_homeComponent_mainScreenStopButton(lv_event_t *e)
         onHomeControllerStop(e);
     }
 }
+// The button of the objects of the plate.
+//
+// The panel of the objects is on the top layer of the screen, so it covers
+// the home screen while it is there. The screen under it is thrown away and
+// built again when the panel goes.
+static void ui_home_objects_on_clicked(lv_event_t *e)
+{
+    (void)e;
+
+    ui_objectSkip_open();
+}
+
 void ui_event_comp_homeComponent_mainScreenSpeedDropDown(lv_event_t *e)
 {
     lv_event_code_t event_code = lv_event_get_code(e);
@@ -790,7 +803,8 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_t *cui_mainScreenPlayPauseButton;
     cui_mainScreenPlayPauseButton = lv_label_create(cui_mainScreenController);
     lv_obj_set_height(cui_mainScreenPlayPauseButton, LV_SIZE_CONTENT); /// 48
-    lv_obj_set_flex_grow(cui_mainScreenPlayPauseButton, 1);
+    lv_obj_set_width(cui_mainScreenPlayPauseButton, 36);
+    lv_obj_set_flex_grow(cui_mainScreenPlayPauseButton, 0);
     lv_obj_set_align(cui_mainScreenPlayPauseButton, LV_ALIGN_CENTER);
     lv_label_set_text(cui_mainScreenPlayPauseButton, "0");
     lv_obj_add_flag(cui_mainScreenPlayPauseButton, LV_OBJ_FLAG_CLICKABLE);                                                                                                                                                                                                      /// Flags
@@ -814,7 +828,8 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_t *cui_mainScreenStopButton;
     cui_mainScreenStopButton = lv_label_create(cui_mainScreenController);
     lv_obj_set_height(cui_mainScreenStopButton, LV_SIZE_CONTENT); /// 48
-    lv_obj_set_flex_grow(cui_mainScreenStopButton, 1);
+    lv_obj_set_width(cui_mainScreenStopButton, 36);
+    lv_obj_set_flex_grow(cui_mainScreenStopButton, 0);
     lv_obj_set_align(cui_mainScreenStopButton, LV_ALIGN_CENTER);
     lv_label_set_text(cui_mainScreenStopButton, "1");
     lv_obj_add_flag(cui_mainScreenStopButton, LV_OBJ_FLAG_CLICKABLE);                                                                                                                                                                                                      /// Flags
@@ -834,6 +849,38 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_style_pad_column(cui_mainScreenStopButton, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_color(cui_mainScreenStopButton, lv_color_hex(0xff682a), LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(cui_mainScreenStopButton, 255, LV_PART_MAIN | LV_STATE_PRESSED);
+
+    // The button of the objects of the plate.
+    //
+    // The row of the transport is only on the screen while the printer is
+    // printing, so the button is only there when there is something to skip.
+    //
+    // The word is written in the ordinary font of the device and not in the
+    // font of the marks of the top bar: that font has no capital letters,
+    // and the word has to be read at a glance.
+    lv_obj_t *cui_mainScreenObjectsButton;
+    cui_mainScreenObjectsButton = lv_label_create(cui_mainScreenController);
+    lv_obj_set_height(cui_mainScreenObjectsButton, 48);
+    lv_obj_set_width(cui_mainScreenObjectsButton, 76);
+    lv_obj_set_flex_grow(cui_mainScreenObjectsButton, 0);
+    lv_label_set_text(cui_mainScreenObjectsButton, "OBJECTS");
+    lv_obj_add_flag(cui_mainScreenObjectsButton, LV_OBJ_FLAG_CLICKABLE);                                                                                                                                                                                                      /// Flags
+    lv_obj_clear_flag(cui_mainScreenObjectsButton, LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SNAPPABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_CHAIN); /// Flags
+    lv_obj_set_scrollbar_mode(cui_mainScreenObjectsButton, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_text_align(cui_mainScreenObjectsButton, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_font(cui_mainScreenObjectsButton, &lv_font_montserrat_14, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_radius(cui_mainScreenObjectsButton, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_border_color(cui_mainScreenObjectsButton, lv_color_hex(0x888888), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_border_opa(cui_mainScreenObjectsButton, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(cui_mainScreenObjectsButton, 1, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_left(cui_mainScreenObjectsButton, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_right(cui_mainScreenObjectsButton, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_top(cui_mainScreenObjectsButton, 16, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_bottom(cui_mainScreenObjectsButton, 16, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_row(cui_mainScreenObjectsButton, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_column(cui_mainScreenObjectsButton, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_color(cui_mainScreenObjectsButton, lv_color_hex(0x0a84ff), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(cui_mainScreenObjectsButton, 255, LV_PART_MAIN | LV_STATE_PRESSED);
 
     lv_obj_t *cui_mainScreenProgressBar;
     cui_mainScreenProgressBar = lv_slider_create(cui_mainScreenPlayer);
@@ -1222,10 +1269,12 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     children[UI_COMP_HOMECOMPONENT_MAINSCREENRIGHT_MAINSCREENTEMPS_MAINSCREENCHAMBERTEMP] = cui_mainScreenChamberTemp;
     children[UI_COMP_HOMECOMPONENT_MAINSCREENRIGHT_MAINSCREENTEMPS_MAINSCREENCHAMBERTEMP_MAINSCREENCHAMBERTEMPICON] = cui_mainScreenChamberTempIcon;
     children[UI_COMP_HOMECOMPONENT_MAINSCREENRIGHT_MAINSCREENTEMPS_MAINSCREENCHAMBERTEMP_MAINSCREENCHAMBERTEMPVALUE] = cui_mainScreenChamberTempValue;
+    children[UI_COMP_HOMECOMPONENT_MAINSCREENLEFT_MAINSCREENPLAYER_MAINSCREENCONTROLLER_MAINSCREENOBJECTSBUTTON] = cui_mainScreenObjectsButton;
     lv_obj_add_event_cb(cui_homeComponent, get_component_child_event_cb, LV_EVENT_GET_COMP_CHILD, children);
     lv_obj_add_event_cb(cui_homeComponent, del_component_child_event_cb, LV_EVENT_DELETE, children);
     lv_obj_add_event_cb(cui_mainScreenPlayPauseButton, ui_event_comp_homeComponent_mainScreenPlayPauseButton, LV_EVENT_ALL, children);
     lv_obj_add_event_cb(cui_mainScreenStopButton, ui_event_comp_homeComponent_mainScreenStopButton, LV_EVENT_ALL, children);
+    lv_obj_add_event_cb(cui_mainScreenObjectsButton, ui_home_objects_on_clicked, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(cui_mainScreenSpeedDropDown, ui_event_comp_homeComponent_mainScreenSpeedDropDown, LV_EVENT_ALL, children);
     lv_obj_add_event_cb(cui_mainScreenBedTemp, ui_event_comp_homeComponent_mainScreenBedTemp, LV_EVENT_ALL, children);
     lv_obj_add_event_cb(cui_mainScreenNozzleTemp, ui_event_comp_homeComponent_mainScreenNozzleTemp, LV_EVENT_ALL, children);

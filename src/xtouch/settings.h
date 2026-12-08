@@ -3,6 +3,7 @@
 
 #include "xtouch/secrets.h"
 #include "xtouch/types.h"
+#include "xtouch/printer_id.h"
 
 void xtouch_settings_save(bool onlyRoot = false)
 {
@@ -147,6 +148,11 @@ void xtouch_settings_loadSettings()
     xtouch_screen_setBrightness(xTouchConfig.xTouchBacklightLevel);
 
     xtouch_screen_invertColors();
+
+    // The number that Bambuddy gives to the printer belongs to the printer
+    // and to the address of Bambuddy. When either of them changes, the
+    // number is looked up again.
+    xtouch_printer_id_forget();
 }
 
 #endif
