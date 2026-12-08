@@ -126,22 +126,45 @@ does not change from one boot to the next. If the list of the networks is
 empty, the device has not found any yet: wait a moment and open the page
 again, or type the name of the network by hand.
 
-### 1.1 The page of the portal is a wizard
+### 1.1 The page of the portal is a page of sections
 
-The page has six steps, and the phone walks through them one at a time:
+The page is **not a walk**. Every part of the setup is a section, and every
+section can be opened at will: the menu at the top of the page is a list of
+links, and a touch on one of them opens that part and nothing else.
 
-| Step | What is in it |
+| Section | What is in it |
 |---|---|
-| 1. The network of the device | the list of the networks around the device with a search, the name of the network and its password |
-| 2. The printer | the host, the code, the serial and the model of the printer, the account of the cloud and the printer of the account |
-| 3. Where the status comes from | the source of the status and the fields of that source |
-| 4. The filament of the slots | the slots of the AMS of the printer, and the kind, the profile and the colour of every slot |
-| 5. The screen of the device | the screen of the device as it is, picture by picture |
-| 6. The updates of the device | the place of the updates and the way out of the cloud |
+| `network` | the list of the networks around the device with a search, the name of the network and its password |
+| `printer` | the host, the code, the serial and the model of the printer, the account of the cloud and the printer of the account |
+| `status` | the source of the status and the fields of that source |
+| `filament` | the address of Bambuddy and its key, the slots of the AMS of the printer, and the kind, the profile and the colour of every slot |
+| `updates` | the place of the updates and the way out of the cloud |
 
-The buttons at the foot of the page (`BACK`, `NEXT`, `SAVE`) walk through the
-steps. A browser that does not run scripts shows every step at once, and the
-page still works: the form is one form and the save button sends everything.
+The section that is open is in the address of the browser:
+`https://192.168.0.83/#filament` opens the part about the filaments, and the
+button of the browser that goes back goes to the section that was open before
+it. The walk used to send the browser back to the beginning of the pairing,
+which is of no use to anybody: the user who wants to add a Bambuddy opens the
+section `filament` and comes back to the page he was on.
+
+**The save is always there.** The button `Save and restart` is at the foot of
+every section, and it sends the whole form: the sections are parts of one
+form, so the page saves everything that is in it, whichever section is open.
+
+**The fields of the source of the status.** The section `status` shows the
+source of the status as a list of radio buttons, and the fields of the source
+that is chosen — and only those fields. The fields of the other sources are
+hidden, so the page does not show a field for a source that is not in use.
+
+**The screen of the device has a page of its own.** It is at
+`https://192.168.0.83/mirror`. It is not a section of the setup: it is a
+picture of the device and not a part of the setup.
+
+A browser that does not run scripts shows every section at once, and the page
+still works: the form is one form and the save button sends everything. The
+picker of the filaments is the one part that needs the scripts, so a browser
+without them is offered the old page of the slots (`/ams`), which does the
+same thing.
 
 Every choice in the page is a **list of radio buttons**, never a drop-down: a
 drop-down on a phone hides the choices behind a touch, and the user has to
@@ -197,15 +220,23 @@ The connection of the printer is made in the background and the page does not
 wait for it on purpose — but the two cannot be at the same place at the same
 time.
 
-### 1.1.1 The filament of the slots (step 4)
+### 1.1.1 The filament of the slots (the section `filament`)
 
-The step shows the slots of the AMS of the printer. Every slot is a list of
-choices:
+The section holds the **address of Bambuddy and its key** as well as the slots
+of the AMS of the printer. The address is the place where the list of the
+materials of the user comes from; the button `REFRESH` asks Bambuddy for the
+list again, which is wanted after a new spool has been added to it.
+
+The slots are a list of choices, and the choice is made **in the same page** —
+there is no other page to go to:
 
 1. the **slot** itself, with the colour it has now,
 2. the **kinds** of the material (a page of them at a time),
 3. the **profiles** of the kind that is chosen (a page of them at a time),
 4. the **colours** of the profile (a grid of them).
+
+The choices come from the device as JSON (`GET /ams/list`) and the page draws
+them as radio buttons, so the page and the device always show the same list.
 
 The choice is written to the printer as soon as it is made: the device holds
 it until its next turn in the loop and then sends the command to the printer.
@@ -214,11 +245,11 @@ The colour of a filament is drawn as a **square of that colour** next to the
 name, so the white, the black and the grey can be told apart — a name alone
 is not enough on a small screen.
 
-### 1.1.2 The screen of the device (step 5)
+### 1.1.2 The screen of the device (the page `/mirror`)
 
-The fifth step shows the screen of the device **as it is**, in the size it has
-(320 by 240 pixels). The device draws its screen in pieces, and every piece
-is sent to the browser as it is drawn: the piece says where it is on the
+The page `/mirror` shows the screen of the device **as it is**, in the size it
+has (320 by 240 pixels). The device draws its screen in pieces, and every
+piece is sent to the browser as it is drawn: the piece says where it is on the
 screen and carries the colours of its pixels, and the browser puts the pieces
 together in a canvas of the size of the screen. The letters of the device are
 the letters of the browser.
@@ -238,10 +269,10 @@ When a piece does not fit (a browser that reads too slowly), the piece is
 dropped and the device is asked to draw the screen again, so the browser gets
 a whole picture in the end.
 
-**The address of the step.** The step that is open is in the address of the
-browser: `https://192.168.0.83/#screenStep` opens the step with the screen of
-the device at once, and the address follows the step when the user walks
-through the wizard. A phone may be sent straight to the screen of the device.
+**The address of the section.** The section that is open is in the address of
+the browser: `https://192.168.0.83/#filament` opens the part about the
+filaments at once, and the address follows the section when the user walks
+through the menu. A phone may be sent straight to a part of the setup.
 
 **The shape of the stream.** The stream is a row of messages. Every message
 has a head of twelve bytes and, for a piece, the colours of its pixels:
@@ -278,7 +309,7 @@ There the bulb shows the state the **printer** reported (`lights_report`), not
 the state the button would like: the printer is the only one that knows. The
 bulb is red when the printer is away, because the command cannot go out.
 
-See [§7.2](#72-the-light-of-the-chamber).
+See [§8.2](#82-the-light-of-the-chamber).
 
 ### 1.2 The device is already on the network of the user
 
@@ -547,10 +578,10 @@ reachable: the topic of the status is not the topic of the user. The topic
 of a Home Assistant feed is the one the user has given to the integration;
 the exact topic field overrides the one the device would build itself.
 
-The source of the status is also chosen in the portal: the third step of the
-wizard has the list of the sources and the fields of the source that is
-chosen. What is written there goes into the settings of the device, so the
-editor of the AMS and the portal change the same thing.
+The source of the status is also chosen in the portal: the section `status`
+has the list of the sources and the fields of the source that is chosen — and
+only those fields. What is written there goes into the settings of the
+device, so the editor of the AMS and the portal change the same thing.
 
 ---
 
@@ -624,7 +655,69 @@ shows up on the printer.
 
 ---
 
-## 6. The secrets of the device
+## 6. The objects of the plate: skipping an object
+
+While the printer is printing, the home screen has an **OBJECTS** button. It
+opens a panel with the plate of the printer, seen from above and **with the
+front of the plate at the bottom** — the front is the side the user stands on,
+and it is drawn as a blue line at the bottom of the plate.
+
+**What to look at.**
+
+- Every object of the plate is a **dot with its number**. A dot that the
+  printer says is skipped is drawn in another colour.
+- A touch on the plate chooses the object that is nearest to the touch, and
+  the name of that object is written under the plate.
+- The foot of the panel has `SKIP`, `CLEAR`, `RELOAD` and the cross that
+  closes it. `SKIP` sends the command, `CLEAR` gives the choice up and
+  `RELOAD` asks for the list of the objects again.
+- The panel says what really happened: `THE PRINTER SKIPS THEM AFTER THIS
+  LAYER` when the command went out to the printer, and `THE COMMAND DID NOT
+  GO OUT. THE PRINTER IS NOT ANSWERING` when it did not. The device never
+  says that the printer is skipping something when the command never left the
+  device.
+
+**Where the list of the objects comes from.** The printer does **not** tell the
+device which objects are on the plate: the list lives in the file of the
+sliced print, and that file is far too big for the device to read it. The list
+therefore comes from **Bambuddy**, which keeps the file of the print and reads
+it (`GET /api/v1/printers/<id>/print/objects`). The address of Bambuddy and
+its key are in the section `filament` of the page of the setup.
+
+The **command** that skips the object goes to the printer itself, over the
+connection of the printer, and it is the same command for every source of the
+status:
+
+```json
+{"print":{"command":"skip_objects","sequence_id":"3","obj_list":[504]}}
+```
+
+The ids are the `identify_id` of the objects in the sliced file — the ids the
+printer knows the objects by. The command is built in
+`src/xtouch/objects_command.hpp` and checked by
+`test/native/objects_test.cpp`: a wrong id skips the wrong object on a
+printer that is printing, and there is no way to take that back.
+
+**What the printer says.** The printer tells in its status which objects are
+skipped (`print.s_obj`). The device reads that list and draws the skipped
+objects in another colour, so the panel shows the truth and not the wish of
+the user.
+
+**When the panel does not open.** The skip is a thing the printer can do, and
+not every printer can do it:
+
+- a plate with **one object** cannot be skipped: the print would end at once,
+- a plate with **more than sixty-four objects** cannot be skipped,
+- the printer may say what it can do (`print.fun`, bit forty-nine). A printer
+  that says nothing about it is not held back because of it — many printers
+  say nothing about many things.
+
+The panel says where the list comes from when Bambuddy is not set:
+`THE LIST OF THE OBJECTS COMES FROM BAMBUBUDDY. SET IT IN THE SETTINGS`.
+
+---
+
+## 7. The secrets of the device
 
 The passwords of the device are not in the files of the device: they live in
 the NVS of the chip.
@@ -671,7 +764,7 @@ a wall.
 
 ---
 
-## 7. The corner cases of the screen
+## 8. The corner cases of the screen
 
 The screen of the device is small: 240 by 320. These are the corners that
 were checked on the host and that the glass shows best.
@@ -704,7 +797,7 @@ were checked on the host and that the glass shows best.
   the page. The mark of the camera comes and goes with the camera of the
   printer, and the boxes of the slots keep their place when it goes.
 
-### 7.1 The memory of the screen
+### 8.1 The memory of the screen
 
 The screen of the device and the memory of the chip share the same DRAM. The
 memory of the screen is one pool of **44 KB** (`LV_MEM_SIZE` in
@@ -744,7 +837,7 @@ instead of 16 717. The plan is in [TLS-MEMORY.md](TLS-MEMORY.md).
 
 ---
 
-## 7.2 The light of the chamber
+## 8.2 The light of the chamber
 
 The light of the chamber is in the **settings** of the device, not on every
 screen. The bulb is honest: it shows the state the **printer** reported
@@ -769,7 +862,7 @@ light.
 
 ---
 
-## 8. The updates of the device
+## 9. The updates of the device
 
 The device can update itself over the air. The place where it looks for its
 updates is published with the build: the list of the updates (`ota.json`) is
@@ -792,7 +885,7 @@ update itself; the other one (`xtouch28-full`) is flashed over USB.
 
 ---
 
-## 9. What to do when something goes wrong
+## 10. What to do when something goes wrong
 
 | What happened | What to do |
 |---|---|
@@ -809,7 +902,7 @@ update itself; the other one (`xtouch28-full`) is flashed over USB.
 
 ---
 
-## 10. The tests that run before every build
+## 11. The tests that run before every build
 
 ```sh
 ./test/native/run.sh      # the parsers, the cloud, the form, the secrets

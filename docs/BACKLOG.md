@@ -36,11 +36,12 @@ setup change the same thing.
 
 ### B6 — The documentation of what the device does now — **done**
 
-The readme and `BRING-UP.md` tell what the device does now: the wizard of six
-steps, the catalogue of the materials and the three steps of the picker, the
-boxes of the AMS in the top bar, the page of the filaments with the colours,
-the watch of the screen of the device, the light of the chamber in the settings
-of the device, the memory of the screen and the two connections of TLS.
+The readme and `BRING-UP.md` tell what the device does now: the page of
+sections, the catalogue of the materials and the three steps of the picker,
+the boxes of the AMS in the top bar, the page of the filaments with the
+colours, the watch of the screen of the device, the objects of the plate, the
+light of the chamber in the settings of the device, the memory of the screen
+and the two connections of TLS.
 
 ### B7 — The light of the chamber, from end to end — **done**
 
@@ -55,8 +56,8 @@ the rest of the settings of the printer are.
 
 ### B8 — The screen of the device in the page — **done**
 
-The fifth step of the page shows the screen of the device **as it is**, in the
-size it has (320 by 240). The device draws its screen in pieces, and every
+The page of the screen of the device shows it **as it is**, in the size it has
+(320 by 240). The device draws its screen in pieces, and every
 piece is sent to the browser as it is drawn: the piece says where it is on the
 screen and carries the colours of its pixels, and the browser puts the pieces
 together in a canvas. The letters of the device are the letters of the
@@ -213,6 +214,74 @@ in ten seconds). The host test measures the top bar as well: the marks do not
 overlap, the boxes of the slots keep their place — with a camera and without
 one —, the mark has the dark squares of a code, and a touch on it opens the
 screen of the setup (2 559 checks).
+
+### B11 — The page of the setup is a page of sections and not a walk — **done**
+
+The page of the setup was a wizard of six steps, and the steps could only be
+walked in one direction. The user who had paired the device and wanted to add
+a Bambuddy had to walk through the pairing again to get to the place where
+the source of the status is chosen — and the button of the browser that goes
+back sent him to the beginning of the pairing, which is of no use to anybody.
+
+The page is now a **page of sections**: `network`, `printer`, `status`,
+`filament` and `updates`. The menu at the top of the page is a list of links,
+the section that is open is in the address of the browser, and the button of
+the browser goes back to the section that was open before it.
+
+- The **save** is at the foot of every section, and it saves the whole form,
+  whichever section is open.
+- The **filaments** are chosen in the same page: the section `filament` holds
+  the address of Bambuddy and its key, the slots of the AMS of the printer,
+  and the kinds, the profiles and the colours of every slot. The choices come
+  from the device as JSON (`GET /ams/list`) and are drawn as radio buttons,
+  so the page and the device always show the same list. The old page of the
+  slots (`/ams`) is still there for the browsers that do not run scripts.
+- The **fields of the source of the status** are grouped per source, and the
+  page shows only the fields of the source that is chosen.
+- The step of the **screen of the device** is gone: it was a picture and not a
+  part of the setup, so it has a page of its own (`/mirror`).
+
+Measured on the device with a real browser: the page opens in **2.5 seconds**
+and holds **20 324 bytes**, the menu opens the section that is touched, the
+button of the browser goes back to the section that was open before it and
+the forward comes back to it, and only the fields of the source that is
+chosen are in the page.
+
+### B12 — The objects of the plate can be skipped from the device — **done**
+
+Home Assistant can skip an object of the plate while the printer is printing,
+and the device could not. The home screen has now an **OBJECTS** button that
+is there while the printer is printing. It opens a panel with the plate of
+the printer, seen from above and **with the front of the plate at the
+bottom**, and the user chooses the object to skip with a touch.
+
+The **list of the objects** comes from Bambuddy
+(`GET /api/v1/printers/<id>/print/objects`): the printer does not tell the
+device which objects are on the plate, because the list lives in the file of
+the sliced print and that file is far too big for the device to read. The
+**command** that skips the object goes to the printer itself, over the
+connection of the printer, and it is the same command for every source of the
+status.
+
+The panel is honest: it says `THE PRINTER SKIPS THEM AFTER THIS LAYER` only
+when the command really went out, and `THE COMMAND DID NOT GO OUT. THE
+PRINTER IS NOT ANSWERING` when it did not. The objects that the printer says
+are skipped (`print.s_obj`) are drawn in another colour.
+
+Measured on the device: the panel shows the three objects of the plate in the
+right places, with the front at the bottom, and the command
+
+```json
+{"print":{"command":"skip_objects","sequence_id":"3","obj_list":[504]}}
+```
+
+went out to the printer. **The printer took it**: its own status says
+`s_obj: [504]`.
+
+The panel is measured by the harness of the screen as well: the button is
+where it should be, the plate turns the millimetres of the printer into
+pixels with the front at the bottom, a touch chooses the object that is
+nearest, and the panel says what really happened (2 586 checks).
 
 ---
 

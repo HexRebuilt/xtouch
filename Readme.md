@@ -110,8 +110,10 @@ The choice between USB and the JST 1.25 4-pin connector depends on your preferen
 - **The material is chosen in three steps**: a row of chips for the kinds that are used most, a list of all the kinds with the number of profiles of each, then the profiles of the kind and the colours of the profile. The spools of the user come first.
 - **Where the status comes from**: The screen always sends its commands to the printer itself. The state it shows can come from the printer, from a Home Assistant feed of the user (MQTT), from a Bambuddy instance (MQTT or HTTPS) or from the Bambu Cloud.
 - **The Bambu Cloud**: The account of the user gives the screen its printers and the spools of the user, so the screen can be paired with a printer without typing the code of the printer by hand. The account is filled in on the phone, in the page of the setup.
-- **The page of the setup is a wizard**: six steps — the network of the screen, the printer, the place the status comes from, the filament of the slots, the screen of the screen and the updates. The page is on the network of the user when the screen is on it, so the phone does not have to join a network of the screen first, and the QR code on the screen opens the page.
-- **The screen of the screen is in the page**: the fifth step shows the screen of the device as it is, piece by piece, in the size the device has. The device sends every piece of its screen as it draws it, and the browser puts the pieces together. The screen of the device keeps working all the time; the page only watches it.
+- **The page of the setup is a page of sections**: the network, the printer, the place the status comes from, the filament of the slots and the updates are sections of one page, and every one of them can be opened at will. The section that is open is in the address of the browser, so the button of the browser that goes back goes to the section that was open before it — and not to the beginning of the pairing. The save is at the foot of every section, and the filament of a slot is chosen in the same page: the slot, the kind, the profile and the colour, all as lists of radio buttons. The page is on the network of the user when the screen is on it, so the phone does not have to join a network of the screen first, and the QR code on the screen opens the page.
+- **The source of the status is chosen in the page**: the printer, Home Assistant, Bambuddy (MQTT or HTTPS) and the Bambu Cloud are radio buttons, and the page shows the fields of the source that is chosen. The address of Bambuddy and its key, the address of the broker of Home Assistant and the serial of the printer are all filled in from the browser.
+- **The screen of the screen is in the page**: the page `/mirror` shows the screen of the device as it is, piece by piece, in the size the device has. The device sends every piece of its screen as it draws it, and the browser puts the pieces together. The screen of the device keeps working all the time; the page only watches it.
+- **The objects of the plate can be skipped**: while the printer is printing, the home screen has an `OBJECTS` button. It opens the plate of the printer, seen from above with the front at the bottom, and the user chooses the object to skip with a touch. The list of the objects comes from Bambuddy and the command goes to the printer itself.
 - **The light of the chamber is in the settings of the device**: the bulb in the settings of the screen turns the light of the printer on and off. It is not on the page of the setup: the page is for the setup, the light is for the day.
 - **The phone reads the label of the printer**: a button in the page of the setup reads a picture of the label of the printer with the camera of the phone and fills in the host, the code, the serial and the model. The picture never leaves the phone. The reader is a program of the internet, so the phone needs internet for it; every field can also be typed by hand.
 - **The page of the setup is a page of the device, not a page of a server**: it is served by the device itself, over HTTPS, with a certificate the device made for itself. Nothing is sent to any cloud account unless an account is filled in.
@@ -169,14 +171,22 @@ The screen has no network yet, so it opens one of its own and shows it on the sc
 
 Join that network with the phone and open `https://192.168.4.1/` in the browser of the phone. The browser will warn that the certificate of the screen is not known — that is expected, the screen makes its own certificate, and the warning is the price of not sending the phone to a certificate office. Continue anyway.
 
-The page is a **wizard** of six steps:
+The page is a **page of sections**, and every one of them can be opened at
+will — the menu at the top of the page is a list of links:
 
 1. **The network of the screen** — a list of the networks around the screen with a search; pick one or type the name. The password of the network is only needed here. The screen only looks around when the radio is carrying nothing, so the list is there when the screen has no network of its own; when it is already on your network, the link under the list looks for the networks around it.
 2. **The printer** — the address, the access code, the serial number and the model. The button **Read the picture** lets the phone read the label of the printer with its camera and fill these in; the picture never leaves the phone. The account of the Bambu Cloud is filled in here as well, with the printer of the account in a list.
 3. **Where the status comes from** — the printer itself, a Bambuddy instance, a Home Assistant feed or the Bambu Cloud, with the fields of the source that is chosen.
-4. **The filament of the slots** — the slots of the AMS of the printer, the kind of the material of every slot, the profile and the colour. The choice is written to the printer as soon as it is made.
-5. **The screen of the screen** — the screen of the device as it is, piece by piece, in the size the device has. The device keeps working all the time; the page only watches it, and it cannot touch the device.
-6. **The updates of the screen** — where the screen looks for its updates, and the way out of the cloud.
+4. **The filament of the slots** — the address of Bambuddy and its key, the slots of the AMS of the printer, the kind of the material of every slot, the profile and the colour. The choice is written to the printer as soon as it is made.
+5. **The updates of the screen** — where the screen looks for its updates, and the way out of the cloud.
+
+The section that is open is in the address of the browser, so the button of
+the browser that goes back goes to the section that was open before it. The
+**Save** button is at the foot of every section, and it saves the whole form.
+
+The screen of the screen is **not** one of the sections: it is a picture and
+not a part of the setup, so it has a page of its own at
+`https://<address of the screen>/mirror`.
 
 Then press **Save and restart**.
 
@@ -207,6 +217,7 @@ Nothing is sent to any cloud account unless you fill in an account, and no brows
 
   - **Idle State**: When the printer is not in use, it displays a "Ready" message with the main logo.
   - **Printing State**: During printing, it provides pause/stop buttons, a progress bar, layer info, and a print speed selector for real-time control and monitoring.
+  - **The objects of the plate**: While the printer is printing, the row of the transport has an `OBJECTS` button. It opens the plate of the printer, seen from above with the front at the bottom; a touch chooses the object to skip and `SKIP` sends the command to the printer. The panel says what really happened: it does not say that the printer is skipping something when the command never left the device.
 
 ### Temperature / Fan Screen
 
@@ -353,9 +364,18 @@ script from another place — so it works on a network without internet. The one
 thing that is fetched from the internet is the reader of the pictures, and only
 when the phone asks for it.
 
-The step that is open is in the address of the browser: the address follows the
-step, and `https://<address of the device>/#screenStep` opens the step with
-the screen of the device at once.
+The page is a **page of sections** and not a walk: the network, the printer, the
+place the status comes from, the filament of the slots and the updates are
+sections of one page, and every one of them can be opened at will. The section
+that is open is in the address of the browser — the address follows the
+section, and `https://<address of the device>/#filament` opens the part about
+the filaments at once — so the button of the browser that goes back goes to
+the section that was open before it. The save is at the foot of every section
+and saves the whole form, whichever section is open.
+
+The **screen of the device** is not a section of the setup: it is a picture and
+not a part of the setup, so it has a page of its own at
+`https://<address of the device>/mirror`.
 
 The page opens in about two and a half seconds: the device makes a lot of
 maths for the handshake of TLS, and the page itself goes out in a handful of
@@ -367,9 +387,10 @@ for it with the link under the list of the networks. When the device is trying
 to reach the printer at the same time, the two want the same radio and the
 same memory, and the page waits for the printer.
 
-The device serves **one visitor at a time**. The fifth step watches the screen
-of the device, and that watch holds the portal while it lasts; the other steps
-are quick. The screen of the device keeps working all the time in every case.
+The device serves **one visitor at a time**. The page of the screen of the
+device watches it, and that watch holds the portal while it lasts; the other
+pages are quick. The screen of the device keeps working all the time in every
+case.
 
 ## The memory of the screen
 
