@@ -321,6 +321,17 @@ g++ -std=c++14 -O1 -Wall \
 
 "$OUT/print_state_test"
 
+# The source that a fetch of the spools uses. A fetch that takes the address
+# that is written in the page must not write it into the settings of the
+# device: the settings are written by the save of the page and by nothing
+# else.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    "$ROOT/test/native/materials_source_test.cpp" \
+    -o "$OUT/materials_source_test"
+
+"$OUT/materials_source_test"
+
 # The list of the updates is written by a script of the build, so it has a
 # test of its own.
 python3 "$ROOT/test/native/ota_manifest_test.py"

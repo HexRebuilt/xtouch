@@ -206,8 +206,51 @@ gone. The device says so when it happens: the test of a section tells the
 user that the device **did not have the memory** for the question, and not
 that the thing refused the certificate.
 
-## The rooms that are asked for too late
+## One secure connection at a time
 
+The chip has room for **one** secure connection of its own at a time. A
+connection of TLS wants about twenty-two kilobytes in one piece (the room of
+the records, in and out), and the pool of eight bits of the chip has about
+forty-five thousand bytes free when the device is quiet.
+
+The device therefore keeps **one** connection open and makes every question
+through it. The connection with the instance of BambuBuddy is opened as soon
+as the network of the user is there, and it is kept between the questions:
+the handshake is made once, and the memory of the chip is the same after every
+question.
+
+Two things follow from that, and both were learned the hard way:
+
+- **The connection with the instance is never closed.** A second handshake on
+  this chip does not work: the pool is in pieces by then, the arithmetic of
+  the key of four thousand and ninety-six bits cannot find its four pieces of
+  a kilobyte, and the handshake says that the certificate is "not correctly
+  signed by the trusted CA" — which is a lie: the truth is that the chip had no
+  room left. The connection that is open is therefore **kept**, and a question
+  that wants a room of its own has to wait for it.
+- **The question of the certificate of the printer needs a room of its own**,
+  and there is none while the connection with the instance is open. The test of
+  the section `printer` says so instead of pretending that the certificate was
+  refused:
+
+  ```
+  The certificate of the printer was not tried: the device is talking to the
+  instance of Bambuddy, and the memory of the chip does not have room for two
+  secure connections at the same time.
+  ```
+
+  That is not a fault: while the status comes from the instance, the printer is
+  not asked over MQTT at all, and the certificate of the printer is not needed.
+  When the device talks to the printer over MQTT, **that connection is the
+  question of the certificate**, and the device remembers the answer.
+
+The page of the setup holds the room of the chip while it writes a page, so
+that the handshake of the printer does not walk into a memory that is in
+pieces. The test of a section holds the room only while it is asking, so that
+the page is not kept waiting for twenty seconds — and the page waits for the
+room instead of being closed.
+
+## The rooms that are asked for too late
 A room that is asked for **after** the memory of the chip is in pieces is a
 room that is not given. The handshake of TLS breaks the pool of the chip into
 pieces of about five hundred bytes, and a room of four kilobytes that is

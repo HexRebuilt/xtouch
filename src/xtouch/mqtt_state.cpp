@@ -6,10 +6,18 @@
 
 volatile bool xtouchMqttTalking = false;
 volatile bool xtouchMqttOnHold = false;
-volatile int xtouchMqttAnswer = 0;
+
+// The answer of the printer starts at "the device has not reached the
+// printer yet".
+//
+// The answer 0 is the answer of a printer that took the device. A device that
+// has not tried yet must not say that the printer took it: the page of the
+// setup says what the device knows, and a device that knows nothing says
+// nothing.
+volatile int xtouchMqttAnswer = -1;
 const char *xtouchMqttPrinterHost = "";
 volatile bool xtouchDatasourceTalking = false;
-volatile int xtouchDatasourceAnswer = 0;
+volatile int xtouchDatasourceAnswer = -1;
 
 // The words of an answer of the printer, in the language of a person.
 //

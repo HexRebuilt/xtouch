@@ -30,7 +30,12 @@
 // The page of the setup wants the same room as the question, and the page
 // must always come. A short wait means that a question is put off while the
 // page is being served, instead of the page waiting for the question.
-#define XTOUCH_HTTP_LOCK_WAIT 2000
+//
+// The wait is long enough for a page to be written: the page of the setup
+// goes out in pieces, and a page takes a couple of seconds. A question that
+// is put off because a page was being written would say that BambuBuddy did
+// not answer while the instance was answering very well.
+#define XTOUCH_HTTP_LOCK_WAIT 10000
 
 // True when the address is a secure one.
 inline bool xtouch_url_is_secure(const char *url)

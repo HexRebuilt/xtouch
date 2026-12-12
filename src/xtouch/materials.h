@@ -86,8 +86,14 @@ void xtouch_materials_clear_remote(void);
 // unreachable.
 int xtouch_materials_refresh_remote(void);
 
-// Stores the address and the key of the remote source and persists them.
-void xtouch_materials_set_source(const char *url, const char *key);
+// Asks the source for the list of the spools and fills the library of the
+// materials with them. The address and the key are the ones of the question.
+//
+// The fetch does **not** change the settings of the device: the settings are
+// written by the save of the page of the setup. Returns the number of
+// materials added, or a negative value when the source is not there or did
+// not answer.
+int xtouch_materials_fetch_spools(const char *url, const char *key);
 
 #ifdef __cplusplus
 } /*extern "C"*/

@@ -31,6 +31,7 @@
 #include "checks.h"
 #include "checks_json.hpp"
 #include "client_lock.h"
+#include "datasource.h"
 #include "debug.h"
 #include "http.hpp"
 #include "mqtt_state.h"
@@ -317,6 +318,52 @@ static const char *xtouch_check_key(const XTouchFormFields *fields)
     return xTouchConfig.xTouchBambuddyApiKey;
 }
 
+// The address of BambuBuddy that the question uses.
+//
+// The page of the setup shows the address that the device knows, and the
+// field is empty only when the device knows none. An empty field is the
+// address that the device knows, in every case: a test that says "there is
+// no address of BambuBuddy" when the device has one is a test that lies.
+static const char *xtouch_check_url(const XTouchFormFields *fields)
+{
+    if (fields != NULL && fields->bambuddyUrl[0] != '\0')
+    {
+        return fields->bambuddyUrl;
+    }
+
+    return xTouchConfig.xTouchBambuddyUrl;
+}
+
+// Says what the number of the answer of BambuBuddy means.
+//
+// A number on its own is a number that the user cannot use. The common
+// answers have a name: 401 and 403 are a key that is not taken, 404 is an
+// address that is not an address of BambuBuddy, and 500 and more is an
+// instance that is in trouble.
+static void xtouch_check_say_status(XTouchCheckJob *job, int status)
+{
+    char line[XTOUCH_CHECK_LINE_MAX];
+
+    if (status == 404)
+    {
+        xtouch_check_add(job, false,
+                         "BambuBuddy answered 404: the address is not an address of BambuBuddy. "
+                         "The address of the instance is wrong.");
+        return;
+    }
+
+    if (status >= 500)
+    {
+        snprintf(line, sizeof(line),
+                 "BambuBuddy answered with the number %d: the instance is in trouble.", status);
+        xtouch_check_add(job, false, line);
+        return;
+    }
+
+    snprintf(line, sizeof(line), "BambuBuddy answered with the number %d.", status);
+    xtouch_check_add(job, false, line);
+}
+
 // Asks BambuBuddy about the printers of the account.
 //
 // The answer of BambuBuddy is slow, and the test is made in the background,
@@ -327,7 +374,7 @@ static const char *xtouch_check_key(const XTouchFormFields *fields)
 // printers.
 static bool xtouch_check_bambuddy_printers(XTouchCheckJob *job, int *printerId)
 {
-    const char *url = job->fields.bambuddyUrl;
+    const char *url = xtouch_check_url(&job->fields);
 
     if (url[0] == '\0')
     {
@@ -397,7 +444,7 @@ static bool xtouch_check_bambuddy_printers(XTouchCheckJob *job, int *printerId)
 // list is not empty, and the device says how many there are.
 static bool xtouch_check_bambuddy_spools(XTouchCheckJob *job, int *count)
 {
-    const char *url = job->fields.bambuddyUrl;
+    const char *url = xtouch_check_url(&job->fields);
 
     if (url[0] == '\0')
     {
@@ -424,9 +471,7 @@ static bool xtouch_check_bambuddy_spools(XTouchCheckJob *job, int *count)
         }
         else if (status > 0)
         {
-            char line[XTOUCH_CHECK_LINE_MAX];
-            snprintf(line, sizeof(line), "BambuBuddy answered with the number %d.", status);
-            xtouch_check_add(job, false, line);
+            xtouch_check_say_status(job, status);
         }
         else
         {
@@ -545,6 +590,20 @@ static void xtouch_check_connection(XTouchCheckJob *job, const char *host)
         return;
     }
 
+    // The printer is not asked at all when the status comes from the
+    // instance of BambuBuddy.
+    //
+    // The device talks to the printer over MQTT only when the status comes
+    // from the printer. When the status comes from the instance, the printer
+    // is reached through the API of the instance, and the answer of a
+    // connection that was never made says nothing about the printer.
+    if (xtouch_datasource_uses_bambuddy_rest())
+    {
+        xtouch_check_add(job, true, "The device does not talk to the printer: the status comes from "
+                                    "the instance of BambuBuddy.");
+        return;
+    }
+
     snprintf(line, sizeof(line), "The device is not talking to the printer: %s.",
              xtouch_mqtt_printer_words(xtouchMqttAnswer));
     xtouch_check_add(job, false, line);
@@ -651,34 +710,87 @@ static void xtouch_check_printer(XTouchCheckJob *job)
     {
         XTouchCertificateSlot slot = XTOUCH_CERTIFICATE_SLOT_NONE;
 
-        switch (xtouch_check_tls(host, 8883, XTOUCH_CERTIFICATE_PRINTER, job->fields.serial, &slot))
+        if (xtouch_certificate_taken(XTOUCH_CERTIFICATE_PRINTER, XTOUCH_CERTIFICATE_SLOT_USER))
         {
-            case XTOUCH_CHECK_TLS_OK:
-                if (slot == XTOUCH_CERTIFICATE_SLOT_USER)
-                {
-                    xtouch_check_add(job, true, "The printer took your certificate.");
-                }
-                else
-                {
+            // The device has already asked the printer with the certificate of
+            // the user, and the printer took it. The connection of the device
+            // with the printer is the question of the certificate.
+            xtouch_check_add(job, true, "The printer took your certificate.");
+        }
+        else if (xtouch_certificate_refused(XTOUCH_CERTIFICATE_PRINTER, XTOUCH_CERTIFICATE_SLOT_USER))
+        {
+            xtouch_check_add(job, true, "The printer does not take your certificate: "
+                                        "the device goes on without checking it.");
+        }
+        else if (xtouch_internet_is_open())
+        {
+            // The question is not made: there is no room for it.
+            //
+            // The question of the certificate of the printer wants a secure
+            // connection of its own, and the room of that connection is about
+            // twenty kilobytes in one piece. The device holds one secure
+            // connection at a time, and the one it holds now is the
+            // connection with the instance of BambuBuddy.
+            //
+            // The device does not need the certificate of the printer while
+            // the status comes from the instance: the printer is not asked
+            // over MQTT at all.
+            xtouch_check_add(job, true, "The certificate of the printer was not tried: the device "
+                                        "is talking to the instance of BambuBuddy, and the memory of "
+                                        "the chip does not have room for two secure connections at "
+                                        "the same time. The device does not need the certificate of "
+                                        "the printer while the status comes from the instance.");
+        }
+        else
+        {
+            // The room of the connection with the printer is wanted here.
+            //
+            // The connection with the printer is put on hold while the
+            // question is made, and it is made again after it: the room of a
+            // secure connection is about twenty kilobytes, and the memory of
+            // the chip does not have two of them.
+            //
+            // The lock of the connection is taken here and not for the whole
+            // test: the question of the door of the printer is made without
+            // it, and that question can take a long time when the printer is
+            // away.
+            xtouch_client_lock_wait();
+
+            xtouch_client_lock_hold_printer();
+
+            switch (xtouch_check_tls(host, 8883, XTOUCH_CERTIFICATE_PRINTER, job->fields.serial, &slot))
+            {
+                case XTOUCH_CHECK_TLS_OK:
+                    if (slot == XTOUCH_CERTIFICATE_SLOT_USER)
+                    {
+                        xtouch_check_add(job, true, "The printer took your certificate.");
+                    }
+                    else
+                    {
+                        xtouch_check_add(job, true, "The printer does not take your certificate: "
+                                                    "the device goes on without checking it.");
+                    }
+                    break;
+
+                case XTOUCH_CHECK_TLS_REFUSED:
                     xtouch_check_add(job, true, "The printer does not take your certificate: "
                                                 "the device goes on without checking it.");
-                }
-                break;
+                    break;
 
-            case XTOUCH_CHECK_TLS_REFUSED:
-                xtouch_check_add(job, true, "The printer does not take your certificate: "
-                                            "the device goes on without checking it.");
-                break;
+                case XTOUCH_CHECK_TLS_NO_MEMORY:
+                    xtouch_check_add(job, false, "The device did not have the memory for the question "
+                                                 "of the certificate of the printer.");
+                    break;
 
-            case XTOUCH_CHECK_TLS_NO_MEMORY:
-                xtouch_check_add(job, false, "The device did not have the memory for the question "
-                                             "of the certificate of the printer.");
-                break;
+                default:
+                    xtouch_check_add(job, false, "The printer did not answer the question of the "
+                                                 "certificate: the certificate was not tried.");
+                    break;
+            }
 
-            default:
-                xtouch_check_add(job, false, "The printer did not answer the question of the "
-                                             "certificate: the certificate was not tried.");
-                break;
+            xtouch_client_lock_resume_printer();
+
+            xtouch_client_lock_give();
         }
     }
 
@@ -891,7 +1003,7 @@ static void xtouch_check_status(XTouchCheckJob *job)
 // The filaments.
 static void xtouch_check_filament(XTouchCheckJob *job)
 {
-    if (job->fields.bambuddyUrl[0] == '\0')
+    if (xtouch_check_url(&job->fields)[0] == '\0')
     {
         // The device can do without BambuBuddy: the filaments of the
         // printer are read from the printer itself. The user is told, and
@@ -909,6 +1021,16 @@ static void xtouch_check_filament(XTouchCheckJob *job)
     }
 
     char line[XTOUCH_CHECK_LINE_MAX];
+
+    if (spools == 0)
+    {
+        // An account that holds no spools is not a fault: the filaments of
+        // the printer are in the slots of the printer.
+        xtouch_check_add(job, true, "BambuBuddy answered: the account holds no spools of its own. "
+                                    "The filaments of the printer are in the slots of the printer.");
+        return;
+    }
+
     snprintf(line, sizeof(line), "BambuBuddy answered with %d spools.", spools);
     xtouch_check_add(job, true, line);
 }
@@ -932,7 +1054,14 @@ static void xtouch_check_updates(XTouchCheckJob *job)
     {
         char line[XTOUCH_CHECK_LINE_MAX];
 
-        if (status > 0)
+        if (status == 404)
+        {
+            // The place of the updates answered that it has nothing for the
+            // device. That is not a fault: there is no new version there.
+            xtouch_check_add(job, true, "The place of the updates has no new version for the device "
+                                        "(404).");
+        }
+        else if (status > 0)
         {
             snprintf(line, sizeof(line), "The place of the updates answered with the number %d.", status);
             xtouch_check_add(job, false, line);
@@ -972,13 +1101,25 @@ static void xtouch_check_updates(XTouchCheckJob *job)
 
 // Makes the test of the section of the job.
 //
-// The lock of the connection is held while the test is made: the body of the
-// answer of a question is in a room that every question shares, and the test
-// reads the body of its answer before another question writes over it.
+// The lock of the connection is not held for the whole test.
+//
+// The lock is there so that two questions are never in the connection at the
+// same time: the room of the body of the answer is shared, and the room of
+// the handshake of TLS is wanted by one thing at a time. Every question of
+// the test holds the lock while it is made, and gives it back between the
+// questions.
+//
+// The lock was held for the whole test, and the page of the setup was sent
+// away while the test was running: the page waited for the room of the chip
+// for eight seconds, and a question to the instance of BambuBuddy takes
+// twenty seconds and more. The browser saw its connection closed in the
+// middle of its question and said that the page of the setup was broken.
+//
+// The question of the door of the printer is made without the lock: it is a
+// plain door and it wants no room of the chip, and it can take a long time
+// when the printer is away.
 static void xtouch_check_run(XTouchCheckJob *job)
 {
-    xtouch_client_lock_wait();
-
     if (strcmp(job->section, XTOUCH_CHECK_NETWORK) == 0)
     {
         xtouch_check_network(job);
@@ -1003,8 +1144,6 @@ static void xtouch_check_run(XTouchCheckJob *job)
     {
         xtouch_check_add(job, false, "This section cannot be tried.");
     }
-
-    xtouch_client_lock_give();
 }
 
 // The task that makes the test.

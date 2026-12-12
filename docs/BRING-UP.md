@@ -151,6 +151,18 @@ section `filament` and comes back to the page he was on.
 every section, and it sends the whole form: the sections are parts of one
 form, so the page saves everything that is in it, whichever section is open.
 
+**The page shows the device that is running.** The page is not read from the
+files of the settings alone: the source of the status, the address of Bambuddy
+and the fields of the printer are shown as the device has them **now**, in the
+memory of the chip. The device runs on the settings that are in its memory, and
+a page that shows an old file is a page that lies: the user pressed SAVE, and
+the page wrote the source that was shown over the source that was working — and
+the status of the printer stopped coming.
+
+The save writes the memory and the file together, so the two cannot be apart
+any more. The secrets are not shown and not written by the page: an empty
+field of a secret keeps the secret that the device knows.
+
 **The fields of the source of the status.** The section `status` shows the
 source of the status as a list of radio buttons, and the fields of the source
 that is chosen — and only those fields. The fields of the other sources are
@@ -259,6 +271,15 @@ own. The filaments of the printer are in the slots above."* The button
 `FETCH THE SPOOLS NOW` asks Bambuddy for the list again, and it uses the
 address that the device knows when the field of the address is left empty —
 the user does not have to write the same address twice.
+
+**A fetch never writes the settings.** Asking Bambuddy for the list of the
+spools is a question, and a question does not write anything: the address and
+the key that the device uses are not replaced by the ones that were typed in
+the page. A fetch that wrote the settings could break a source that works
+without the user having asked for it — and it did: the list of the spools was
+empty because the address of the instance had been replaced by an address that
+was only being tried. The rule is a rule of its own, away from the network, and
+it is tried without a device (`test/native/materials_source_test.cpp`).
 
 ### 1.1.2 The screen of the device (the page `/mirror`)
 
@@ -392,6 +413,42 @@ the memory for the question are three different things and are told apart.
 
 The test is made in the background, because the instance of Bambuddy can take
 twenty seconds to answer, and the page asks and waits.
+
+**An empty field is what the device knows.** The page does not show the secrets
+(the key of Bambuddy, the password of the broker, the password of the network),
+so those fields are empty when the page opens. An empty field means *the device
+knows it already*, and the test uses the secret of the device. The same goes
+for the address of Bambuddy: a field that the user has emptied asks about the
+address that the device knows, and not about nothing. A test that says "there
+is no address of Bambuddy" while the device has one is a test that lies.
+
+**The numbers are said by their name.** The answer of Bambuddy is not "the
+number 502" but "the instance is in trouble"; a 404 is "the address is not an
+address of Bambuddy"; a 401 is "BambuBuddy does not accept the key". The
+account of Bambuddy that holds no spools of its own is **not a fault**: the
+filaments of the printer are in the slots of the printer, and the test says so.
+
+**The browser is never sent away.** The test holds the room of the chip only
+while it is asking, and the page waits for that room instead of being closed.
+A test that took twenty seconds used to close the connection of the browser in
+the middle of its question, and the browser said that the page of the setup was
+broken.
+
+**The certificate of the printer.** The question of the certificate of the
+printer wants a secure connection of its own, and the chip has room for one at
+a time. When the device is talking to the instance of Bambuddy, the question is
+not made, and the test says so:
+
+```
+The certificate of the printer was not tried: the device is talking to the
+instance of Bambuddy, and the memory of the chip does not have room for two
+secure connections at the same time.
+```
+
+That is not a fault: while the status comes from the instance, the printer is
+not asked over MQTT at all, and the certificate of the printer is not needed.
+When the device talks to the printer over MQTT, **that connection is the
+question of the certificate**, and the test says what it found.
 
 The light of the chamber is **not** on the page of the setup. It is a command
 for the printer and not a setting of the device, so it belongs to the day and
@@ -1081,3 +1138,13 @@ printer, and both can be run without a device and without a printer:
 | `test/native/print_state_test.cpp` | The rule that turns the word of a source into the state of the device |
 | `test/native/http_exchange_test.cpp` | The reading of the answer of a question, including a header that is longer than the room of the reader |
 | `test/host/ui/provision_ui_test.cpp` | That the status of the printer reaches the screen: the temperatures, the layer and the progress of the print |
+
+**The test of the rule of a fetch.** The rule of what a fetch of the list of the
+spools uses — the address that is written in the page, or the one the device
+knows when the field is empty; the key the device knows when the field is
+empty — is a rule of its own, away from the network, and it is tried without a
+device:
+
+| The test | What it tries |
+|---|---|
+| `test/native/materials_source_test.cpp` | That a fetch of the spools uses the right address and the right key, and that it writes nothing |

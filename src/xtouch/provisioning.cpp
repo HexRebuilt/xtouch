@@ -33,6 +33,7 @@
 #include "xtouch/provision_ams.hpp"
 #include "xtouch/settings_policy.hpp"
 #include "xtouch/bambuddy_paths.hpp"
+#include "xtouch/materials_source.hpp"
 #include "xtouch/certificate.h"
 #include "xtouch/certificate_pem.hpp"
 #include "xtouch/checks.h"
@@ -160,7 +161,13 @@ static StackType_t provisionTaskStack[XTOUCH_PROVISION_STACK / sizeof(StackType_
 //
 // The wait is longer than the handshake of the printer, so a printer that is
 // there is waited for and the page is served right after it.
-#define XTOUCH_PROVISION_LOCK_WAIT 8000
+//
+// The wait is longer than a test of a section too: a test of the instance of
+// BambuBuddy asks a question that takes twenty seconds and more, and the
+// browser that is waiting for the answer of the test was asking the page
+// every second or so. The browser was sent away in the middle of its
+// question, and it said that the page of the setup was broken.
+#define XTOUCH_PROVISION_LOCK_WAIT 35000
 
 static XTouchProvisionState provisionState = XTOUCH_PROVISION_IDLE;
 static char provisionMessage[96] = "";
@@ -876,26 +883,54 @@ static void provision_current_fields(XTouchFormFields &fields)
 {
     memset(&fields, 0, sizeof(fields));
 
-    // The settings of the device: the source of the status comes from them.
-    DynamicJsonDocument settings = xtouch_filesystem_readJson(LittleFS, xtouch_paths_settings, false, 2048);
-
-    xtouch_form_read_settings(settings, fields);
-
-    if (!xtouch_filesystem_exist(LittleFS, xtouch_paths_config))
+    // The page shows what the device is doing now.
+    //
+    // The device runs on the settings that are in its memory, and the page
+    // used to show the file of the settings. The two can be apart: the device
+    // changed the source of the status without writing the file, and the page
+    // showed a source that the device was not using. The user pressed SAVE,
+    // and the page wrote the source that was shown over the source that was
+    // working - and the status of the printer stopped coming.
+    //
+    // The page shows the memory of the device now, and the save writes the
+    // memory and the file together, so the two cannot be apart any more.
+    //
+    // The name of the network is the one thing that is not in the memory: it
+    // is in the file of the configuration, and the page offers the networks
+    // that the radio found.
+    if (xtouch_filesystem_exist(LittleFS, xtouch_paths_config))
     {
-        return;
+        DynamicJsonDocument document = xtouch_filesystem_readJson(LittleFS, xtouch_paths_config);
+
+        xtouch_form_read_config(document, fields);
     }
 
-    DynamicJsonDocument document = xtouch_filesystem_readJson(LittleFS, xtouch_paths_config);
+    // The printer of the device.
+    xtouch_form_copy(fields.host, sizeof(fields.host), xTouchConfig.xTouchHost);
+    xtouch_form_copy(fields.accessCode, sizeof(fields.accessCode), xTouchConfig.xTouchAccessCode);
+    xtouch_form_copy(fields.serial, sizeof(fields.serial), xTouchConfig.xTouchSerialNumber);
+    xtouch_form_copy(fields.model, sizeof(fields.model), xTouchConfig.xTouchPrinterModel);
+    xtouch_form_copy(fields.otaUrl, sizeof(fields.otaUrl), xTouchConfig.xTouchOtaUrl);
 
-    xtouch_form_read_config(document, fields);
+    // The account of the cloud.
+    xtouch_form_copy(fields.cloudRegion, sizeof(fields.cloudRegion), xTouchConfig.xTouchCloudRegion);
+    xtouch_form_copy(fields.cloudEmail, sizeof(fields.cloudEmail), xTouchConfig.xTouchCloudEmail);
 
-    // The secrets are not in the file: they are in the store of the
-    // secrets, so the page of the portal knows them.
-    xtouch_secret_give_to_fields(fields);
+    // The source of the status and everything it needs.
+    xtouch_form_copy(fields.dataSource, sizeof(fields.dataSource),
+                      xtouch_form_source_name(xTouchConfig.xTouchDataSource));
+    xtouch_form_copy(fields.bambuddyUrl, sizeof(fields.bambuddyUrl), xTouchConfig.xTouchBambuddyUrl);
+    xtouch_form_copy(fields.brokerHost, sizeof(fields.brokerHost), xTouchConfig.xTouchBrokerHost);
+    snprintf(fields.brokerPort, sizeof(fields.brokerPort), "%d", xTouchConfig.xTouchBrokerPort);
+    xtouch_form_copy(fields.brokerUser, sizeof(fields.brokerUser), xTouchConfig.xTouchBrokerUser);
+    xtouch_form_copy(fields.topicPrefix, sizeof(fields.topicPrefix), xTouchConfig.xTouchTopicPrefix);
+    xtouch_form_copy(fields.remoteSerial, sizeof(fields.remoteSerial), xTouchConfig.xTouchRemoteSerial);
+    xtouch_form_copy(fields.statusTopic, sizeof(fields.statusTopic), xTouchConfig.xTouchStatusTopic);
 
-    // The passwords stay out of the page. An empty field keeps the password
-    // the device knows.
+    // The secrets are not in the page: they are in the store of the secrets,
+    // and the field of the page is empty. An empty field keeps the secret
+    // the device knows: the field is empty because the secret is not shown,
+    // and not because the user wants to forget it.
     fields.password[0] = '\0';
     fields.cloudPassword[0] = '\0';
     fields.bambuddyKey[0] = '\0';
@@ -2387,25 +2422,27 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
         // The user asks for the spools of the user.
         //
         // The address and the key of BambuBuddy are the source of the spools,
-        // so they are stored first and the spools are fetched with them.
-        // The key that is not typed is the key the device knows: the key is
-        // a secret and is not shown in the page.
+        // so the fetch uses them. The key that is not typed is the key the
+        // device knows: the key is a secret and is not shown in the page.
+        //
+        // A fetch does not write the settings of the device. The settings are
+        // written by the save of the page and by nothing else: a button that
+        // asks for a list must not be able to replace a source that works.
         char url[XTOUCH_FORM_BAMBUDDY_URL_MAX] = "";
         char key[XTOUCH_FORM_BAMBUDDY_KEY_MAX] = "";
 
-        bool haveUrl = xtouch_form_get(body, bodyLen, XTOUCH_FORM_BAMBUDDY_URL,
-                                       url, sizeof(url));
+        xtouch_form_get(body, bodyLen, XTOUCH_FORM_BAMBUDDY_URL, url, sizeof(url));
         xtouch_form_get(body, bodyLen, XTOUCH_FORM_BAMBUDDY_KEY, key, sizeof(key));
 
-        // The address that is not typed is the address the device knows as
+        // The address that is not written is the address the device knows as
         // well: the page asks for the spools of the instance that is already
         // written down, and it does not ask the user to write the same
         // address twice.
-        if (!haveUrl || url[0] == '\0')
-        {
-            strncpy(url, xTouchConfig.xTouchBambuddyUrl, sizeof(url) - 1);
-            url[sizeof(url) - 1] = '\0';
-        }
+        xtouch_materials_source_for_fetch(url, key,
+                                          xTouchConfig.xTouchBambuddyUrl,
+                                          xTouchConfig.xTouchBambuddyApiKey,
+                                          url, sizeof(url),
+                                          key, sizeof(key));
 
         if (url[0] == '\0')
         {
@@ -2415,15 +2452,7 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
         }
         else
         {
-            if (key[0] == '\0')
-            {
-                strncpy(key, xTouchConfig.xTouchBambuddyApiKey, sizeof(key) - 1);
-                key[sizeof(key) - 1] = '\0';
-            }
-
-            xtouch_materials_set_source(url, key);
-
-            int count = xtouch_materials_refresh_remote();
+            int count = xtouch_materials_fetch_spools(url, key);
 
             if (count < 0)
             {

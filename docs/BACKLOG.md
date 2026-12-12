@@ -389,6 +389,53 @@ when the first message of the printer comes, and never otherwise.
 
 The subject is [docs/TLS-MEMORY.md](TLS-MEMORY.md).
 
+### B20 — The page shows the device that is running — **done**
+
+The page of the setup was built from the **files** of the settings, and the
+device runs on the settings that are in its **memory**. The two can be apart:
+the device changed the source of the status without writing the file, and the
+page showed a source that the device was not using. The user pressed SAVE, and
+the page wrote the source that was shown over the source that was working — and
+the status of the printer stopped coming without anybody touching the printer.
+
+The page now shows the memory of the device: the source of the status, the
+address of Bambuddy and the fields of the printer are the ones the device is
+using now. The save writes the memory and the file together, so the two cannot
+be apart any more.
+
+### B21 — A fetch of the filaments does not write the settings — **done**
+
+The button that asks Bambuddy for the list of the spools of the user wrote the
+address and the key of the instance into the file of the settings. A fetch with
+an address that was only being tried replaced the address that was working, and
+the status of the printer stopped coming — the list of the spools was empty
+because the device was asking a place that is not Bambuddy.
+
+A fetch is a question now, and a question writes nothing. The rule of what a
+fetch uses (the address that is written in the page, or the one the device
+knows when the field is empty; the key the device knows when the field is
+empty) is a rule of its own, away from the network, and it is tried without a
+device (`test/native/materials_source_test.cpp`).
+
+### B22 — The test of a section is honest and does not send the browser away — **done**
+
+The test of a section held the room of the chip for the whole test, and a
+question to the instance of Bambuddy takes twenty seconds and more. The page
+waited eight seconds for that room and then **closed the connection of the
+browser** in the middle of its question: the browser said that the page of the
+setup was broken.
+
+The test holds the room only while it is asking, and the page waits for it
+instead of being closed.
+
+The words of the answers were honest in the details and misleading in the
+whole. A number was given instead of its name (502, 404, 401), an empty field
+of a secret was read as "nothing" instead of "what the device knows", a
+certificate that could not be tried was told as a failure of the certificate,
+and an answer of 0 — the answer of a printer that took the device — was the
+answer of a device that had not tried yet. All of that is fixed, and the
+wording is in the page itself.
+
 ---
 
 ## B4 — The sign-in to OrcaCloud in the page of the setup

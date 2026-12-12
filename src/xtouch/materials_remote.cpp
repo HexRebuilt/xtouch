@@ -23,41 +23,19 @@ extern "C" int xtouch_materials_refresh_remote(void)
     return xtouch_materials_refresh_bambuddy(xTouchConfig.xTouchBambuddyUrl, xTouchConfig.xTouchBambuddyApiKey);
 }
 
-extern "C" void xtouch_materials_set_source(const char *url, const char *key)
+extern "C" int xtouch_materials_fetch_spools(const char *url, const char *key)
 {
-    if (url == NULL)
-    {
-        xTouchConfig.xTouchBambuddyUrl[0] = '\0';
-    }
-    else
-    {
-        strncpy(xTouchConfig.xTouchBambuddyUrl, url, sizeof(xTouchConfig.xTouchBambuddyUrl) - 1);
-        xTouchConfig.xTouchBambuddyUrl[sizeof(xTouchConfig.xTouchBambuddyUrl) - 1] = '\0';
-    }
-
-    if (key == NULL)
-    {
-        xTouchConfig.xTouchBambuddyApiKey[0] = '\0';
-    }
-    else
-    {
-        strncpy(xTouchConfig.xTouchBambuddyApiKey, key, sizeof(xTouchConfig.xTouchBambuddyApiKey) - 1);
-        xTouchConfig.xTouchBambuddyApiKey[sizeof(xTouchConfig.xTouchBambuddyApiKey) - 1] = '\0';
-    }
-
-    // The number that Bambuddy gives to the printer belongs to the address
-    // of Bambuddy, so it is looked up again when the address changes.
-    xtouch_printer_id_forget();
-
-    // The settings file holds more than the source address, so it is read,
-    // updated and written back.
-    DynamicJsonDocument settings = xtouch_filesystem_readJson(LittleFS, xtouch_paths_settings, false, 2048);
-    settings["bambuddyUrl"] = xTouchConfig.xTouchBambuddyUrl;
-
-    // The key of Bambuddy is a secret: it goes into the store of the
-    // secrets and not into the file. A key that cannot be stored stays in
-    // the file, so a device with a broken store still reaches its source.
-    xtouch_secret_put_in_settings(settings, XTOUCH_SECRET_BAMBU_KEY, xTouchConfig.xTouchBambuddyApiKey);
-
-    xtouch_filesystem_writeJson(LittleFS, xtouch_paths_settings, settings);
+    // A fetch does not change the settings of the device.
+    //
+    // The address and the key are the ones of the question, and the library
+    // of the materials is filled with the spools that came. The settings of
+    // the device are written by the save of the page of the setup, and by
+    // nothing else.
+    //
+    // This used to be the other way around: the fetch wrote the address and
+    // the key into the file of the settings, so a button that asks for a list
+    // of spools could replace a source that worked with one that does not.
+    // The address of the source of the status is the same address, and the
+    // status of the printer stopped coming with it.
+    return xtouch_materials_refresh_bambuddy(url, key);
 }
