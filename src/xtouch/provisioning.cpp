@@ -31,15 +31,24 @@
 #include "xtouch/provision_form.hpp"
 #include "xtouch/provision_portal.hpp"
 #include "xtouch/provision_ams.hpp"
+#include "xtouch/settings_policy.hpp"
+#include "xtouch/bambuddy_paths.hpp"
+#include "xtouch/certificate.h"
+#include "xtouch/certificate_pem.hpp"
+#include "xtouch/checks.h"
+#include "xtouch/checks_json.hpp"
+#include "xtouch/client_lock.h"
+#include "xtouch/http.hpp"
 #include "xtouch/mirror.h"
-#include "xtouch/heap.h"
 #include "xtouch/heap.h"
 #include "xtouch/loop_state.h"
 #include "xtouch/cloud.h"
 #include "xtouch/datasource.h"
 #include "xtouch/filesystem.h"
+#include "xtouch/panic.h"
 #include "xtouch/paths.h"
 #include "xtouch/secrets.h"
+#include "xtouch/secure_client.h"
 #include "xtouch/debug.h"
 
 // The non-volatile storage of the provisioning material lives in its own
@@ -143,6 +152,16 @@ static StackType_t provisionTaskStack[XTOUCH_PROVISION_STACK / sizeof(StackType_
 // away does not wait for ever.
 #define XTOUCH_PROVISION_SOCKET_TIMEOUT 3
 
+// How long the portal waits for the room of the chip.
+//
+// The try at the printer keeps the room while it makes its handshake. A
+// printer that is not there takes seconds, and the browser must not be left
+// waiting for ever: it is sent away and it comes back a moment later.
+//
+// The wait is longer than the handshake of the printer, so a printer that is
+// there is waited for and the page is served right after it.
+#define XTOUCH_PROVISION_LOCK_WAIT 8000
+
 static XTouchProvisionState provisionState = XTOUCH_PROVISION_IDLE;
 static char provisionMessage[96] = "";
 static char provisionSsid[XTOUCH_AP_SSID_MAX + 1] = "";
@@ -184,6 +203,24 @@ static void provision_state_unlock(void)
 
 static volatile bool provisionRunning = false;
 static volatile bool provisionSaved = false;
+
+// True when the device has to start itself again after the settings were
+// stored.
+//
+// The device starts itself again only when the network changed: the device
+// has to join the new network, and the only honest way of doing that is to
+// start. Every other setting is taken by the device that is running, and a
+// device that starts itself again takes the answer of the page away with it.
+static volatile bool provisionRestartWanted = false;
+
+// What the device has to do after the settings were stored.
+//
+// The action is remembered here and is said to the device only when the
+// answer of the page is out and the connection with the browser is closed.
+#define XTOUCH_PROVISION_SAVE_NONE 0
+#define XTOUCH_PROVISION_SAVE_APPLY 1
+#define XTOUCH_PROVISION_SAVE_RESTART 2
+static volatile int provisionSaveAction = XTOUCH_PROVISION_SAVE_NONE;
 
 // True while the portal is serving a browser.
 //
@@ -504,30 +541,29 @@ static void provision_free_certificate_text(XTouchProvisionContext *context)
     context->privateKey = NULL;
 }
 
-// Reads the whole request of the browser. Returns false when the browser
-// says nothing for too long or when the request does not fit.
-static bool provision_read_request(XTouchTlsSession *session, char *buffer, size_t bufferLen, size_t *outLen)
+// Reads the request of the browser up to the end of its header.
+//
+// The body of the request is not part of the result: the caller reads it
+// with the reader that suits the route. The certificate of the maker is
+// bigger than the room of a request, so it cannot be read into the buffer of
+// the request.
+//
+// Returns false when the browser says nothing for too long or when the
+// header does not fit.
+static bool provision_read_headers(XTouchTlsSession *session, char *buffer, size_t bufferLen,
+                                   size_t *outLen, XTouchHttpRequest &request)
 {
     size_t used = 0;
     uint32_t deadline = millis() + XTOUCH_PROVISION_TIMEOUT;
 
     while ((int32_t)(millis() - deadline) < 0)
     {
-        XTouchHttpRequest request;
         XTouchHttpParse parse = xtouch_http_parse(buffer, used, request);
 
         if (parse == XTOUCH_HTTP_READY)
         {
-            if (request.headerLen + request.bodyLen > bufferLen)
-            {
-                return false;
-            }
-
-            if (used >= request.headerLen + request.bodyLen)
-            {
-                *outLen = request.headerLen + request.bodyLen;
-                return true;
-            }
+            *outLen = used;
+            return true;
         }
 
         if (parse == XTOUCH_HTTP_INVALID)
@@ -557,6 +593,64 @@ static bool provision_read_request(XTouchTlsSession *session, char *buffer, size
     }
 
     return false;
+}
+
+// Reads the body of the request into the buffer of the request.
+//
+// The bytes that are already in the buffer are the first ones of the body:
+// the header of the request and the body of it often arrive in one piece.
+//
+// The body has a time of its own, like the header. A browser that stops in
+// the middle of its body leaves the portal waiting for the rest of it, and
+// the portal holds the room of the connection of the printer while it waits:
+// the device then looks broken to everybody, and nobody can open the page any
+// more. The wait is given up after the same time as the wait for the header.
+//
+// Returns false when the body does not fit, when the browser goes away
+// before it is whole, or when the body does not come in time.
+static bool provision_read_body(XTouchTlsSession *session, char *buffer, size_t bufferLen,
+                                size_t used, const XTouchHttpRequest &request)
+{
+    if (request.headerLen + request.bodyLen > bufferLen)
+    {
+        return false;
+    }
+
+    size_t have = (used > request.headerLen) ? (used - request.headerLen) : 0;
+
+    if (have > request.bodyLen)
+    {
+        have = request.bodyLen;
+    }
+
+    uint32_t deadline = millis() + XTOUCH_PROVISION_TIMEOUT;
+
+    while (have < request.bodyLen)
+    {
+        if ((int32_t)(millis() - deadline) >= 0)
+        {
+            ConsoleError.println(F("[XTouch][Provision] The body of the request did not come in time"));
+            return false;
+        }
+
+        int got = xtouch_tls_read(session, (unsigned char *)buffer + used, bufferLen - 1 - used);
+
+        if (got == MBEDTLS_ERR_SSL_WANT_READ || got == MBEDTLS_ERR_SSL_WANT_WRITE)
+        {
+            delay(5);
+            continue;
+        }
+
+        if (got <= 0)
+        {
+            return false;
+        }
+
+        used += (size_t)got;
+        have += (size_t)got;
+    }
+
+    return true;
 }
 
 // Writes bytes to the browser.
@@ -815,7 +909,12 @@ static void provision_current_fields(XTouchFormFields &fields)
 // The fields are not taken as a constant reference: the document has to
 // copy the texts of the fields, and ArduinoJson only copies a text that is
 // given as a "char *".
-static bool provision_save_config(XTouchFormFields &fields)
+//
+// When networkChanged is given, it says whether the network of the device
+// changed: a device that changes its network has to join the new one, and
+// the only honest way of doing that is to start again. Everything else can
+// be taken by the device that is running.
+static bool provision_save_config(XTouchFormFields &fields, bool *networkChanged)
 {
     DynamicJsonDocument document(2048);
 
@@ -831,6 +930,23 @@ static bool provision_save_config(XTouchFormFields &fields)
             ConsoleError.println(F("[XTouch][Provision] The old configuration is damaged"));
             return false;
         }
+    }
+
+    if (networkChanged != NULL)
+    {
+        const char *oldSsid = document[XTOUCH_FORM_SSID].as<const char *>();
+        const char *oldPassword = document[XTOUCH_FORM_PASSWORD].as<const char *>();
+
+        *networkChanged = xtouch_settings_network_changed(oldSsid, oldPassword,
+                                                          fields.ssid, fields.password);
+
+#ifdef XTOUCH_DEBUG_FORCE_RESTART
+        // The build of the test always starts the device again, so that the
+        // wait before the start can be seen on a device that stays on its
+        // network. The build of the device that is shipped does not have
+        // this.
+        *networkChanged = true;
+#endif
     }
 
     xtouch_form_build_config(fields, document);
@@ -891,23 +1007,19 @@ static bool provision_save_settings(XTouchFormFields &fields)
     // The secrets go into the store of the secrets and leave the file: a
     // file of the filesystem can be read by a program that gets hold of
     // the flash of the device. An empty field keeps the secret the device
-    // knows.
+    // knows: the field of the page is empty because the secret is not shown
+    // in the page, and an empty field is not a wish to forget the secret.
+    //
+    // The secret is only taken away when the user asks for it with the
+    // button of the store of the secrets.
     if (fields.bambuddyKey[0] != '\0')
     {
         xtouch_secret_put_in_settings(document, XTOUCH_SECRET_BAMBU_KEY, fields.bambuddyKey);
-    }
-    else
-    {
-        document.remove(XTOUCH_SECRET_BAMBU_KEY);
     }
 
     if (fields.brokerPassword[0] != '\0')
     {
         xtouch_secret_put_in_settings(document, XTOUCH_SECRET_BROKER_PASSWORD, fields.brokerPassword);
-    }
-    else
-    {
-        document.remove(XTOUCH_SECRET_BROKER_PASSWORD);
     }
 
     file = LittleFS.open(xtouch_paths_settings, FILE_WRITE);
@@ -1516,28 +1628,249 @@ static void provision_write_error_page(XTouchProvisionContext *provision, int co
     provision_page_flush(provision);
 }
 
+// Gives the certificate of the user to the device.
+//
+// The body of the request is the certificate itself, in the text form. The
+// body is bigger than the room of a request, so it is read into the memory of
+// the chip and given to the file of the device from there.
+//
+// A body that is not a certificate is refused, and the certificate the
+// device had is kept: the user can try again with another file.
+static void provision_certificate_upload(XTouchProvisionContext *context, const char *buffer,
+                                         size_t used, const XTouchHttpRequest &request)
+{
+    if (request.bodyLen > XTOUCH_CERTIFICATE_MAX)
+    {
+        provision_write_page_code(context, 400, "application/json");
+        xtouch_portal_json_error_to(provision_page_write, context,
+                                    "The certificate is too big for the device.");
+        return;
+    }
+
+    // The room of the certificate is the room of the body and not more.
+    //
+    // The memory of the chip is wanted by the connection of the browser and
+    // by the questions of the device at the same time, and four kilobytes
+    // that are not needed are four kilobytes that are missing somewhere
+    // else.
+    char *pem = (char *)malloc(request.bodyLen + 1);
+
+    if (pem == NULL)
+    {
+        provision_write_page_code(context, 500, "application/json");
+        xtouch_portal_json_error_to(provision_page_write, context,
+                                    "There was no room for the certificate.");
+        return;
+    }
+
+    // The bytes of the body that are already in the buffer of the request.
+    size_t length = 0;
+    size_t have = (used > request.headerLen) ? (used - request.headerLen) : 0;
+
+    if (have > request.bodyLen)
+    {
+        have = request.bodyLen;
+    }
+
+    memcpy(pem, buffer + request.headerLen, have);
+    length = have;
+
+    // The rest of the body.
+    while (length < request.bodyLen)
+    {
+        size_t want = request.bodyLen - length;
+
+        int got = xtouch_tls_read(&context->session, (unsigned char *)pem + length, want);
+
+        if (got == MBEDTLS_ERR_SSL_WANT_READ || got == MBEDTLS_ERR_SSL_WANT_WRITE)
+        {
+            delay(5);
+            continue;
+        }
+
+        if (got <= 0)
+        {
+            break;
+        }
+
+        length += (size_t)got;
+    }
+
+    pem[length] = '\0';
+
+    if (length != request.bodyLen)
+    {
+        free(pem);
+
+        provision_write_page_code(context, 400, "application/json");
+        xtouch_portal_json_error_to(provision_page_write, context,
+                                    "The certificate did not arrive whole.");
+        return;
+    }
+
+    if (!xtouch_certificate_pem_valid(pem, length))
+    {
+        free(pem);
+
+        provision_write_page_code(context, 400, "application/json");
+        xtouch_portal_json_error_to(provision_page_write, context,
+                                    "That is not a certificate. The file is a text file "
+                                    "that begins with -----BEGIN CERTIFICATE-----.");
+        return;
+    }
+
+    bool stored = xtouch_certificate_store(pem, length);
+
+    free(pem);
+
+    xtouch_heap_trace("the certificate of the user is stored");
+
+    if (!stored)
+    {
+        provision_write_page_code(context, 500, "application/json");
+        xtouch_portal_json_error_to(provision_page_write, context,
+                                    "The certificate could not be written.");
+        return;
+    }
+
+    // The certificate is tried on the printer of the user, so the user knows
+    // right away whether it is the certificate of his own BambuBuddy.
+    //
+    // The question is made in the background. The handshake of TLS wants
+    // twenty kilobytes of the memory of the chip, and the page of the setup
+    // is there with its own connection: a third connection of TLS does not
+    // fit in the memory of the chip, and the connection of the browser dies
+    // when it does not.
+    // The certificate is not tried here.
+    //
+    // A handshake of TLS wants twenty kilobytes of the memory of the chip in
+    // one piece, and the page of the setup holds a connection of its own
+    // while it answers. The question is made by the test of the printer
+    // section, which is made in the background and has the room it needs.
+    // The device itself asks the printer with the certificate when it makes
+    // its own connection.
+    provision_write_page_code(context, 200, "application/json");
+    xtouch_portal_json_message_to(provision_page_write, context, true,
+                                  "The certificate is with the device. The device uses it for your "
+                                  "printer from now on. The test of the printer section says "
+                                  "whether the printer takes it.");
+}
+
+// The user forgets the certificate of the user.
+//
+// The device goes back to taking every certificate for the right one.
+static void provision_certificate_remove(XTouchProvisionContext *context)
+{
+    xtouch_certificate_forget();
+
+    provision_write_page_code(context, 200, "application/json");
+    xtouch_portal_json_message_to(provision_page_write, context, true,
+                                  "The certificate is forgotten. The device takes every certificate "
+                                  "for the right one.");
+}
+
 // Serves the request of the browser.
 //
 // The page of the portal is written to the browser as it is built, so it does
 // not need a piece of memory of its own. The shadow of the screen lives in
 // the room of the portal.
+// Reads the fields of the form out of the body of a request.
+//
+// The fields of the form are the same everywhere the form is used: the page
+// stores them, and the page tests them. The reading of the fields is here
+// and not in the places that use them, so the two cannot go apart.
+static void provision_read_form_fields(const char *body, size_t bodyLen, XTouchFormFields &fields)
+{
+    // The name of the network is read here as well: every route that asks
+    // the device about the form has to see the whole form. The route of the
+    // save read it by itself, and the route of the test did not: the test of
+    // the network said that the network had no name while the page showed
+    // one.
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_SSID, fields.ssid, sizeof(fields.ssid));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_PASSWORD, fields.password, sizeof(fields.password));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_HOST, fields.host, sizeof(fields.host));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_ACCESS_CODE, fields.accessCode, sizeof(fields.accessCode));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_SERIAL, fields.serial, sizeof(fields.serial));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_MODEL, fields.model, sizeof(fields.model));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_OTA_URL, fields.otaUrl, sizeof(fields.otaUrl));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_CLOUD_REGION, fields.cloudRegion, sizeof(fields.cloudRegion));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_CLOUD_EMAIL, fields.cloudEmail, sizeof(fields.cloudEmail));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_CLOUD_PASSWORD, fields.cloudPassword, sizeof(fields.cloudPassword));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_CLOUD_PRINTER, fields.cloudPrinter, sizeof(fields.cloudPrinter));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_DATA_SOURCE, fields.dataSource, sizeof(fields.dataSource));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_BAMBUDDY_URL, fields.bambuddyUrl, sizeof(fields.bambuddyUrl));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_BAMBUDDY_KEY, fields.bambuddyKey, sizeof(fields.bambuddyKey));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_BROKER_HOST, fields.brokerHost, sizeof(fields.brokerHost));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_BROKER_PORT, fields.brokerPort, sizeof(fields.brokerPort));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_BROKER_USER, fields.brokerUser, sizeof(fields.brokerUser));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_BROKER_PASSWORD, fields.brokerPassword, sizeof(fields.brokerPassword));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_TOPIC_PREFIX, fields.topicPrefix, sizeof(fields.topicPrefix));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_REMOTE_SERIAL, fields.remoteSerial, sizeof(fields.remoteSerial));
+    xtouch_form_get(body, bodyLen, XTOUCH_FORM_STATUS_TOPIC, fields.statusTopic, sizeof(fields.statusTopic));
+}
+
 static void provision_serve_request(XTouchProvisionContext *context, WiFiClient &client)
 {
     char request[XTOUCH_PROVISION_REQUEST_MAX];
     size_t requestLen = 0;
+    XTouchHttpRequest parsed;
 
-    if (!provision_read_request(&context->session, request, sizeof(request), &requestLen))
+    if (!provision_read_headers(&context->session, request, sizeof(request), &requestLen, parsed))
     {
         xtouch_tls_disconnect(&context->session);
         return;
     }
 
-    XTouchHttpRequest parsed;
-    XTouchHttpParse parse = xtouch_http_parse(request, requestLen, parsed);
-
-    if (parse != XTOUCH_HTTP_READY)
+    // The browser asks whether it may send the body.
+    //
+    // A browser that sends a certificate of more than a kilobyte asks first.
+    // The device has to answer, or the browser waits a whole second and
+    // sends the body anyway - and a browser that is answered with something
+    // else than what it asked for gives up on the whole request, and the
+    // answer of the device is never read.
+    if (parsed.method == XTOUCH_HTTP_POST &&
+        xtouch_http_wants_continue(request, parsed.headerLen))
     {
-        provision_write_response(&context->session, 400, "text/plain", "Bad request", 11);
+        static const char goOn[] = "HTTP/1.1 100 Continue\r\n\r\n";
+
+        if (!provision_write_bytes(&context->session, (const unsigned char *)goOn,
+                                   sizeof(goOn) - 1))
+        {
+            xtouch_tls_disconnect(&context->session);
+            return;
+        }
+    }
+
+    // The certificate of the maker has a body of its own.
+    //
+    // The body of the request is the certificate itself, and it is bigger
+    // than the room of a request: it is read into the memory of the chip and
+    // not into the buffer of the request.
+    if (parsed.method == XTOUCH_HTTP_POST && strcmp(parsed.path, "/certificate") == 0)
+    {
+        provision_certificate_upload(context, request, requestLen, parsed);
+
+        // The last pieces of the answer go out now, and the connection is
+        // closed in a proper way.
+        //
+        // A connection that is closed without the answer in it is a
+        // connection that the browser sees as a broken one: the answer is
+        // lost, and the browser says that nothing came.
+        provision_page_flush(context);
+        xtouch_tls_disconnect(&context->session);
+        return;
+    }
+
+    if (parsed.method == XTOUCH_HTTP_POST && strcmp(parsed.path, "/certificate/remove") == 0)
+    {
+        provision_certificate_remove(context);
+        provision_page_flush(context);
+        xtouch_tls_disconnect(&context->session);
+        return;
+    }
+
+    if (!provision_read_body(&context->session, request, sizeof(request), requestLen, parsed))
+    {
         xtouch_tls_disconnect(&context->session);
         return;
     }
@@ -1650,12 +1983,64 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
             xSemaphoreGive(provisionNetworksMutex);
         }
 
+        // The certificate of the user, as the device has it.
+        //
+        // The page says what the device has, so the user knows whether he
+        // has to give a certificate at all. The certificate itself is not
+        // shown: it is a long text of letters and numbers that says nothing
+        // to the eye of the user, and it is not a secret either.
+        char certificateState[192] = "";
+
+        if (xtouch_certificate_present())
+        {
+            snprintf(certificateState, sizeof(certificateState),
+                     "Your certificate is with the device.");
+
+            if (xtouch_certificate_refused(XTOUCH_CERTIFICATE_PRINTER,
+                                           XTOUCH_CERTIFICATE_SLOT_USER))
+            {
+                // The printer did not accept the certificate. The device
+                // went on without it, so the connection works but nobody
+                // knows who is on the other side: the user has to know.
+                size_t used = strlen(certificateState);
+
+                snprintf(certificateState + used, sizeof(certificateState) - used,
+                         " The printer did not take it: the device went on without it.");
+            }
+            else if (xtouch_certificate_taken(XTOUCH_CERTIFICATE_PRINTER,
+                                              XTOUCH_CERTIFICATE_SLOT_USER))
+            {
+                size_t used = strlen(certificateState);
+
+                snprintf(certificateState + used, sizeof(certificateState) - used,
+                         " The printer took it.");
+            }
+            else
+            {
+                // The device has the certificate but has not asked the
+                // printer yet. The user has to know that the certificate is
+                // there and not used: the test of the printer section asks
+                // the printer.
+                size_t used = strlen(certificateState);
+
+                snprintf(certificateState + used, sizeof(certificateState) - used,
+                         " The printer has not been asked yet: the test of the printer "
+                         "section asks it.");
+            }
+        }
+        else
+        {
+            snprintf(certificateState, sizeof(certificateState),
+                     "The device has no certificate: it takes every certificate for "
+                     "the right one.");
+        }
+
         bool pageWritten = provision_write_page(context, "text/html; charset=utf-8") &&
                            xtouch_portal_page_to(provision_page_write, context,
                                                  provisionSsid, network, password,
                                                  url, &current,
                                                  printers, printerCount, xtouch_cloud_paired_id(),
-                                                 networks, networkCount);
+                                                 networks, networkCount, certificateState);
 
         if (!pageWritten)
         {
@@ -2012,7 +2397,17 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
                                        url, sizeof(url));
         xtouch_form_get(body, bodyLen, XTOUCH_FORM_BAMBUDDY_KEY, key, sizeof(key));
 
+        // The address that is not typed is the address the device knows as
+        // well: the page asks for the spools of the instance that is already
+        // written down, and it does not ask the user to write the same
+        // address twice.
         if (!haveUrl || url[0] == '\0')
+        {
+            strncpy(url, xTouchConfig.xTouchBambuddyUrl, sizeof(url) - 1);
+            url[sizeof(url) - 1] = '\0';
+        }
+
+        if (url[0] == '\0')
         {
             provision_write_page_code(context, 400, "application/json");
             xtouch_portal_json_error_to(provision_page_write, context,
@@ -2044,34 +2439,110 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
             }
         }
     }
+    else if (parsed.method == XTOUCH_HTTP_POST && strcmp(parsed.path, "/test") == 0)
+    {
+        // The test of a section of the page.
+        //
+        // The fields are the ones the user has written: the test is about
+        // what is on the page, not about what the device has stored. The
+        // test runs in the background, because the server of BambuBuddy takes
+        // twenty seconds and more to answer.
+        XTouchFormFields fields;
+        memset(&fields, 0, sizeof(fields));
+
+        char section[32];
+        section[0] = '\0';
+
+        xtouch_form_get(body, bodyLen, "section", section, sizeof(section));
+        provision_read_form_fields(body, bodyLen, fields);
+
+        if (!xtouch_check_section_known(section))
+        {
+            char answer[256];
+            size_t answerLen = xtouch_check_json(answer, sizeof(answer), XTOUCH_CHECK_IDLE,
+                                                 false, NULL, 0);
+            provision_write_response(&context->session, 400, "application/json", answer, answerLen);
+        }
+        else if (!xtouch_check_start(section, fields))
+        {
+            // The test did not start.
+            //
+            // The page is told that it did not start, and why: a page that
+            // waits for an answer that will never come is a page that looks
+            // broken, and the user has no way of knowing that the device
+            // simply could not make the test.
+            const char *problem = xtouch_check_problem();
+
+            const char *lines[1];
+            lines[0] = (problem != NULL && problem[0] != '\0')
+                           ? problem
+                           : "The test did not start.";
+
+            char answer[256];
+            size_t answerLen = xtouch_check_json(answer, sizeof(answer), XTOUCH_CHECK_DONE,
+                                                 false, lines, 1);
+            provision_write_response(&context->session, 202, "application/json", answer, answerLen);
+        }
+        else
+        {
+            char answer[256];
+            size_t answerLen = xtouch_check_json(answer, sizeof(answer), XTOUCH_CHECK_RUNNING,
+                                                 true, NULL, 0);
+            provision_write_response(&context->session, 202, "application/json", answer, answerLen);
+        }
+    }
+    else if (parsed.method == XTOUCH_HTTP_GET && strcmp(parsed.path, "/test") == 0)
+    {
+        // The answer of the test that is running, or that has run.
+        //
+        // The section is in the question: the device has one test at a time,
+        // and the result of the test of another section is not the result of
+        // this one.
+        //
+        // The words of the result are put in the answer as they are, and the
+        // browser reads them as data.
+        char section[32];
+        section[0] = '\0';
+
+        size_t queryLen = strlen(parsed.query);
+        xtouch_form_get(parsed.query, queryLen, "section", section, sizeof(section));
+
+        if (!xtouch_check_section_known(section))
+        {
+            char answer[256];
+            size_t answerLen = xtouch_check_json(answer, sizeof(answer), XTOUCH_CHECK_IDLE,
+                                                 false, NULL, 0);
+            provision_write_response(&context->session, 400, "application/json", answer, answerLen);
+            return;
+        }
+
+        int count = xtouch_check_count(section);
+        const char *lines[XTOUCH_CHECK_LINES_MAX];
+
+        for (int i = 0; i < count && i < XTOUCH_CHECK_LINES_MAX; i++)
+        {
+            lines[i] = xtouch_check_line(section, i);
+        }
+
+        char answer[1024];
+        size_t answerLen = xtouch_check_json(answer, sizeof(answer), xtouch_check_state(section),
+                                             xtouch_check_ok(section), lines, count);
+
+        if (answerLen >= sizeof(answer))
+        {
+            answerLen = sizeof(answer) - 1;
+        }
+
+        provision_write_response(&context->session, 200, "application/json", answer, answerLen);
+    }
     else if (parsed.method == XTOUCH_HTTP_POST && strcmp(parsed.path, "/save") == 0)
     {
         XTouchFormFields fields;
         memset(&fields, 0, sizeof(fields));
 
-        bool haveSsid = xtouch_form_get(body, bodyLen, XTOUCH_FORM_SSID, fields.ssid, sizeof(fields.ssid));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_PASSWORD, fields.password, sizeof(fields.password));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_HOST, fields.host, sizeof(fields.host));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_ACCESS_CODE, fields.accessCode, sizeof(fields.accessCode));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_SERIAL, fields.serial, sizeof(fields.serial));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_MODEL, fields.model, sizeof(fields.model));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_OTA_URL, fields.otaUrl, sizeof(fields.otaUrl));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_CLOUD_REGION, fields.cloudRegion, sizeof(fields.cloudRegion));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_CLOUD_EMAIL, fields.cloudEmail, sizeof(fields.cloudEmail));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_CLOUD_PASSWORD, fields.cloudPassword, sizeof(fields.cloudPassword));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_CLOUD_PRINTER, fields.cloudPrinter, sizeof(fields.cloudPrinter));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_DATA_SOURCE, fields.dataSource, sizeof(fields.dataSource));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_BAMBUDDY_URL, fields.bambuddyUrl, sizeof(fields.bambuddyUrl));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_BAMBUDDY_KEY, fields.bambuddyKey, sizeof(fields.bambuddyKey));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_BROKER_HOST, fields.brokerHost, sizeof(fields.brokerHost));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_BROKER_PORT, fields.brokerPort, sizeof(fields.brokerPort));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_BROKER_USER, fields.brokerUser, sizeof(fields.brokerUser));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_BROKER_PASSWORD, fields.brokerPassword, sizeof(fields.brokerPassword));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_TOPIC_PREFIX, fields.topicPrefix, sizeof(fields.topicPrefix));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_REMOTE_SERIAL, fields.remoteSerial, sizeof(fields.remoteSerial));
-        xtouch_form_get(body, bodyLen, XTOUCH_FORM_STATUS_TOPIC, fields.statusTopic, sizeof(fields.statusTopic));
+        provision_read_form_fields(body, bodyLen, fields);
 
-        if (!haveSsid || fields.ssid[0] == '\0')
+        if (fields.ssid[0] == '\0')
         {
             char page[2048];
             size_t pageLen = xtouch_portal_error(page, sizeof(page),
@@ -2079,48 +2550,72 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
             provision_write_response(&context->session, 400, "text/html; charset=utf-8",
                                      page, pageLen);
         }
-        else if (!provision_save_config(fields) || !provision_save_settings(fields))
-        {
-            char page[2048];
-            size_t pageLen = xtouch_portal_error(page, sizeof(page),
-                                                 "The settings could not be stored.");
-            provision_write_response(&context->session, 500, "text/html; charset=utf-8",
-                                     page, pageLen);
-        }
         else
         {
-            // The printer the user chose out of the account is the printer
-            // the device watches from now on.
-            if (fields.cloudPrinter[0] != '\0')
+            // Did the network of the device change?
+            //
+            // A device that changes its network has to join the new one, and
+            // the only honest way of doing that is to start again. Every
+            // other setting is taken by the device that is running, and the
+            // device does not start itself again: the browser that stored
+            // the settings is still there, and a device that starts itself
+            // again takes the answer of the page away with it.
+            bool networkChanged = false;
+
+            if (!provision_save_config(fields, &networkChanged) || !provision_save_settings(fields))
             {
-                XTouchCloudDevice printer;
-                if (xtouch_cloud_find_device(fields.cloudPrinter, &printer))
-                {
-                    xtouch_cloud_pair(&printer);
-
-                    // The printer of the account is only reachable through
-                    // the broker of the cloud, unless the user gave its
-                    // address on the network of the user.
-                    if (fields.host[0] == '\0')
-                    {
-                        xTouchConfig.xTouchDataSource = XTOUCH_DATASOURCE_BAMBU_CLOUD;
-                    }
-
-                    xtouch_datasource_save_config();
-                    ConsoleInfo.printf("[XTouch][Provision] Paired with %s\n", printer.name);
-                }
-                else
-                {
-                    ConsoleError.println(F("[XTouch][Provision] The chosen printer is not in the account"));
-                }
+                char page[2048];
+                size_t pageLen = xtouch_portal_error(page, sizeof(page),
+                                                     "The settings could not be stored.");
+                provision_write_response(&context->session, 500, "text/html; charset=utf-8",
+                                         page, pageLen);
             }
+            else
+            {
+                // The printer the user chose out of the account is the printer
+                // the device watches from now on.
+                if (fields.cloudPrinter[0] != '\0')
+                {
+                    XTouchCloudDevice printer;
+                    if (xtouch_cloud_find_device(fields.cloudPrinter, &printer))
+                    {
+                        xtouch_cloud_pair(&printer);
 
-            char page[2048];
-            size_t pageLen = xtouch_portal_done(page, sizeof(page), provisionSsid);
-            provision_write_response(&context->session, 200, "text/html; charset=utf-8",
-                                     page, pageLen);
-            provisionSaved = true;
-            provision_set_state(XTOUCH_PROVISION_SAVED, "The settings were stored.");
+                        // The printer of the account is only reachable through
+                        // the broker of the cloud, unless the user gave its
+                        // address on the network of the user.
+                        if (fields.host[0] == '\0')
+                        {
+                            xTouchConfig.xTouchDataSource = XTOUCH_DATASOURCE_BAMBU_CLOUD;
+                        }
+
+                        xtouch_datasource_save_config();
+                        ConsoleInfo.printf("[XTouch][Provision] Paired with %s\n", printer.name);
+                    }
+                    else
+                    {
+                        ConsoleError.println(F("[XTouch][Provision] The chosen printer is not in the account"));
+                    }
+                }
+
+                char page[2048];
+                size_t pageLen = xtouch_portal_done(page, sizeof(page), provisionSsid, networkChanged);
+                provision_write_response(&context->session, 200, "text/html; charset=utf-8",
+                                         page, pageLen);
+
+                // What the device has to do is remembered here and is said to
+                // the device at the end of the request: the answer of the page
+                // must be out and the connection with the browser must be
+                // closed before the device does anything about it.
+                provisionSaveAction = networkChanged ? XTOUCH_PROVISION_SAVE_RESTART
+                                                     : XTOUCH_PROVISION_SAVE_APPLY;
+
+                // The device forgets that it stopped, if it stopped: the user has
+                // been to the page of the setup and has set the device right. The
+                // device starts again with the new settings and does not go on
+                // saying that it stopped.
+                xtouch_panic_forget();
+            }
         }
     }
     else if (parsed.method == XTOUCH_HTTP_POST && strcmp(parsed.path, "/unpair") == 0)
@@ -2148,7 +2643,7 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
                                             provisionSsid, provisionSsid, provisionPassword,
                                             XTOUCH_PORTAL_URL, &current,
                                             printers, printerCount, xtouch_cloud_paired_id(),
-                                            provisionNetworks, provisionNetworkCount);
+                                            provisionNetworks, provisionNetworkCount, NULL);
         provision_write_response(&context->session, 200, "text/html; charset=utf-8",
                                  page, pageLen);
     }
@@ -2166,6 +2661,21 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
     provision_page_flush(context);
 
     xtouch_tls_disconnect(&context->session);
+
+    // The device is told what it has to do only now.
+    //
+    // The answer of the page is out and the connection with the browser is
+    // closed. A device that starts itself again while the browser is still
+    // reading the answer takes the answer away: the browser sees the
+    // connection closed in the middle and says that the page is broken.
+    if (provisionSaveAction != XTOUCH_PROVISION_SAVE_NONE)
+    {
+        provisionRestartWanted = (provisionSaveAction == XTOUCH_PROVISION_SAVE_RESTART);
+        provisionSaveAction = XTOUCH_PROVISION_SAVE_NONE;
+
+        provisionSaved = true;
+        provision_set_state(XTOUCH_PROVISION_SAVED, "The settings were stored.");
+    }
 
     // The room of the connection stays.
     //
@@ -2681,6 +3191,34 @@ static void provision_task(void *parameter)
 
         ConsoleInfo.println(F("[XTouch][Provision] A browser came"));
 
+        xtouch_heap_trace("a browser came");
+
+        // The room of the chip belongs to the browser while it is there.
+        //
+        // A secure connection wants about twenty kilobytes in one piece,
+        // and the memory of the chip does not have two of them: the questions
+        // of the device to the internet wait for the browser to be gone. A
+        // browser that arrives in the middle of a question finds the memory
+        // of the chip in bits, and the page does not come.
+        //
+        // The connection of the printer is not touched: it was made when the
+        // memory of the chip was still in one piece, and it is not made
+        // again for every browser.
+        //
+        // The wait has a time of its own. The try at the printer keeps the
+        // room while it makes its handshake, and a printer that is not there
+        // takes its whole time: the browser must not be left waiting for
+        // ever. When the room does not come in time, the browser is sent
+        // away and it comes back a moment later.
+        if (!xtouch_client_lock_wait_for(XTOUCH_PROVISION_LOCK_WAIT))
+        {
+            ConsoleInfo.println(F("[XTouch][Provision] The room of the chip is taken; the browser is sent away"));
+
+            client.stop();
+
+            continue;
+        }
+
         provision_serve(context, client);
 
         // The socket is emptied before it is closed.
@@ -2699,6 +3237,10 @@ static void provision_task(void *parameter)
         }
 
         client.stop();
+
+        xtouch_client_lock_give();
+
+        xtouch_heap_trace("the browser is gone");
 
         // The memory of the portal has to stay the same, however many
         // browsers come: a leak here would close the page for good.
@@ -2937,9 +3479,21 @@ bool xtouch_provision_saved(void)
     return provisionSaved;
 }
 
+// True when the device has to start itself again after the settings were
+// stored.
+//
+// The device starts itself again only when the network changed: the device
+// has to join the new network, and the only honest way of doing that is to
+// start. Every other setting is taken by the device that is running.
+bool xtouch_provision_restart_wanted(void)
+{
+    return provisionRestartWanted;
+}
+
 void xtouch_provision_reset(void)
 {
     provisionSaved = false;
+    provisionRestartWanted = false;
 }
 
 // True while the portal is serving a browser.

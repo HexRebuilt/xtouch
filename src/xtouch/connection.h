@@ -6,6 +6,7 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "xtouch/clock_of_day.h"
 #include "xtouch/config.h"
 
 // The number of times the device tries to reach the network.
@@ -235,6 +236,15 @@ bool xtouch_wifi_setup()
     delay(1000);
     ConsoleInfo.print(F("[XTOUCH][CONNECTION] Connected to the WiFi network with IP: "));
     ConsoleInfo.println(WiFi.localIP());
+
+    // The device asks the network for the time of the day.
+    //
+    // The clock of the chip decides whether a certificate is good, and a chip
+    // whose clock says the first of January of 1970 refuses every certificate
+    // of the world. The time of the day comes as soon as the device is on the
+    // network, and the device waits for it before it asks a server for
+    // anything that is checked.
+    xtouch_clock_start();
 
     xtouch_heap_trace("the network is there");
 

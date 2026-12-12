@@ -129,6 +129,18 @@ g++ -std=c++14 -O1 -Wall \
 
 "$OUT/provision_portal_test"
 
+# The arithmetic of the time of the day.
+#
+# The device has to know the time of the day: a chip whose clock says the
+# first of January of 1970 refuses every certificate of the world.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    "$ROOT/test/native/time_of_day_test.cpp" \
+    "$ROOT/src/xtouch/time_of_day.cpp" \
+    -o "$OUT/time_of_day_test"
+
+"$OUT/time_of_day_test"
+
 # The shadow of the screen: the copy of the screen that the portal sends to
 # the browser.
 cc -std=c99 -O1 -Wall \
@@ -201,6 +213,113 @@ g++ -std=c++14 -O1 -Wall \
     -o "$OUT/objects_test"
 
 "$OUT/objects_test"
+
+# The addresses of BambuBuddy that the device asks. An address that does not
+# exist is answered with "422", and the device cannot tell that from a server
+# that is busy.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    "$ROOT/test/native/bambuddy_paths_test.cpp" \
+    -o "$OUT/bambuddy_paths_test"
+
+"$OUT/bambuddy_paths_test"
+
+# The certificate of the maker. The device refuses a file that is not a
+# certificate at the door.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    "$ROOT/test/native/certificate_test.cpp" \
+    -o "$OUT/certificate_test"
+
+"$OUT/certificate_test"
+
+# The order of the certificates: which certificate goes on a connection, and
+# in which order the device tries them.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    "$ROOT/test/native/certificate_policy_test.cpp" \
+    -o "$OUT/certificate_policy_test"
+
+"$OUT/certificate_policy_test"
+
+# Who is the printer at an address. The address and the serial of the device
+# must belong to the same printer: the broker of a printer refuses the client
+# that carries the serial of another printer.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    "$ROOT/test/native/printer_identity_test.cpp" \
+    -o "$OUT/printer_identity_test"
+
+"$OUT/printer_identity_test"
+
+# The reading of the answer of a question of HTTP. The device asks the places
+# of the internet every ten seconds, and the answer of the server comes in
+# pieces.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    "$ROOT/test/native/http_exchange_test.cpp" \
+    -o "$OUT/http_exchange_test"
+
+"$OUT/http_exchange_test"
+
+# The map between the commands of the device and the addresses of the API of
+# BambuBuddy. The commands of the device are in the language of the printer,
+# and the API has an address of its own for every command.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$ARDUINO_JSON" \
+    -DARDUINOJSON_ENABLE_STD_STRING=0 \
+    -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 \
+    "$ROOT/test/native/bambuddy_command_test.cpp" \
+    -o "$OUT/bambuddy_command_test"
+
+"$OUT/bambuddy_command_test"
+
+# The filter of the answer of BambuBuddy. The answer carries the whole of the
+# state of the printer, and only the fields the device reads may stay in the
+# reader.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$ARDUINO_JSON" \
+    -DARDUINOJSON_ENABLE_STD_STRING=0 \
+    -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 \
+    "$ROOT/test/native/datasource_filter_test.cpp" \
+    -o "$OUT/datasource_filter_test"
+
+"$OUT/datasource_filter_test"
+
+# The ask of the small pieces of TLS. The test reads the room of the library
+# after the ask, so the ask is not only counted: the room is filled here, and
+# the test reads what the library was told.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$MBEDTLS/include" \
+    "$ROOT/test/native/tls_frag_test.cpp" \
+    "$ROOT/src/xtouch/tls_frag.cpp" \
+    -L"$MBEDTLS/library" \
+    -lmbedtls -lmbedx509 -lmbedcrypto \
+    -o "$OUT/tls_frag_test"
+
+"$OUT/tls_frag_test"
+
+# The rule of the network of the device: the device takes the settings that
+# the page stored, and it starts itself again only when the network changed.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    "$ROOT/test/native/settings_policy_test.cpp" \
+    -o "$OUT/settings_policy_test"
+
+"$OUT/settings_policy_test"
+
+# The state of the print in the words of the source. A word that is turned
+# into the wrong state puts the screen in a state that is not the state of the
+# printer.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    "$ROOT/test/native/print_state_test.cpp" \
+    -o "$OUT/print_state_test"
+
+"$OUT/print_state_test"
 
 # The list of the updates is written by a script of the build, so it has a
 # test of its own.

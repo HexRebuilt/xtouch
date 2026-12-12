@@ -174,6 +174,42 @@ static void test_build_config(void)
     xtouch_form_build_config(noPassword, kept);
     checkString(kept["pwd"].as<const char *>(), "the old password",
                 "an empty password keeps the password the device knows");
+
+    // The save of the page of the setup must not throw anything away.
+    //
+    // The device reads its configuration, changes the fields the user gave
+    // and writes it back. Everything the user did not touch has to be as it
+    // was: the serial of the printer, the name of it and the account of the
+    // cloud are not in the form of the page, so a save that throws them away
+    // makes the device forget the printer it was watching.
+    DynamicJsonDocument saved(2048);
+    saved["ssid"] = "MyNet";
+    saved["mqtt"]["host"] = "192.168.1.10";
+    saved["mqtt"]["accessCode"] = "12345678";
+    saved["mqtt"]["serialNumber"] = "01S00C342600288";
+    saved["mqtt"]["printerModel"] = "P1P";
+    saved["mqtt"]["printerName"] = "Hex P1S";
+    saved["cloud"]["region"] = "china";
+    saved["cloud"]["email"] = "user@example.org";
+
+    XTouchFormFields change = filled_fields();
+    strcpy(change.host, "192.168.1.20");
+    xtouch_form_build_config(change, saved);
+
+    checkString(saved["mqtt"]["host"].as<const char *>(), "192.168.1.20",
+                "the new address of the printer is in the document");
+    checkString(saved["mqtt"]["serialNumber"].as<const char *>(), "01S00C342600288",
+                "the serial of the printer survives a save");
+    checkString(saved["mqtt"]["printerModel"].as<const char *>(), "P1P",
+                "the model of the printer survives a save");
+    checkString(saved["mqtt"]["printerName"].as<const char *>(), "Hex P1S",
+                "the name of the printer survives a save");
+    checkString(saved["mqtt"]["accessCode"].as<const char *>(), "12345678",
+                "the code of the printer survives a save");
+    checkString(saved["cloud"]["region"].as<const char *>(), "china",
+                "the region of the cloud survives a save");
+    checkString(saved["cloud"]["email"].as<const char *>(), "user@example.org",
+                "the account of the cloud survives a save");
 }
 
 static void test_read_config(void)

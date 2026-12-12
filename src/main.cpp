@@ -32,10 +32,14 @@
 #include "xtouch/cloud.h"
 #include "xtouch/datasource.h"
 #include "xtouch/datasource_bambuddy.hpp"
+#include "xtouch/settings_apply.hpp"
 #include "xtouch/provisioning.h"
 #include "xtouch/mirror.h"
 #include "xtouch/heap.h"
+#include "xtouch/panic.h"
+#include "xtouch/status_publish.h"
 #include "ui/components/ui_comp_objectskip.h"
+#include "ui/components/ui_comp_provision.h"
 
 // The diagnosis of the memory of the device.
 //
@@ -59,6 +63,102 @@ void xtouch_intro_show(void)
   lv_timer_handler();
   xtouch_diagnose("the intro screen is drawn");
 }
+
+// How long the printer may be quiet before the device says something.
+//
+// A printer that is switched off is a normal thing and must not keep the
+// device busy. But a printer that is switched off when the device is set up
+// to watch it is a problem the user has to know about: the device would
+// show nothing and the user would not know why.
+#define XTOUCH_PRINTER_SILENT_MS 60000
+
+// The moment the printer answered for the last time.
+static uint32_t xtouch_printer_answeredAt = 0;
+
+// Says on the screen what is wrong with the device.
+//
+// The device must never go on quietly with a setting that is not right, and
+// it must never stop without saying why. When something is wrong the screen
+// of the setup says what is wrong and shows the code of the page of the
+// setup, so the user can set the device right with a phone.
+//
+// The check is made often and it must be cheap: it looks at what the device
+// knows and asks nothing of anybody.
+static void xtouch_problem_check(void)
+{
+  // The device stopped the last time it ran.
+  //
+  // The device starts again and says so, instead of stopping again and
+  // again without a word. The user goes to the page of the setup and sets
+  // the device right; the device forgets the stop when the settings are
+  // stored.
+  if (xtouch_panic_happened())
+  {
+    // A device that stops again and again is a device that is broken in a
+    // way the page of the setup cannot mend: the user has to know that, so
+    // he does not look for a setting that is not the reason.
+    int times = xtouch_panic_count();
+
+    if (times > 1)
+    {
+      ui_provision_problem("THE DEVICE STOPPED", "IT STOPPED MANY TIMES. SCAN THE CODE TO SET IT RIGHT.");
+    }
+    else
+    {
+      ui_provision_problem("THE DEVICE STOPPED", "IT STARTED AGAIN. SCAN THE CODE TO SET IT RIGHT.");
+    }
+
+    return;
+  }
+
+  // The source of the status is not set: the device cannot know anything.
+  int source = xtouch_datasource_mode();
+
+  if ((source == XTOUCH_DATASOURCE_BAMBUDDY_MQTT || source == XTOUCH_DATASOURCE_HA_MQTT) &&
+      xTouchConfig.xTouchBrokerHost[0] == '\0' &&
+      !xtouch_datasource_bambuddy_uses_rest())
+  {
+    ui_provision_problem("NO BROKER", "THE SOURCE IS NOT SET. SCAN THE CODE TO SET IT RIGHT.");
+    return;
+  }
+
+  if (source == XTOUCH_DATASOURCE_BAMBUDDY_REST && xTouchConfig.xTouchBambuddyUrl[0] == '\0')
+  {
+    ui_provision_problem("NO BAMBUBUDDY", "THE SOURCE IS NOT SET. SCAN THE CODE TO SET IT RIGHT.");
+    return;
+  }
+
+  // The device reads the printer itself and does not know which printer it
+  // is: the device cannot show anything at all.
+  if (source == XTOUCH_DATASOURCE_PRINTER && !xtouch_mqtt_printer_ready())
+  {
+    ui_provision_problem("NO PRINTER", "THE PRINTER IS NOT SET. SCAN THE CODE TO SET IT RIGHT.");
+    return;
+  }
+
+  // The printer does not answer.
+  //
+  // The device talks to the printer over its own connection, and that
+  // connection is also the way the commands go. A printer that does not
+  // answer is a printer the device cannot talk to.
+  if (xtouch_mqtt_printer_ready())
+  {
+    if (xtouch_pubSubClient.connected())
+    {
+      xtouch_printer_answeredAt = millis();
+    }
+    else if (xtouch_printer_answeredAt != 0 &&
+             (int32_t)(millis() - xtouch_printer_answeredAt) > XTOUCH_PRINTER_SILENT_MS)
+    {
+      ui_provision_problem("THE PRINTER IS QUIET", "SCAN THE CODE IF IT SHOULD ANSWER.");
+      return;
+    }
+  }
+
+  // Nothing is wrong: the words of the problem go away.
+  ui_provision_problem_clear();
+}
+
 void setup()
 {
 
@@ -66,11 +166,34 @@ void setup()
   Serial.begin(115200);
 #endif
 
+  // The handler of the stop of the device is in place from the first moment
+  // of the program: the link puts it in front of the one of the chip.
+  xtouch_panic_install();
+
+  // The door of the asks that the chip cannot answer is opened here.
+  //
+  // The chip says nothing when an ask cannot be answered, and the library of
+  // the chip says that the handshake of TLS failed, and not how much memory
+  // it wanted. This is the door through which the failed asks come out.
+  xtouch_heap_watch_failed_allocations();
+
   xtouch_heap_trace("the device starts");
   xtouch_heap_check("the device starts");
 
   xtouch_eeprom_setup();
   xtouch_globals_init();
+
+  // The room of the body of the answer of the questions to the internet is
+  // taken here, while the memory of the chip is still in one piece.
+  //
+  // A String that grows asks the memory of the chip for a bigger room every
+  // time it grows, and after the handshake of TLS the memory of the chip is
+  // in pieces: a room of two kilobytes is not found any more, and the answer
+  // of the server is cut short. The room of the answer is therefore taken
+  // here, and every answer of the device goes into it whole.
+  xtouch_internet_body_room_take();
+
+  xtouch_heap_trace("the room of the answer is ready");
 
   // Mount the internal filesystem before anything reads config or settings.
   while (!xtouch_storage_setup())
@@ -98,6 +221,20 @@ void setup()
 
   xtouch_heap_trace("the reader of the printer is ready");
 
+  // The reader of the answer of the instance takes its room here as well.
+  //
+  // The same reason as the reader of the message of the printer: the answer
+  // of the instance is read through a filter, and the room of the reader and
+  // the room of the filter have to be found while the memory of the chip is
+  // still in one piece. After the handshake of TLS the memory of the chip is
+  // in pieces, and a room of four kilobytes is not found any more.
+  if (xtouch_datasource_uses_bambuddy_rest())
+  {
+    xtouch_datasource_prepare_reader();
+  }
+
+  xtouch_heap_trace("the reader of the instance is ready");
+
   // The secure side of the page of the setup is made here, before the
   // network of the user is up.
   //
@@ -122,6 +259,33 @@ void setup()
   if (xtouch_wifi_setup())
   {
     xtouch_heap_trace("after the network");
+
+    // The connection with the place of the status is opened before anything
+    // else asks for the memory of the chip.
+    //
+    // The handshake of TLS wants twenty kilobytes in one piece, and the
+    // arithmetic of the key of four thousand and ninety-six bits of the
+    // certificate of BambuBuddy wants four pieces of a kilobyte in one piece
+    // each. The memory of the chip is in one piece here, at the start of the
+    // device; it is in small pieces later, and a handshake that is made then
+    // fails with a certificate that is "not trusted" when the truth is that
+    // the chip had no room left.
+    //
+    // The connection is kept and the questions that follow use it.
+    if (xtouch_datasource_uses_bambuddy_rest())
+    {
+      xtouch_heap_trace("before the connection with the internet");
+
+      bool opened = xtouch_http_warm_up(xTouchConfig.xTouchBambuddyUrl,
+                                        XTOUCH_CERTIFICATE_BAMBUDDY);
+
+      xtouch_heap_trace("after the connection with the internet");
+
+      if (!opened)
+      {
+        ConsoleError.println(F("[XTouch][Net] The connection with the instance of BambuBuddy did not open"));
+      }
+    }
 
     // The portal is always there.
     //
@@ -215,6 +379,17 @@ void setup()
 // seconds, and the screen has to go on being drawn all that time.
 volatile uint32_t xtouch_loop_stage = 0;
 volatile uint32_t xtouch_loop_beats = 0;
+
+// The device starts itself again when the network changed.
+//
+// The start is put off for a while: the browser that stored the settings
+// must have the answer of the page first. Five seconds are enough for that
+// on any network, and the device has nothing else to do in the meantime.
+#define XTOUCH_RESTART_GRACE 5000
+
+static bool xtouch_restartPending = false;
+static uint32_t xtouch_restartAt = 0;
+
 void loop()
 {
   xtouch_loop_beats++;
@@ -229,6 +404,7 @@ void loop()
   xtouch_datasource_loop();
   xtouch_loop_stage = 5;
   ui_provision_update();
+  xtouch_problem_check();
   xtouch_loop_stage = 6;
 
   // The network of the user may go away while the device is on: the router
@@ -259,6 +435,19 @@ void loop()
   // printer. They are painted here, so the colours are right whichever
   // source the status comes from.
   ui_home_update_ams();
+
+  // The numbers of the screen follow the status of the printer.
+  //
+  // The sources of the status fill the model of the printer from their own
+  // task, and the screen is drawn by this task. The screen is told here,
+  // where the framework of the screen belongs to this task alone.
+  //
+  // Without this the screen keeps the numbers it was built with: the printer
+  // is printing and the screen says nothing about it.
+  if (xtouch_status_take_the_change())
+  {
+    xtouch_status_publish();
+  }
 
 #ifdef XTOUCH_DEBUG_OBJECTS
   // The build of the test of the objects of the plate.
@@ -334,10 +523,53 @@ void loop()
   // need: the wire of the device is narrow, and the words of the trace have
   // to get through it.
 
-  if (xtouch_provision_saved())  {
-    // The settings were stored over the air: the device restarts with them.
+  // The settings that the page of the setup stored are taken by the device
+  // that is running.
+  //
+  // The device does not start itself again: the browser that stored the
+  // settings is still there, and a device that starts itself again takes the
+  // answer of the page away with it. The browser sees the connection closed
+  // in the middle of the answer, and it says that the page of the setup is
+  // broken. The settings are taken here, and the connections are asked again
+  // with them.
+  if (xtouch_provision_saved())
+  {
+    // The flag of the start is read before the flag of the settings is
+    // forgotten: forgetting the settings forgets the reason for the start too.
+    bool restart = xtouch_provision_restart_wanted();
+
+    xtouch_provision_reset();
+
+    if (restart)
+    {
+      // The network of the device changed: the device has to join the new
+      // network, and the only honest way of doing that is to start again.
+      //
+      // The start is put off for a while: the browser that stored the
+      // settings must have the answer of the page first. A device that
+      // starts itself while the browser is reading the answer takes the
+      // answer away, and the browser says that the page is broken.
+      xtouch_restartPending = true;
+      xtouch_restartAt = millis() + XTOUCH_RESTART_GRACE;
+
+      ConsoleInfo.println(F("[XTouch] The settings were stored; the device starts again in a moment"));
+    }
+    else
+    {
+      xtouch_settings_apply_now();
+    }
+  }
+
+  // The device starts itself again when the network changed.
+  //
+  // The wait is long enough for the browser to have the answer of the page,
+  // and the device waits for the page to be done: the answer goes out of the
+  // device before the device goes away.
+  if (xtouch_restartPending && !xtouch_provision_serving() &&
+      (int32_t)(millis() - xtouch_restartAt) >= 0)
+  {
     ConsoleInfo.println(F("[XTouch] The settings were stored, restarting"));
-    delay(500);
+    delay(200);
     ESP.restart();
   }
 }

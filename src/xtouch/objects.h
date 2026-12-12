@@ -41,8 +41,15 @@ extern "C" {
     // The number of objects the device knows.
     int xtouch_objects_count(void);
 
-    // The object with the number that is given, or NULL when there is none.
-    const XTouchPrintObject *xtouch_objects_get(int index);
+    // The object with the number that is given.
+    //
+    // The object is copied into the place of the caller: the list of the
+    // objects is read in the task of the user interface and is written in the
+    // task that reads the plate, and a pointer into that list would point at
+    // memory that is not there any more.
+    //
+    // Returns false when there is no object with that number.
+    bool xtouch_objects_get(int index, XTouchPrintObject *out);
 
     // True when the printer says the object is skipped.
     bool xtouch_objects_skipped(int id);
@@ -73,6 +80,26 @@ extern "C" {
     //
     // Returns the number of objects, or -1 when the list could not be read.
     int xtouch_objects_fetch(bool reload);
+
+    // Asks Bambuddy for the objects of the running print, in the background.
+    //
+    // The question takes seconds, and the screen of the device must go on
+    // being drawn while it waits. The panel is told when the answer is
+    // there.
+    void xtouch_objects_fetch_async(bool reload);
+
+    // The answer of the plate that came in the background.
+    //
+    // Returns the number of objects, -1 when the list could not be read, and
+    // XTOUCH_OBJECTS_FETCH_NONE when no answer has come yet. The answer is
+    // taken: the next call says that nothing has come until the next answer.
+    int xtouch_objects_fetch_result(void);
+
+    // True while the plate is being read.
+    bool xtouch_objects_fetching(void);
+
+    // The value that says that no answer has come yet.
+    #define XTOUCH_OBJECTS_FETCH_NONE (-2)
 
     // Gives the memory of the objects back.
     void xtouch_objects_free(void);
@@ -109,6 +136,23 @@ extern "C" {
 
     // Says what happened to the command of the skip.
     void xtouch_objects_report_skip_result(bool wentOut);
+
+    // The answer of a command that goes out late.
+    //
+    // The command may go out through the API of BambuBuddy, and the answer
+    // of the server takes twenty seconds and more. The objects of the panel
+    // may only be touched by the task that draws the screen, so the answer
+    // is left here and the panel takes it when it is drawn again.
+    //
+    // This call is made in the task of the source of the status, so it may
+    // not touch the screen.
+    void xtouch_objects_set_skip_result_late(bool wentOut);
+
+    // Takes the answer that came late.
+    //
+    // Returns true when there was an answer to take. The answer is taken
+    // once: the panel says it and forgets it.
+    bool xtouch_objects_take_skip_result_late(bool *wentOut);
 
     // The call that is made when the printer says something new about the
     // objects of the plate.

@@ -98,6 +98,21 @@ static char ui_provisionDrawnUrl[48] = "";
 // True when the user opened the screen, so it can be closed again.
 static bool ui_provisionClosable = false;
 
+// The words of the problem.
+//
+// The device says what is wrong on the screen of the setup, together with
+// the code of the page: a problem that is only in the log of the device is a
+// problem the user cannot do anything about.
+static char ui_provisionProblemTitle[32] = "";
+static char ui_provisionProblemText[96] = "";
+
+// True when the panel is there because of a problem.
+//
+// The panel is closed again when the problem is over, and the screen that
+// was under it comes back. A panel the user opened is not closed by the
+// device: the user is busy with it.
+static bool ui_provisionProblemOpened = false;
+
 // The screen that was under the panel.
 //
 // The panel covers the whole screen, so the screen under it is not seen at
@@ -520,8 +535,11 @@ void ui_provision_open(bool closable)
     lv_obj_add_flag(ui_provisionOverlay, LV_OBJ_FLAG_CLICKABLE);
 
     lv_obj_t *title = lv_label_create(ui_provisionOverlay);
-    lv_label_set_text(title, "xTouch setup");
-    lv_obj_set_style_text_color(title, lv_color_hex(UI_PROVISION_TEXT), LV_PART_MAIN);
+    lv_label_set_text(title, ui_provisionProblemTitle[0] != '\0' ? ui_provisionProblemTitle : "xTouch setup");
+    lv_obj_set_style_text_color(title, lv_color_hex(ui_provisionProblemTitle[0] != '\0'
+                                                        ? UI_PROVISION_WARNING
+                                                        : UI_PROVISION_TEXT),
+                                 LV_PART_MAIN);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_14, LV_PART_MAIN);
     lv_obj_set_pos(title, 8, 4);
 
@@ -652,7 +670,15 @@ void ui_provision_update(void)
     const char *text = NULL;
     uint32_t color = UI_PROVISION_MUTED;
 
-    if (state == XTOUCH_PROVISION_FAILED)
+    // A problem comes before the state of the portal: what is wrong is more
+    // important than how the portal is doing.
+    if (ui_provisionProblemText[0] != '\0')
+    {
+        text = ui_provisionProblemText;
+        color = UI_PROVISION_WARNING;
+    }
+
+    if (text == NULL && state == XTOUCH_PROVISION_FAILED)
     {
         const char *message = xtouch_provision_message();
 
@@ -663,7 +689,7 @@ void ui_provision_update(void)
         }
     }
 
-    if (state == XTOUCH_PROVISION_RUNNING && xtouch_provision_on_network())
+    if (text == NULL && state == XTOUCH_PROVISION_RUNNING && xtouch_provision_on_network())
     {
         // The device is on the network of the user: the phone does not have
         // to wait for the device, it only has to open the page.
@@ -679,10 +705,17 @@ void ui_provision_update(void)
     lv_label_set_text(ui_provisionStatus, text);
     lv_obj_set_style_text_color(ui_provisionStatus, lv_color_hex(color), LV_PART_MAIN);
 
+    // A problem needs the whole width of the screen: the words of it are
+    // longer than the words of the state of the portal, and the button to
+    // try again is of no use while the problem is there.
+    bool problem = ui_provisionProblemText[0] != '\0';
+
+    lv_obj_set_width(ui_provisionStatus, problem ? 304 : 200);
+
     // The button to try again only shows when the portal did not open.
     if (ui_provisionRetry != NULL)
     {
-        if (state == XTOUCH_PROVISION_FAILED)
+        if (!problem && state == XTOUCH_PROVISION_FAILED)
         {
             lv_obj_clear_flag(ui_provisionRetry, LV_OBJ_FLAG_HIDDEN);
         }
@@ -696,4 +729,86 @@ void ui_provision_update(void)
 bool ui_provision_is_open(void)
 {
     return ui_provisionOverlay != NULL;
+}
+
+// Says on the screen that something is wrong.
+//
+// The screen of the setup is the one that is already there, with the code of
+// the page of the setup on it. The words of the problem go in the place of
+// the title and of the state of the portal, so the user sees what is wrong
+// and the code that takes him to the place where it is put right.
+void ui_provision_problem(const char *title, const char *message)
+{
+    const char *newTitle = (title != NULL) ? title : "";
+    const char *newMessage = (message != NULL) ? message : "";
+
+    // The same words again do not open the screen a second time: the device
+    // says the problem once, and the screen does not jump up and down. The
+    // user may also have closed the screen, and a screen the user closed
+    // stays closed.
+    if (strcmp(ui_provisionProblemTitle, newTitle) == 0 &&
+        strcmp(ui_provisionProblemText, newMessage) == 0)
+    {
+        return;
+    }
+
+    snprintf(ui_provisionProblemTitle, sizeof(ui_provisionProblemTitle), "%s", newTitle);
+    snprintf(ui_provisionProblemText, sizeof(ui_provisionProblemText), "%s", newMessage);
+
+    // The screen is drawn again when it is already there: the words of the
+    // problem are part of the screen, and the screen is built with them.
+    //
+    // A panel that the device opens for a problem can be closed by the user:
+    // the user may want to look at the device while the problem is there.
+    bool wasOpen = ui_provisionOverlay != NULL;
+    bool closable = wasOpen ? ui_provisionClosable : true;
+
+    ui_provision_panel_destroy();
+    ui_provision_open(closable);
+
+    // The device knows that the panel is there because of the problem, so it
+    // can close it when the problem is over.
+    ui_provisionProblemOpened = !wasOpen;
+}
+
+// Takes the words of the problem away.
+//
+// The screen stays where it is: the problem is over and the user is where he
+// was. The panel that the device opened for the problem is closed, and the
+// screen that was under it comes back. A panel the user opened stays: the
+// user is busy with it.
+void ui_provision_problem_clear(void)
+{
+    if (ui_provisionProblemTitle[0] == '\0' && ui_provisionProblemText[0] == '\0')
+    {
+        return;
+    }
+
+    ui_provisionProblemTitle[0] = '\0';
+    ui_provisionProblemText[0] = '\0';
+
+    if (ui_provisionProblemOpened)
+    {
+        ui_provisionProblemOpened = false;
+
+        if (ui_provisionOverlay != NULL)
+        {
+            ui_provision_close();
+        }
+
+        return;
+    }
+
+    if (ui_provisionOverlay != NULL)
+    {
+        bool closable = ui_provisionClosable;
+        ui_provision_panel_destroy();
+        ui_provision_open(closable);
+    }
+}
+
+// True when there is a problem on the screen.
+bool ui_provision_has_problem(void)
+{
+    return ui_provisionProblemTitle[0] != '\0' || ui_provisionProblemText[0] != '\0';
 }

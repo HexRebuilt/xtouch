@@ -341,6 +341,75 @@ static void test_sparse_trays(void)
 }
 
 // ---------------------------------------------------------------------------
+// The answer of the API of BambuBuddy
+//
+// The instance has no mask of the slots, but it says for every slot whether
+// a spool is in it. That answer is the authority: a slot can carry the
+// settings of a material without a spool being in it.
+
+static void test_bambuddy_rest_payload(void)
+{
+    printf("Bambuddy REST status\n");
+
+    const char *payload = R"JSON(
+    {
+      "id": 1,
+      "name": "The printer of the user",
+      "state": "RUNNING",
+      "progress": 45.5,
+      "temperatures": {"bed": 60.0, "bed_target": 60.0, "nozzle": 220.0, "nozzle_target": 220.0, "chamber": 35.0},
+      "wifi_signal": -55,
+      "chamber_light": true,
+      "speed_level": 2,
+      "cooling_fan_speed": 100,
+      "tray_now": 2,
+      "ams": [
+        {
+          "id": 0,
+          "humidity": 4,
+          "temp": 25.0,
+          "tray": [
+            {"id": 0, "tray_type": "PLA", "tray_color": "FF0000FF", "tray_info_idx": "GFL99", "remain": 80, "exists": true},
+            {"id": 1, "tray_type": "PETG", "tray_color": "00FF00FF", "tray_info_idx": "GFG99", "remain": 40, "exists": true},
+            {"id": 2, "tray_type": "", "tray_color": "", "tray_info_idx": "", "remain": 0, "exists": false},
+            {"id": 3, "tray_type": "ABS", "tray_color": "FFFFFFFF", "tray_info_idx": "GFB99", "remain": 15, "exists": false}
+          ]
+        }
+      ],
+      "vt_tray": [
+        {"id": 254, "tray_type": "TPU", "tray_color": "FF00FFFF", "remain": 60, "exists": true}
+      ]
+    })JSON";
+
+    DynamicJsonDocument doc(4096);
+    if (deserializeJson(doc, payload) != DeserializationError::Ok)
+    {
+        printf("  FAIL  the answer could not be read\n");
+        failures++;
+        return;
+    }
+
+    xtouch_ams_parse_status_payload(doc.as<JsonVariant>());
+
+    checkInt(bambuStatus.ams_unit_count, 1, "one unit");
+    checkInt(bambuStatus.ams_units[0].id, 0, "the id of the unit");
+    checkString(bambuStatus.ams_units[0].trays[0].tray_type, "PLA", "the material of slot 0");
+    checkString(bambuStatus.ams_units[0].trays[0].tray_info_idx, "GFL99", "the filament id of slot 0");
+    checkInt(bambuStatus.ams_units[0].trays[0].remain, 80, "the filament that is left in slot 0");
+
+    // The answer of the instance is the authority: slot 3 carries the
+    // settings of a material, but no spool is in it.
+    check(bambuStatus.ams_units[0].trays[0].exist, "slot 0 holds a spool");
+    check(bambuStatus.ams_units[0].trays[1].exist, "slot 1 holds a spool");
+    check(!bambuStatus.ams_units[0].trays[2].exist, "slot 2 is empty");
+    check(!bambuStatus.ams_units[0].trays[3].exist, "slot 3 has no spool in it");
+
+    checkInt(bambuStatus.vt_tray_count, 1, "one external spool");
+    check(bambuStatus.vt_tray[0].exist, "the external spool holds a spool");
+    checkString(bambuStatus.vt_tray[0].tray_type, "TPU", "the material of the external spool");
+}
+
+// ---------------------------------------------------------------------------
 // The commands that write to the AMS
 
 static void test_filament_setting_command(void)
@@ -446,6 +515,7 @@ int main(void)
     test_exist_bits();
     test_printer_payload();
     test_bambuddy_payload();
+    test_bambuddy_rest_payload();
     test_two_units();
     test_sparse_trays();
     test_filament_setting_command();

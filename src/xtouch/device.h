@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include "ams_command.hpp"
+#include "datasource.h"
 #include "objects.h"
 #include "objects_command.hpp"
 
@@ -61,6 +62,21 @@ void xtouch_device_set_print_state(String state)
 // that: a button that changes when nothing happened is a lie.
 bool xtouch_device_publish(String request)
 {
+    // The printer is reached through the API of BambuBuddy.
+    //
+    // The command is turned into an address of the API and is asked there.
+    // The answer of the instance takes twenty seconds and more, and the
+    // screen must go on being drawn while it waits: the command is left in a
+    // queue and the task of BambuBuddy asks it later.
+    //
+    // The answer here says that the command was left in the queue, and not
+    // that the printer heard of it. The one that needs the true answer asks
+    // for it with the call that is given to the queue.
+    if (xtouch_datasource_uses_bambuddy_rest())
+    {
+        return xtouch_datasource_command_send(request.c_str(), NULL);
+    }
+
     // The connection belongs to one task at a time.
     //
     // The task of the try may be in the middle of the handshake right now,
@@ -197,6 +213,34 @@ void xtouch_device_command_skip_objects(void *s, lv_msg_t *m)
     if (count <= 0)
     {
         xtouch_objects_report_skip_result(false);
+        return;
+    }
+
+    // The printer is reached through the API of BambuBuddy.
+    //
+    // The answer of the instance takes twenty seconds and more, and the
+    // screen must go on being drawn while it waits. The answer is left for
+    // the panel, which takes it when it is drawn again.
+    if (xtouch_datasource_uses_bambuddy_rest())
+    {
+        char buffer[512];
+        String sequence = xtouch_device_next_sequence();
+
+        if (xtouch_objects_build_skip(buffer, sizeof(buffer), sequence.c_str(), ids, count) == 0)
+        {
+            ConsoleError.println(F("[XTouch][Device] The skip command did not fit"));
+            xtouch_objects_report_skip_result(false);
+            return;
+        }
+
+        // The answer of the last command is not the answer of this one.
+        xtouch_objects_take_skip_result_late(NULL);
+
+        if (!xtouch_datasource_command_send(buffer, xtouch_objects_set_skip_result_late))
+        {
+            xtouch_objects_report_skip_result(false);
+        }
+
         return;
     }
 

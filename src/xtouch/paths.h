@@ -14,6 +14,16 @@ static const char *xtouch_paths_materials = "/xtouch/materials.json";
 // The printer the device is paired with in the Bambu Cloud.
 static const char *xtouch_paths_pair = "/xtouch/pair.json";
 
+// The certificate of the user, as the user gave it in the page of the setup.
+//
+// It is the certificate that signs the certificate of the instance of
+// BambuBuddy of the user, or the certificate of the printer that BambuBuddy
+// fronts, so the device can tell the thing from anybody else on the network.
+//
+// The certificates of BambuLab are in the chip already (bbl-certs.h): this
+// one is the one of the user.
+static const char *xtouch_paths_certificate = "/xtouch/certificate.pem";
+
 // The printers of the account of the user, as the cloud told them the last
 // time the device asked.
 static const char *xtouch_paths_printers = "/xtouch/printers.json";

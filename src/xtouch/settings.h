@@ -121,6 +121,34 @@ void xtouch_settings_loadSettings()
     xtouch_secret_give_to_settings(xTouchConfig.xTouchBambuddyApiKey, sizeof(xTouchConfig.xTouchBambuddyApiKey),
                                    xTouchConfig.xTouchBrokerPassword, sizeof(xTouchConfig.xTouchBrokerPassword));
 
+    // A device whose store of secrets is broken keeps the secret of the
+    // source in the file of the settings: the store did not take it, and the
+    // file is the only place it is left. The store does not know it, so the
+    // file is read here, or the device would not reach its source at all.
+    if (xTouchConfig.xTouchBambuddyApiKey[0] == '\0')
+    {
+        const char *key = settings[XTOUCH_SECRET_BAMBU_KEY].as<const char *>();
+
+        if (key != NULL && key[0] != '\0')
+        {
+            strncpy(xTouchConfig.xTouchBambuddyApiKey, key,
+                    sizeof(xTouchConfig.xTouchBambuddyApiKey) - 1);
+            xTouchConfig.xTouchBambuddyApiKey[sizeof(xTouchConfig.xTouchBambuddyApiKey) - 1] = '\0';
+        }
+    }
+
+    if (xTouchConfig.xTouchBrokerPassword[0] == '\0')
+    {
+        const char *password = settings[XTOUCH_SECRET_BROKER_PASSWORD].as<const char *>();
+
+        if (password != NULL && password[0] != '\0')
+        {
+            strncpy(xTouchConfig.xTouchBrokerPassword, password,
+                    sizeof(xTouchConfig.xTouchBrokerPassword) - 1);
+            xTouchConfig.xTouchBrokerPassword[sizeof(xTouchConfig.xTouchBrokerPassword) - 1] = '\0';
+        }
+    }
+
     if (settings.containsKey("brokerPort"))
     {
         xTouchConfig.xTouchBrokerPort = settings["brokerPort"].as<int>();

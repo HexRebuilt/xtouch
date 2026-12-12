@@ -114,14 +114,16 @@ int xtouch_objects_count(void)
     return harnessObjectCount;
 }
 
-const XTouchPrintObject *xtouch_objects_get(int index)
+bool xtouch_objects_get(int index, XTouchPrintObject *out)
 {
-    if (index < 0 || index >= harnessObjectCount)
+    if (out == NULL || index < 0 || index >= harnessObjectCount)
     {
-        return NULL;
+        return false;
     }
 
-    return &harnessObjects[index];
+    *out = harnessObjects[index];
+
+    return true;
 }
 
 bool xtouch_objects_skipped(int id)
@@ -182,6 +184,40 @@ int xtouch_objects_fetch(bool reload)
     }
 
     return harnessObjectCount;
+}
+
+// The answer of the plate that came in the background.
+//
+// The harness has no task of its own: the question is asked and the answer
+// is ready at once, so the panel finds it at the first tick. The harness
+// keeps the shape of the device all the same: the answer is taken once, and
+// the next call says that nothing has come until the next answer.
+static int harnessFetchAnswer = XTOUCH_OBJECTS_FETCH_NONE;
+static bool harnessFetching = false;
+
+void xtouch_objects_fetch_async(bool reload)
+{
+    harnessFetching = true;
+    harnessFetchAnswer = xtouch_objects_fetch(reload);
+}
+
+int xtouch_objects_fetch_result(void)
+{
+    if (harnessFetchAnswer == XTOUCH_OBJECTS_FETCH_NONE)
+    {
+        return XTOUCH_OBJECTS_FETCH_NONE;
+    }
+
+    int answer = harnessFetchAnswer;
+    harnessFetchAnswer = XTOUCH_OBJECTS_FETCH_NONE;
+    harnessFetching = false;
+
+    return answer;
+}
+
+bool xtouch_objects_fetching(void)
+{
+    return harnessFetching;
 }
 
 void xtouch_objects_free(void)
@@ -291,6 +327,36 @@ void xtouch_objects_report_skip_result(bool wentOut)
     }
 
     harnessSkipCallback(wentOut);
+}
+
+// The answer of a command that goes out late.
+//
+// The device leaves the answer here when the command goes out through the
+// API of BambuBuddy, and the panel takes it when it is drawn again.
+static bool harnessSkipResultLateReady = false;
+static bool harnessSkipResultLate = false;
+
+void xtouch_objects_set_skip_result_late(bool wentOut)
+{
+    harnessSkipResultLate = wentOut;
+    harnessSkipResultLateReady = true;
+}
+
+bool xtouch_objects_take_skip_result_late(bool *wentOut)
+{
+    if (!harnessSkipResultLateReady)
+    {
+        return false;
+    }
+
+    harnessSkipResultLateReady = false;
+
+    if (wentOut != NULL)
+    {
+        *wentOut = harnessSkipResultLate;
+    }
+
+    return true;
 }
 
 void xtouch_objects_on_changed(XTouchObjectsChangedCallback callback)

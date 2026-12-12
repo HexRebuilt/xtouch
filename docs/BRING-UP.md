@@ -245,6 +245,21 @@ The colour of a filament is drawn as a **square of that colour** next to the
 name, so the white, the black and the grey can be told apart — a name alone
 is not enough on a small screen.
 
+**The slots of the section are the slots of the printer.** The list comes from
+the model of the printer, and the model is filled by the source of the status:
+the slots of the section are the slots that the printer says it has, with the
+filament and the colour that are in them. When the source of the status has
+not answered yet, the device does not know the slots, and the page says so
+plainly instead of showing a list of nothing that says "choose one".
+
+**The spools of the user may be none.** The list of the spools of the user
+comes from the account of Bambuddy, and an account may hold no spools at all.
+The page says so plainly: *"The account of BambuBuddy holds no spools of its
+own. The filaments of the printer are in the slots above."* The button
+`FETCH THE SPOOLS NOW` asks Bambuddy for the list again, and it uses the
+address that the device knows when the field of the address is left empty —
+the user does not have to write the same address twice.
+
 ### 1.1.2 The screen of the device (the page `/mirror`)
 
 The page `/mirror` shows the screen of the device **as it is**, in the size it
@@ -300,6 +315,83 @@ quarter of a megabyte, and the browser that cannot be fed at that speed gets a
 picture with holes in it. A whole screen in runs is a few kilobytes.
 
 ### 1.1.3 The light of the chamber is in the settings of the device
+
+### 1.1.4 The certificate of the user (the section `printer`)
+
+The section `printer` holds a field for **the certificate of the user**. It is
+the certificate of the CA of his own Bambuddy — the `ca.pem` that Bambuddy
+gives to the slicer, the same one for every printer that Bambuddy fronts. It
+is not a secret: it is the public half of a promise, so it lives in the file
+of the device and not in the store of the secrets.
+
+The certificate is given with the button `GIVE THE CERTIFICATE` (the file is
+picked on the phone or on the computer) and taken away with `FORGET IT`.
+
+**What it changes.** The device used to take every certificate for the right
+one when it talked to the printer. With the certificate of the user, the
+device checks the certificate of the printer against it, and against **nothing
+else**: the certificates of BambuLab are in the chip already, for the cloud and
+for the service of Bambu, and they stay there. The certificate of the user is
+used **instead of** the default for the things of the user — the printer and
+the instance of Bambuddy — and a thing that does not take it is asked without
+it, so the device keeps working.
+
+**The page says what happened.** Under the field there is a line that says
+what the device knows:
+
+- `The device has your certificate (MIIC7j...).` — the certificate is with the
+  device. The first line of the certificate is written down, so the user can
+  tell at a glance whether it is the certificate he meant to give.
+- `The printer took it.` — the printer proved who it is with a certificate
+  signed by the certificate of the user.
+- `The printer did not take it: the device went on without it.` — the printer
+  does not know that certificate. The device asks it without the certificate
+  and keeps working.
+- `Your BambuBuddy has a certificate of its own: your certificate is not used
+  for it.` — the instance of Bambuddy is a server of the internet with a
+  certificate of its own, which is often the one of a public house. The
+  certificate of the user is for the printer that Bambuddy fronts.
+
+**The name of the certificate.** The core of the chip asks the certificate of
+the thing for the **address** of the thing. The certificate of a printer
+carries the **serial** of the printer in it, and not the address of the
+network, so a good certificate was refused for a name that was not in it. The
+device asks now for the serial of the printer, and, when the certificate
+carries another name, it learns the name from the certificate itself and asks
+again with it. The certificate is always checked in the question that counts:
+the name is a word and not a proof.
+
+Measured on the device with the certificate of Bambuddy:
+
+```
+The printer takes the certificate of the user.
+```
+
+and the line of the page says `The printer took it.`
+
+### 1.1.5 The test of a section
+
+Every section of the page has a button **TRY THIS SECTION**. The button asks
+the device to check the settings that are in the page — the ones that are
+typed in, not the ones the device has stored — and the answer comes under the
+button.
+
+The test of the section `printer` says, for instance:
+
+```
+The address of the printer is 192.168.0.205.
+The access code has eight characters.
+The printer answers at 192.168.0.205:8883.
+The device has the certificate of the user (MIIC7j...).
+The printer takes the certificate of the user.
+```
+
+The answer is honest about **what** is wrong: a thing that refused the
+certificate, a thing that is not there at all, and a device that did not have
+the memory for the question are three different things and are told apart.
+
+The test is made in the background, because the instance of Bambuddy can take
+twenty seconds to answer, and the page asks and waits.
 
 The light of the chamber is **not** on the page of the setup. It is a command
 for the printer and not a setting of the device, so it belongs to the day and
@@ -582,6 +674,52 @@ The source of the status is also chosen in the portal: the section `status`
 has the list of the sources and the fields of the source that is chosen — and
 only those fields. What is written there goes into the settings of the
 device, so the editor of the AMS and the portal change the same thing.
+
+### 4.1 The status reaches the screen in real time
+
+The screen of the device does not look at the state of the printer by itself:
+it waits to be told. Every source of the status fills the model of the
+printer, and every source has to **say that it did**.
+
+| Source | Who tells the screen |
+|---|---|
+| The printer, over its own MQTT | The printer's message itself, message by message |
+| Bambuddy over MQTT, Bambuddy over HTTPS, Home Assistant over MQTT | The task of the source leaves a word, and the task of the user tells the screen when it comes round again |
+
+The word is left in `src/xtouch/status_publish.cpp`. The task of the user
+takes it in the loop of `src/main.cpp` and sends the messages of the screen
+(`XTOUCH_ON_BED_TEMP`, `XTOUCH_ON_NOZZLE_TEMP`, `XTOUCH_ON_PRINT_STATUS`, and
+the rest). The messages are sent with `lv_msg_send()`, which is synchronous:
+the screen is told before the task of the user goes on.
+
+**What it looks like when it is broken.** The screen shows the numbers it was
+built with and never changes them: the state of the print says "Ready" while
+the printer is printing, and the temperature of the nozzle stays at the
+number the screen was built with. The log of the device says that the source
+answered (`[XTouch][Source] BambuBuddy answered the status of the printer:
+FINISHED, the nozzle is at 9 degrees`), so the status **is** arriving: it is
+the screen that is not being told.
+
+**The words of the state of the print.** The state of the printer is a word of
+its own in every source, and the device has its own words for it. The rule
+that turns one into the other is in `src/xtouch/print_state.hpp`:
+
+| The source says | The device shows |
+|---|---|
+| `RUNNING`, `PRINTING` | running |
+| `PAUSE`, `PAUSED` | paused |
+| `PREPARE`, `PREPARING`, `SLICING` | preparing |
+| `FINISH`, `FINISHED`, `COMPLETED`, `DONE` | finished |
+| `FAILED`, `FAIL`, `ERROR` | failed |
+| anything else | idle |
+
+A word the device does not know is not a failure: the printer is shown as one
+that is not printing, which is what a printer that is not printing looks like.
+The words of BambuBuddy are in capitals, and the rule does not lower them.
+
+**The numbers are whole degrees.** The screen shows whole degrees, and the
+model holds fractions: the nozzle of a printer that is at 9.09 degrees is
+shown as 9. This is the way the printer's own MQTT has always shown it.
 
 ---
 
@@ -900,6 +1038,26 @@ update itself; the other one (`xtouch28-full`) is flashed over USB.
 | The status does not come | Check the source of the status and its fields in the editor of the AMS (the row `STS`) or in the third step of the portal. |
 | The firmware has to go back | Flash the build that was on the device before over USB. The settings and the secrets of the device stay in the flash. |
 
+### 10.1 The screen of the problem
+
+The device does not go on being silent when something is wrong. The screen of
+the setup shows **what** is wrong, and the mark of the code in the top bar
+takes the user to the page where it can be put right.
+
+| What the screen says | What it means | What to do |
+|---|---|---|
+| `THE DEVICE STOPPED` | The device stopped itself the last time it ran | Open the page of the setup: the section that is wrong is named there. |
+| `IT STOPPED MANY TIMES` | The device stopped itself more than once | The same, and tell the name of the section that is wrong. |
+| `NO BROKER` | The source of the status is a broker and the address of the broker is empty | Fill the address of the broker in the section `status`, or choose another source. |
+| `NO BAMBUBUDDY` | The source of the status is Bambuddy and the address of the instance is empty | Fill the address of the instance in the section `filament`. |
+| `NO PRINTER` | The source of the status is the printer and the device does not know it | Fill the host, the code and the serial of the printer in the section `printer`. |
+| `THE PRINTER IS QUIET` | The printer has not said anything for a minute | The printer is off, or it is not the printer the device is set up for. |
+
+The screen of the problem is a warning in red, and the panel can be closed
+when the user wants to see the screen of the printer underneath. The device
+does not stop itself any more because of it: the device goes on with what it
+can do, and it says what it cannot do.
+
 ---
 
 ## 11. The tests that run before every build
@@ -914,3 +1072,12 @@ pio run -e xtouch28-full  # the build without it
 
 The harness of the screen writes the screens as pictures in
 `test/host/ui/out/`, so a screen can be looked at before it is on the glass.
+
+**The tests of the status.** Two of the tests are about the status of the
+printer, and both can be run without a device and without a printer:
+
+| The test | What it tries |
+|---|---|
+| `test/native/print_state_test.cpp` | The rule that turns the word of a source into the state of the device |
+| `test/native/http_exchange_test.cpp` | The reading of the answer of a question, including a header that is longer than the room of the reader |
+| `test/host/ui/provision_ui_test.cpp` | That the status of the printer reaches the screen: the temperatures, the layer and the progress of the print |

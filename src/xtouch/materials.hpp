@@ -10,6 +10,7 @@
 #include <LittleFS.h>
 #include "debug.h"
 #include "materials.h"
+#include "bambuddy_paths.hpp"
 #include "filesystem.h"
 #include "paths.h"
 #include "http.hpp"
@@ -101,7 +102,7 @@ static inline int xtouch_materials_parse_spools(JsonArray spools)
         const char *material = spool["material"] | spool["filament_type"] | "";
         const char *brand = spool["brand"] | "";
         const char *colorName = spool["color_name"] | spool["color"] | "";
-        const char *infoIdx = spool["tray_info_idx"] | spool["filament_id"] | "";
+        const char *infoIdx = spool["tray_info_idx"] | spool["filament_id"] | spool["slicer_filament"] | "";
 
         if (material[0] == '\0')
         {
@@ -132,7 +133,23 @@ static inline int xtouch_materials_parse_spools(JsonArray spools)
         char color[XTOUCH_MATERIAL_COLOR_MAX];
         xtouch_materials_normalize_color(spool["rgba"] | spool["color_hex"] | "", color, sizeof(color));
 
+        // What is left of the spool, in grams. BambuBuddy gives the weight
+        // of the full spool and the weight that is already used of it.
         int stock = spool["remaining_grams"] | 0;
+
+        if (stock == 0)
+        {
+            int full = spool["label_weight"] | 0;
+            int used = spool["weight_used"] | 0;
+
+            stock = full - used;
+
+            if (stock < 0)
+            {
+                stock = 0;
+            }
+        }
+
         int tempMin = generic != NULL ? generic->temp_min : 190;
         int tempMax = generic != NULL ? generic->temp_max : 240;
 
@@ -222,16 +239,21 @@ static inline int xtouch_materials_refresh_bambuddy(const char *baseUrl, const c
         return -1;
     }
 
-    String url = String(baseUrl);
-    while (url.endsWith("/"))
-    {
-        url.remove(url.length() - 1);
-    }
-    url += "/api/v1/printers/inventory-filaments";
+    // The spools of the user are in the inventory of BambuBuddy.
+    //
+    // The address used to be "/api/v1/printers/inventory-filaments", which
+    // is not an address of BambuBuddy: the answer was "422", because the
+    // server took the last part of the address for the number of a printer.
+    char url[256];
 
-    String body;
+    if (!xtouch_bambuddy_spools_path(url, sizeof(url), baseUrl))
+    {
+        return -1;
+    }
+
+    String &body = xtouch_internet_body();
     int status = 0;
-    if (!xtouch_http_get(url.c_str(), apiKey, body, status))
+    if (!xtouch_http_bambuddy_get(url, apiKey, body, status))
     {
         ConsoleError.printf("[XTouch][Materials] Bambuddy inventory request failed: %d\n", status);
         return -1;
@@ -244,8 +266,36 @@ static inline int xtouch_materials_refresh_bambuddy(const char *baseUrl, const c
         return -1;
     }
 
+    // The answer is a list of spools. Some versions of BambuBuddy answer
+    // with an object that holds the list inside, so both are read.
+    JsonArray spools;
+    JsonVariant root = doc.as<JsonVariant>();
+
+    if (root.is<JsonArray>())
+    {
+        spools = root.as<JsonArray>();
+    }
+    else
+    {
+        spools = doc["spools"].as<JsonArray>();
+
+        if (spools.isNull())
+        {
+            spools = doc["filaments"].as<JsonArray>();
+        }
+    }
+
+    if (spools.isNull())
+    {
+        ConsoleError.println(F("[XTouch][Materials] Bambuddy inventory holds no spools"));
+        return -1;
+    }
+
     xtouch_materials_clear_remote();
-    int added = xtouch_materials_parse_inventory(doc["filaments"].as<JsonArray>());
+    int added = xtouch_materials_parse_spools(spools);
+
+    ConsoleInfo.printf("[XTouch][Materials] Bambuddy answered with %d spools\n",
+                        (int)spools.size());
 
     if (added > 0)
     {

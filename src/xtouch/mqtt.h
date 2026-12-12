@@ -5,19 +5,41 @@
 #include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
+#include <new>
 #include "ui/ui_msgs.h"
 #include "ui/ui_loaders.h"
 #include "types.h"
 #include "autogrowstream.h"
 #include "bbl-certs.h"
+#include "buffered_client.hpp"
+#include "certificate.h"
+#include "client_lock.h"
+#include "clock_of_day.h"
+#include "internet_client.h"
 #include "provisioning.h"
 #include "heap.h"
 #include "objects.h"
 #include "mqtt_filter.hpp"
+#include "mqtt_state.h"
+#include "secure_client.h"
 // #include "xtouch/ams-status.hpp"
 
-WiFiClientSecure xtouch_wiFiClientSecure;
-PubSubClient xtouch_pubSubClient(xtouch_wiFiClientSecure);
+// The secure connection of the device.
+//
+// The connection is made when the program starts, before the scheduler of
+// the system: the memory of the chip is in one piece there, and the room of
+// the connection is taken from it. See the note in secure_client.h.
+XtouchSecureClient xtouch_wiFiClientSecure;
+
+// The connection of the printer is read in pieces.
+//
+// The report of the printer is big when it comes through a bridge of
+// BambuBuddy, and the client of the core gives up on a message that stops in
+// the middle. The connection underneath is the one of the chip; this one
+// keeps the pieces and waits for them.
+XtouchBufferedClient xtouch_bufferedClient(xtouch_wiFiClientSecure);
+
+PubSubClient xtouch_pubSubClient(xtouch_bufferedClient);
 
 // The lock of the connection to the printer.
 //
@@ -30,48 +52,32 @@ PubSubClient xtouch_pubSubClient(xtouch_wiFiClientSecure);
 // that nobody can explain: the handshake of one task is suddenly the
 // handshake of the other, the message of the printer is read in half, and
 // the memory of the chip is asked for while it is already given away.
-static SemaphoreHandle_t xtouch_mqtt_client_mutex = NULL;
-
-// Takes the lock of the connection to the printer, without waiting.
 //
-// The task of the user interface does not wait for the lock: when the task
-// of the try is at the printer, the messages of the printer wait for a
-// moment and the screen keeps answering.
-//
-// The lock can be taken again by the task that has it: the task of the try
-// makes the connection and then sends the commands of the start through the
-// same connection, and that must not wait for itself.
-//
-// Returns true when the lock was taken.
+// The questions of the device to the internet take the same lock: the
+// handshake of TLS wants two pieces of sixteen kilobytes in one piece each,
+// and the memory of the chip does not have them twice.
 static bool xtouch_mqtt_client_try(void)
 {
-    if (xtouch_mqtt_client_mutex == NULL)
-    {
-        return true;
-    }
-
-    return xSemaphoreTakeRecursive(xtouch_mqtt_client_mutex, 0) == pdTRUE;
+    return xtouch_client_lock_try();
 }
 
 // Gives the lock of the connection to the printer back.
 static void xtouch_mqtt_client_give(void)
 {
-    if (xtouch_mqtt_client_mutex != NULL)
-    {
-        xSemaphoreGiveRecursive(xtouch_mqtt_client_mutex);
-    }
+    xtouch_client_lock_give();
 }
 
 // Takes the lock of the connection to the printer and waits for it.
 //
 // Only the task of the try waits: the connection itself is made there, and
 // nothing else may touch the connection while it is made.
-static void xtouch_mqtt_client_wait(void)
+//
+// The wait has a time of its own. The page of the setup wants the same room
+// of the chip, and it must not wait for ever behind a handshake to a printer
+// that is not there: the browser is told to come back a moment later.
+static bool xtouch_mqtt_client_wait_for(uint32_t milliseconds)
 {
-    if (xtouch_mqtt_client_mutex != NULL)
-    {
-        xSemaphoreTakeRecursive(xtouch_mqtt_client_mutex, portMAX_DELAY);
-    }
+    return xtouch_client_lock_wait_for(milliseconds);
 }
 
 String xtouch_mqtt_request_topic;
@@ -114,7 +120,18 @@ unsigned long long xtouch_mqtt_lastPushStatus = 0;
 // The device does not give up on the printer and does not restart itself
 // when the printer does not answer: the page of the setup has to stay
 // reachable, and a printer that is switched off comes back on its own.
-#define XTOUCH_MQTT_RETRY 10000
+//
+// Thirty seconds: a printer that is not there must not keep the device busy
+// with handshakes that take seconds, and the page of the setup has to answer
+// while the device waits.
+#define XTOUCH_MQTT_RETRY 30000
+
+// How long the try at the printer waits for the room of the chip.
+//
+// The page of the setup and the connection with the printer want the same
+// room. A short wait means that the page is never kept waiting behind a
+// printer that is not there: the try is put off and the page is served.
+#define XTOUCH_MQTT_LOCK_WAIT 2000
 
 // When the next try at the printer may be made.
 static uint32_t xtouch_mqtt_nextTry = 0;
@@ -165,7 +182,61 @@ static volatile bool xtouch_mqtt_awayTold = false;
 // give the right code.
 static volatile bool xtouch_mqtt_wrongCode = false;
 
-XtouchAutoGrowBufferStream stream;
+// Puts the connection with the printer on hold.
+//
+// The room of the connection of the printer is wanted by a question to the
+// internet, and the two of them do not fit in the memory of the chip at the
+// same time: the question is told that there is no room for it, and the
+// device says that BambuBuddy did not answer.
+//
+// The connection is closed here and made again after the question.
+//
+// The lock of the connection is held by the caller, so nothing else may
+// touch the connection while it is closed.
+//
+// Returns true when there was a connection to put on hold.
+static bool xtouch_mqtt_printer_hold(void)
+{
+    if (!xtouch_pubSubClient.connected())
+    {
+        return false;
+    }
+
+    xtouch_pubSubClient.disconnect();
+    xtouch_wiFiClientSecure.stop();
+    xtouch_bufferedClient.flush();
+
+    // The connection is on hold: the device is not talking to the printer
+    // while the question is made. That is not a failure, and the page of the
+    // setup must not say that it is one.
+    xtouchMqttOnHold = true;
+
+    ConsoleInfo.println(F("[XTouch][MQTT] The connection with the printer is put on hold"));
+
+    return true;
+}
+
+// Gives the connection with the printer back.
+//
+// The connection is made again in the background: the try takes seconds, and
+// the screen of the device must go on being drawn while it is made.
+static void xtouch_mqtt_printer_resume(void)
+{
+    xtouchMqttOnHold = false;
+    xtouch_mqtt_connectWanted = true;
+}
+
+// The room of the message of the printer.
+//
+// The message of the printer is about nine kilobytes, and the room of it is
+// taken when the MQTT of the printer is made. A device that watches the
+// printer through the API of BambuBuddy never reads a message of the printer
+// over MQTT, and the room of it would be twelve kilobytes of the memory of
+// the chip for nothing.
+//
+// The room is made when the MQTT of the printer is used, and not before: the
+// memory of the chip is the thing that is always too small.
+XtouchAutoGrowBufferStream *xtouchMqttStream = NULL;
 
 // The document that reads the message of the printer, and the filter that
 // tells the reader what the device reads.
@@ -939,6 +1010,54 @@ void xtouch_mqtt_build_filter()
     }
 }
 
+// Takes the room of the message of the printer.
+//
+// The room is made when the MQTT of the printer is really used. A device that
+// watches the printer through the API of BambuBuddy never reads a message of
+// the printer over MQTT, and the room of it would be twenty-two kilobytes of
+// the memory of the chip for nothing: the room of the buffer of the message
+// is twelve kilobytes, the room of the reader is eight and the room of the
+// filter is two.
+//
+// The room is taken while the memory of the chip is still in one piece, which
+// is at the start of the device.
+//
+// Returns false when the memory of the chip did not give the room.
+static bool xtouch_mqtt_take_the_room()
+{
+    if (xtouchMqttStream == NULL)
+    {
+        xtouchMqttStream = new (std::nothrow) XtouchAutoGrowBufferStream();
+
+        if (xtouchMqttStream == NULL)
+        {
+            ConsoleError.println(F("[XTouch][MQTT] There is no room for the buffer of the message of the printer"));
+            return false;
+        }
+    }
+
+    xtouch_mqtt_build_filter();
+
+    if (xtouch_mqtt_filter == NULL)
+    {
+        ConsoleError.println(F("[XTouch][MQTT] There is no room for the filter of the message of the printer"));
+        return false;
+    }
+
+    if (xtouch_mqtt_document == NULL)
+    {
+        xtouch_mqtt_document = new (std::nothrow) DynamicJsonDocument(XTOUCH_MQTT_DOCUMENT_ROOM);
+
+        if (xtouch_mqtt_document == NULL)
+        {
+            ConsoleError.println(F("[XTouch][MQTT] There is no room for the reader of the message of the printer"));
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // Takes the room of the reader of the message of the printer.
 //
 // The reader is made before the page of the setup takes its own room. The
@@ -953,22 +1072,21 @@ void xtouch_mqtt_prepare()
     // The lock of the connection is made here, before anything else.
     //
     // The connection to the printer is used by two tasks, and the lock is
-    // what keeps them out of it at the same time.
-    if (xtouch_mqtt_client_mutex == NULL)
-    {
-        xtouch_mqtt_client_mutex = xSemaphoreCreateRecursiveMutex();
+    // what keeps them out of it at the same time. The questions of the
+    // device to the internet take the same lock.
+    xtouch_client_lock_make();
 
-        if (xtouch_mqtt_client_mutex == NULL)
-        {
-            ConsoleError.println(F("[XTouch][MQTT] The lock of the connection to the printer could not be made"));
-        }
+    // A device that watches the printer through the API of BambuBuddy does
+    // not read a message of the printer over MQTT, and the room of the
+    // message is twenty-two kilobytes that the API needs more.
+    if (xtouch_datasource_uses_bambuddy_rest())
+    {
+        return;
     }
 
-    xtouch_mqtt_build_filter();
-
-    if (xtouch_mqtt_document == NULL)
+    if (!xtouch_mqtt_take_the_room())
     {
-        xtouch_mqtt_document = new DynamicJsonDocument(XTOUCH_MQTT_DOCUMENT_ROOM);
+        return;
     }
 
 #ifdef XTOUCH_MQTT_TRACE
@@ -993,12 +1111,33 @@ void xtouch_mqtt_parseMessage(const uint8_t *payload, size_t length)
     ConsoleDebug.println(F("[XTouch][MQTT] ParseMessage"));
 #endif
 
+    // The room of the message is taken when the MQTT of the printer is
+    // really used.
+    //
+    // The device may have been set up to watch the printer through the API of
+    // BambuBuddy, which does not read a message of the printer over MQTT, and
+    // then be set up again to watch the printer itself. The room is taken at
+    // that moment.
+    if (xtouch_mqtt_document == NULL || xtouch_mqtt_filter == NULL)
+    {
+        if (!xtouch_mqtt_take_the_room())
+        {
+            return;
+        }
+    }
+
     for (int attempt = 0; attempt < 3; attempt++)
     {
         if (xtouch_mqtt_document == NULL || xtouch_mqtt_document->capacity() < xtouch_mqtt_documentRoom)
         {
             delete xtouch_mqtt_document;
-            xtouch_mqtt_document = new DynamicJsonDocument(xtouch_mqtt_documentRoom);
+            xtouch_mqtt_document = new (std::nothrow) DynamicJsonDocument(xtouch_mqtt_documentRoom);
+
+            if (xtouch_mqtt_document == NULL)
+            {
+                ConsoleError.println(F("[XTouch][MQTT] There is no room for the reader of the message of the printer"));
+                return;
+            }
         }
 
         // The message is read as it is: a reader that may change the
@@ -1009,9 +1148,10 @@ void xtouch_mqtt_parseMessage(const uint8_t *payload, size_t length)
         if (!deserializeError)
         {
 #ifdef XTOUCH_MQTT_TRACE
-            ConsoleError.printf("[TRACE] parsed room=%u used=%u print=%d command=%d ams=%d\n",
+            ConsoleError.printf("[TRACE] parsed room=%u used=%u len=%u print=%d command=%d ams=%d\n",
                                 (unsigned)xtouch_mqtt_document->capacity(),
                                 (unsigned)xtouch_mqtt_document->memoryUsage(),
+                                (unsigned)length,
                                 (int)xtouch_mqtt_document->containsKey("print"),
                                 (int)xtouch_mqtt_document->containsKey("print") &&
                                         xtouch_mqtt_document->containsKey("print") &&
@@ -1045,24 +1185,35 @@ void xtouch_mqtt_parseMessage(const uint8_t *payload, size_t length)
 
 void xtouch_pubSubClient_streamCallback(char *topic, byte *payload, unsigned int length)
 {
+    // The room of the message is not there.
+    //
+    // The room is made when the MQTT of the printer is used, and a message
+    // that comes when the room is not there is a message the device cannot
+    // read. It is thrown away, and the printer sends the next one in a
+    // moment anyway.
+    if (xtouchMqttStream == NULL)
+    {
+        return;
+    }
+
     // A message that does not fit in the memory of the chip is thrown away.
     //
     // The message would have a hole in it, and a message with a hole in it
     // looks like a message and says something that is not true. The printer
     // sends the next one in a moment anyway.
-    if (stream.overflowed())
+    if (xtouchMqttStream->overflowed())
     {
         ConsoleError.printf("[XTouch][MQTT] The message of the printer does not fit in the memory "
                             "(%d bytes, %d bytes free, %d in one piece)\n",
-                            (int)stream.current_length(), (int)ESP.getFreeHeap(),
+                            (int)xtouchMqttStream->current_length(), (int)ESP.getFreeHeap(),
                             (int)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
-        stream.flush();
+        xtouchMqttStream->flush();
         return;
     }
 
-    xtouch_mqtt_parseMessage((const uint8_t *)stream.get_buffer(), stream.current_length());
+    xtouch_mqtt_parseMessage((const uint8_t *)xtouchMqttStream->get_buffer(), xtouchMqttStream->current_length());
 
-    stream.flush();
+    xtouchMqttStream->flush();
 }
 
 const char *xtouch_mqtt_generateRandomKey(int keyLength)
@@ -1131,15 +1282,146 @@ bool xtouch_mqtt_connect()
     // is being made: the handshake and the reading of a message both work
     // on the same pieces of memory, and two tasks in them at the same time
     // break the connection in ways that nobody can explain.
-    xtouch_mqtt_client_wait();
+    // The wait is short: the page of the setup wants the same room of the
+    // chip, and a printer that is not there must not keep the page waiting
+    // behind a handshake that takes seconds. When the room is taken by the
+    // page, the try is put off to the next round.
+    if (!xtouch_mqtt_client_wait_for(XTOUCH_MQTT_LOCK_WAIT))
+    {
+        ConsoleInfo.println(F("[XTouch][MQTT] The room of the chip is taken; the try is put off"));
+
+        return false;
+    }
 
     String clientId = "XTOUCH-CLIENT-" + String(xtouch_mqtt_generateRandomKey(16));
 
+    // The clock of the chip first.
+    //
+    // The certificate of the printer is good when the time of the day of the
+    // chip is inside the time that the certificate is good for, and a chip
+    // whose clock says the first of January of 1970 refuses every certificate
+    // of the world. The printer would then be said to have refused the
+    // certificate of the user, when the printer refused nothing and the
+    // clock of the chip is wrong.
+    //
+    // The device does not wait here: the question for the name of the
+    // certificate of the printer is made without checking the certificate,
+    // and the dates of that certificate give the time of the day to the chip.
+    if (!xtouch_clock_is_known())
+    {
+        ConsoleInfo.println(F("[XTouch][MQTT] The device does not know the time of the day yet; "
+                               "the printer will give it"));
+    }
+
+    // The connection of the questions to the internet gives the room of the
+    // chip back.
+    //
+    // The room of a secure connection is about twenty kilobytes, and the
+    // memory of the chip does not have two of them: the connection of the
+    // printer and the connection of the questions cannot be open at the same
+    // time. The connection of the printer is there for hours, and the
+    // questions are here for a moment: when the printer wants the room, the
+    // connection of the questions is closed and made again when it is needed.
+    xtouch_internet_close();
+
+    // The address and the serial of the printer are read here, and not once
+    // at the start of the device.
+    //
+    // The user can change them from the page of the setup while the device
+    // is running, and every try has to use the settings that are in the
+    // device now: a try with the address of the old printer is a try at a
+    // printer that is not there any more.
+    //
+    // The room of the connection belongs to this task here, so the address
+    // and the topics are written while nobody else is reading them.
+    xtouch_pubSubClient.setServer(xtouch_mqtt_printer_host(), 8883);
+    xtouch_mqtt_topic_setup();
+
     xtouch_heap_trace("the printer is asked for");
 
-    if (xtouch_pubSubClient.connect(clientId.c_str(), "bblp", xTouchConfig.xTouchAccessCode))
+    // The certificate of the user is put on the connection now.
+    //
+    // The certificate of the user is the one of his own BambuBuddy: the
+    // printer proves who it is with a certificate of Bambu, and a printer
+    // that BambuBuddy fronts proves who it is with a certificate of that
+    // BambuBuddy. The device tries with the certificate of the user, and a
+    // printer that does not take it is asked without it.
+    //
+    // The certificate is put on the connection here and not once at the
+    // start: the connection of the device is shared with the questions to
+    // the internet, and those questions leave the connection in the state of
+    // their own.
+    //
+    // A device without a certificate takes every certificate for the right
+    // one. That is how the device was before the certificate could be given.
+    xtouch_certificate_apply(xtouch_wiFiClientSecure, XTOUCH_CERTIFICATE_PRINTER);
+
+    // The certificate of a printer has the serial of the printer in it and
+    // not the address of the network. The name that the certificate must
+    // have is given to the connection here, so that a certificate that the
+    // user gave to the device is not refused for an address that is not in
+    // it.
+    xtouch_wiFiClientSecure.setVerifyName(xTouchConfig.xTouchSerialNumber);
+
+    bool connected = xtouch_pubSubClient.connect(clientId.c_str(), "bblp", xTouchConfig.xTouchAccessCode);
+
+    // The connection was made with the certificate of the user.
+    //
+    // The flag says what the connection really was: a connection that was
+    // made without the certificate of the user is not a connection that took
+    // it, and the page of the setup must not say that it did.
+    bool withCertificate = !xtouch_wiFiClientSecure.certificateRefused();
+
+    // A clock that does not know the time of the day refuses every
+    // certificate of the world, and a refusal that is not a refusal must not
+    // be remembered: the printer would then be said to have refused the
+    // certificate of the user for the rest of the time that the device is on.
+    //
+    // A clock that is old is not a refusal either: a certificate that was
+    // made after the clock of the chip is a certificate of the future for
+    // it. Only a clock that the network or a server gave may say that a
+    // certificate was refused.
+    if (!connected && !withCertificate && xtouch_clock_is_trusted())
+    {
+        // The printer refused the certificate of the user.
+        //
+        // The certificate of the user is the one of his own BambuBuddy, and the
+        // printer of Bambu proves who it is with a certificate of Bambu. A
+        // printer that does not take the certificate of the user is then asked
+        // without it: the device keeps working, and the page of the setup says
+        // that the certificate is not used for the printer.
+        ConsoleError.println(F("[XTouch][MQTT] The printer did not take the certificate; "
+                               "the connection is made without checking it"));
+
+        xtouch_wiFiClientSecure.setInsecure();
+        xtouch_certificate_set_refused(XTOUCH_CERTIFICATE_PRINTER, XTOUCH_CERTIFICATE_SLOT_USER,
+                                       true);
+
+        connected = xtouch_pubSubClient.connect(clientId.c_str(), "bblp", xTouchConfig.xTouchAccessCode);
+
+        withCertificate = false;
+    }
+
+    if (connected)
     {
         ConsoleInfo.println(F("[XTouch][MQTT] ---- CONNECTED ----"));
+
+        // The device is talking to the printer. The page of the setup says
+        // so, and it says the opposite when the printer says no.
+        xtouchMqttTalking = true;
+        xtouchMqttAnswer = 0;
+        xtouchMqttPrinterHost = xtouch_mqtt_printer_host();
+
+        // The printer took the certificate of the user: the page of the setup
+        // says so. A connection that was made without the certificate says
+        // the opposite, and the user has to know it.
+        if (xtouch_certificate_present())
+        {
+            xtouch_certificate_set_taken(XTOUCH_CERTIFICATE_PRINTER,
+                                         XTOUCH_CERTIFICATE_SLOT_USER, withCertificate);
+            xtouch_certificate_set_refused(XTOUCH_CERTIFICATE_PRINTER,
+                                           XTOUCH_CERTIFICATE_SLOT_USER, !withCertificate);
+        }
 
         // The way to the printer may not take half a minute.
         //
@@ -1182,6 +1464,13 @@ bool xtouch_mqtt_connect()
 
     ConsoleError.printf("[XTouch][MQTT] ---- CONNECTION FAIL ----: %d\n", xtouch_pubSubClient.state());
 
+    // The printer said no, and the page of the setup must say the same. The
+    // number of the answer is kept: the user has to know whether the code
+    // is wrong or whether another program is talking to the printer.
+    xtouchMqttTalking = false;
+    xtouchMqttAnswer = xtouch_pubSubClient.state();
+    xtouchMqttPrinterHost = xtouch_mqtt_printer_host();
+
     // The room of the handshake is given back.
     //
     // The try that fails keeps the buffers of the handshake in the memory of
@@ -1189,6 +1478,7 @@ bool xtouch_mqtt_connect()
     // of the device cannot do without. The printer is not there, so its room
     // is of no use to it.
     xtouch_wiFiClientSecure.stop();
+    xtouch_bufferedClient.flush();
 
     xtouch_mqtt_away = true;
 
@@ -1313,10 +1603,23 @@ void xtouch_mqtt_setup()
 
     xtouch_mqtt_topic_setup();
 
+    // The lock of the connection knows how to put the connection on hold.
+    //
+    // A question to the internet wants the room of the connection of the
+    // printer, and the two of them do not fit in the memory of the chip at
+    // the same time. The question puts the connection on hold while it is
+    // made, and the connection is made again after the question.
+    xtouch_client_lock_set_printer_hold(xtouch_mqtt_printer_hold,
+                                        xtouch_mqtt_printer_resume);
+
     xtouch_wiFiClientSecure.flush();
     xtouch_wiFiClientSecure.stop();
 
-    xtouch_wiFiClientSecure.setInsecure();
+    // The pieces that are kept are thrown away with the connection.
+    //
+    // A piece of a message that was half read is not a message, and the
+    // device must not read it as the beginning of the next one.
+    xtouch_bufferedClient.flush();
 
     // The try at the printer does not wait long.
     //
@@ -1325,16 +1628,24 @@ void xtouch_mqtt_setup()
     // reachable. The handshake of TLS is made in the background, so a long
     // wait only delays the next try.
     //
-    // Fifteen seconds is long enough for a network that is weak or busy: the
-    // printer and the device may be far from the access point, and the
-    // certificate of the printer has to come over the network in one piece.
-    xtouch_wiFiClientSecure.setHandshakeTimeout(15);
-    xtouch_pubSubClient.setSocketTimeout(15);
+    // Five seconds is enough for a printer that is on the network of the
+    // user: the certificate of the printer has to come over the network in
+    // one piece, and the printer and the device may be far from the access
+    // point. A printer that does not answer in five seconds is not there,
+    // and the room of the chip is wanted by the page of the setup.
+    xtouch_wiFiClientSecure.setHandshakeTimeout(5);
+    xtouch_pubSubClient.setSocketTimeout(10);
+
+    // The printer is asked to cut the pieces of the records in smaller ones.
+    //
+    // The report of a printer is one piece of about nine kilobytes, and the
+    // room of the chip for one piece of TLS is eight: the report does not fit
+    // in it and the connection dies with it. The printer does cut the pieces
+    // when the device asks. See tls_frag.h for the story of the ask.
+    xtouch_wiFiClientSecure.setSmallPieces(true);
 
     xtouch_pubSubClient.setServer(xtouch_mqtt_printer_host(), 8883);
     xtouch_pubSubClient.setBufferSize(2048); // 2KB for mqtt message JWT output
-    xtouch_pubSubClient.setStream(stream);
-    xtouch_pubSubClient.setCallback(xtouch_pubSubClient_streamCallback);
     xtouch_pubSubClient.setKeepAlive(10);
 
     // The task of the try is made now, after the network of the user is up.
@@ -1344,9 +1655,42 @@ void xtouch_mqtt_setup()
     // stack would take a piece of the room that the connection needs, so it
     // is made here, where the memory of the chip is already in pieces that
     // are small enough for it.
-    if (xtouch_mqtt_printer_ready())
+    if (xtouch_datasource_uses_bambuddy_rest())
     {
-        xtouch_mqtt_task_start();
+        // The printer is reached through the API of BambuBuddy: the status
+        // comes from there and the commands go there as well.
+        //
+        // The connection with the printer is not made. The memory of the
+        // chip holds the page of the setup and one secure connection, and the
+        // secure connection of the printer and the secure connection of the
+        // API do not fit in the room that is left: the one that comes second
+        // is told that there is no room for it, and the questions to the
+        // internet fail.
+        ConsoleInfo.println(F("[XTouch][MQTT] The printer is reached through the API of BambuBuddy"));
+
+        xtouch_provision_printer_tried();
+    }
+    else if (xtouch_mqtt_printer_ready())
+    {
+        // The room of the message of the printer is taken here, and not
+        // before: a device that watches the printer through the API of
+        // BambuBuddy never reads a message of the printer over MQTT, and the
+        // room of it is twenty-two kilobytes that the API needs more.
+        //
+        // The room of the message and the room of the reader are given to the
+        // client of MQTT here, so a message that comes is written in the
+        // buffer and read by the reader.
+        if (xtouch_mqtt_take_the_room())
+        {
+            xtouch_pubSubClient.setStream(*xtouchMqttStream);
+            xtouch_pubSubClient.setCallback(xtouch_pubSubClient_streamCallback);
+
+            xtouch_mqtt_task_start();
+        }
+        else
+        {
+            xtouch_provision_printer_tried();
+        }
     }
     else
     {
@@ -1389,6 +1733,59 @@ void xtouch_mqtt_setup()
     delay(2000);
 
     xtouch_mqtt_configured = true;
+}
+
+// Gives the connection with the printer the settings that were just stored.
+//
+// The address of the printer, the serial of the printer and the code of the
+// printer may all have changed. The connection that is there is a connection
+// to the old printer, so it is dropped and made again with the new ones.
+//
+// The device does not start itself again for this: the browser that stored
+// the settings is still there, and a device that starts itself again takes
+// the answer of the page away with it.
+static void xtouch_mqtt_apply_settings(void)
+{
+    // The connection that is there is a connection to the old printer, so it
+    // is dropped.
+    //
+    // The lock is not waited for: the task of the try may be in the middle of
+    // a handshake, and the screen must go on being drawn. The try that is
+    // asked for below reads the address and the serial of the printer from
+    // the device, so it uses the new ones even when this connection could
+    // not be dropped here.
+    if (xtouch_mqtt_client_try())
+    {
+        xtouch_pubSubClient.disconnect();
+        xtouch_wiFiClientSecure.stop();
+        xtouch_bufferedClient.flush();
+
+        xtouch_mqtt_client_give();
+    }
+
+    // The device is not talking to the printer until the next try says so.
+    xtouchMqttTalking = false;
+    xtouchMqttPrinterHost = xtouch_mqtt_printer_host();
+
+    // The room of the message of the printer is taken when the MQTT of the
+    // printer is really used.
+    //
+    // The device may have been watching the printer through the API of
+    // BambuBuddy, which does not read a message of the printer over MQTT, and
+    // is now set up to watch the printer itself. The room is taken at that
+    // moment, and the client of MQTT is given the buffer of the message.
+    if (!xtouch_datasource_uses_bambuddy_rest())
+    {
+        if (xtouch_mqtt_take_the_room())
+        {
+            xtouch_pubSubClient.setStream(*xtouchMqttStream);
+            xtouch_pubSubClient.setCallback(xtouch_pubSubClient_streamCallback);
+        }
+    }
+
+    // The try is asked for at once.
+    xtouch_mqtt_nextTry = 0;
+    xtouch_mqtt_connectWanted = true;
 }
 
 void xtouch_mqtt_loop()
@@ -1477,6 +1874,15 @@ void xtouch_mqtt_loop()
         return;
     }
 
+    if (xtouch_datasource_uses_bambuddy_rest())
+    {
+        // The printer is reached through the API of BambuBuddy, so there is
+        // no connection to make and nothing to read here. The status comes
+        // from the task of BambuBuddy, and the commands go out through the
+        // same API.
+        return;
+    }
+
     // The connection belongs to one task at a time.
     //
     // The task of the try may be in the middle of the handshake right now,
@@ -1499,7 +1905,7 @@ void xtouch_mqtt_loop()
             ConsoleError.printf("[TRACE] mqtt connected=%d available=%d streamLen=%u topic=%s\n",
                                 (int)xtouch_pubSubClient.connected(),
                                 (int)xtouch_wiFiClientSecure.available(),
-                                (unsigned)stream.current_length(),
+                                (unsigned)(xtouchMqttStream != NULL ? xtouchMqttStream->current_length() : 0),
                                 xtouch_mqtt_report_topic.c_str());
         }
     }
@@ -1511,6 +1917,15 @@ void xtouch_mqtt_loop()
         // so the rest of the device keeps working in the meantime: the
         // screen, the page of the setup and the other sources of the
         // status.
+        //
+        // The connection that is on hold for a question to the internet is
+        // not a failure: the device starts talking to the printer again as
+        // soon as the question is done.
+        if (!xtouchMqttOnHold)
+        {
+            xtouchMqttTalking = false;
+        }
+
         uint32_t now = millis();
 
         if ((int32_t)(now - xtouch_mqtt_nextTry) < 0)

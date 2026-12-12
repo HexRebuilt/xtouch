@@ -95,6 +95,106 @@ static bool xtouch_http_header_is(const char *line, size_t lineLen, const char *
     return true;
 }
 
+// True when the browser asks whether it may send the body.
+//
+// A browser that sends a body of more than a kilobyte asks first: it does
+// not want to send a certificate of four kilobytes to a device that is not
+// there. The device has to answer "100 Continue", or the browser waits a
+// whole second and sends the body anyway - and a browser that is answered
+// with something else than what it asked for gives up on the whole request
+// and the answer of the device is never read.
+//
+// The headers are the bytes of the request up to the empty line.
+static bool xtouch_http_wants_continue(const char *raw, size_t headerLen)
+{
+    if (raw == NULL || headerLen == 0)
+    {
+        return false;
+    }
+
+    // The first line is the request line; the headers begin behind it.
+    const char *line = (const char *)memchr(raw, '\n', headerLen);
+
+    if (line == NULL)
+    {
+        return false;
+    }
+
+    line++;
+
+    while ((size_t)(line - raw) + 1 < headerLen)
+    {
+        const char *next = (const char *)memchr(line, '\n', headerLen - (size_t)(line - raw));
+
+        if (next == NULL)
+        {
+            return false;
+        }
+
+        size_t lineLen = (size_t)(next - line);
+
+        // The line ends with a carriage return.
+        if (lineLen > 0 && line[lineLen - 1] == '\r')
+        {
+            lineLen--;
+        }
+
+        // The empty line is the end of the headers.
+        if (lineLen == 0)
+        {
+            return false;
+        }
+
+        if (xtouch_http_header_is(line, lineLen, "Expect:"))
+        {
+            size_t valueStart = strlen("Expect:");
+
+            while (valueStart < lineLen && xtouch_http_is_space(line[valueStart]))
+            {
+                valueStart++;
+            }
+
+            static const char wanted[] = "100-continue";
+            size_t wantedLen = sizeof(wanted) - 1;
+
+            if (lineLen - valueStart >= wantedLen)
+            {
+                bool same = true;
+
+                for (size_t i = 0; i < wantedLen; i++)
+                {
+                    char a = line[valueStart + i];
+                    char b = wanted[i];
+
+                    if (a >= 'a' && a <= 'z')
+                    {
+                        a = (char)(a - 'a' + 'A');
+                    }
+                    if (b >= 'a' && b <= 'z')
+                    {
+                        b = (char)(b - 'a' + 'A');
+                    }
+
+                    if (a != b)
+                    {
+                        same = false;
+                        break;
+                    }
+                }
+
+                if (same)
+                {
+                    return true;
+                }
+            }
+        }
+
+        line = next + 1;
+    }
+
+    return false;
+}
+
 // Reads the request out of the bytes that arrived so far. The body is not
 // part of the result: the caller has to read `bodyLen` bytes after
 // `headerLen` before it can serve the request.

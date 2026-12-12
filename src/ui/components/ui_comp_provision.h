@@ -29,6 +29,29 @@ extern "C" {
     // True while the screen is showing.
     bool ui_provision_is_open(void);
 
+    // Says on the screen that something is wrong.
+    //
+    // The device must never stop without saying why, and it must never go on
+    // quietly with a setting that is not right. When something is wrong the
+    // screen says what is wrong and shows the code of the page of the setup,
+    // so the user can set the device right with a phone.
+    //
+    // The screen opens over whatever is showing, and it can be closed again:
+    // the user may want to look at the device while the problem is there.
+    //
+    // The same words again do not open the screen a second time: the device
+    // says the problem once, and the screen does not jump up and down.
+    void ui_provision_problem(const char *title, const char *message);
+
+    // Takes the words of the problem away.
+    //
+    // The screen stays where it is: the problem is over, and the user is
+    // where he was.
+    void ui_provision_problem_clear(void);
+
+    // True when there is a problem on the screen.
+    bool ui_provision_has_problem(void);
+
     // The room the code of the network needs for the given text.
     //
     // The screen measures the room that is left before it draws the code,

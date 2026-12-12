@@ -49,6 +49,13 @@ static lv_obj_t *ui_objName = NULL;
 static lv_obj_t *ui_objHint = NULL;
 static lv_obj_t *ui_objCount = NULL;
 
+// The clock that asks whether the plate has been read.
+//
+// The plate is read in the background, and the answer comes when it comes.
+// The clock is in the task of the user interface, so the panel may be drawn
+// when the answer is there.
+static lv_timer_t *ui_objTimer = NULL;
+
 // The object the finger was on last.
 static int ui_objLast = -1;
 
@@ -69,6 +76,7 @@ static int ui_objReturnScreen = -1;
 // plate is touched.
 static void ui_obj_say(const char *text);
 static void ui_obj_refresh(void);
+static void ui_obj_on_skip_result(bool wentOut);
 
 // --- the styles of the panel ------------------------------------------------
 //
@@ -262,9 +270,9 @@ static lv_obj_t *ui_obj_create_button(lv_obj_t *parent, const char *text, lv_coo
 // always say where an object is.
 static void ui_obj_place(int index, lv_coord_t *x, lv_coord_t *y)
 {
-    const XTouchPrintObject *object = xtouch_objects_get(index);
+    XTouchPrintObject object;
 
-    if (object == NULL || !object->placed)
+    if (!xtouch_objects_get(index, &object) || !object.placed)
     {
         *x = -1;
         *y = -1;
@@ -283,8 +291,8 @@ static void ui_obj_place(int index, lv_coord_t *x, lv_coord_t *y)
         return;
     }
 
-    *x = (lv_coord_t)(object->x / bedWidth * (UI_OBJ_PLATE_SIZE - 2));
-    *y = (lv_coord_t)((bedHeight - object->y) / bedHeight * (UI_OBJ_PLATE_SIZE - 2));
+    *x = (lv_coord_t)(object.x / bedWidth * (UI_OBJ_PLATE_SIZE - 2));
+    *y = (lv_coord_t)((bedHeight - object.y) / bedHeight * (UI_OBJ_PLATE_SIZE - 2));
 }
 
 // The object that is under the point that is given.
@@ -437,13 +445,13 @@ static void ui_obj_plate_on_draw(lv_event_t *e)
 
     for (int i = 0; i < count; i++)
     {
-        const XTouchPrintObject *object = xtouch_objects_get(i);
+        XTouchPrintObject object;
         lv_coord_t placeX = 0;
         lv_coord_t placeY = 0;
 
         ui_obj_place(i, &placeX, &placeY);
 
-        if (placeX < 0 || object == NULL)
+        if (placeX < 0 || !xtouch_objects_get(i, &object))
         {
             continue;
         }
@@ -451,7 +459,7 @@ static void ui_obj_plate_on_draw(lv_event_t *e)
         lv_coord_t centreX = area.x1 + 1 + placeX;
         lv_coord_t centreY = area.y1 + 1 + placeY;
 
-        bool gone = object->skipped || xtouch_objects_skipped(object->id);
+        bool gone = object.skipped || xtouch_objects_skipped(object.id);
         bool chosen = xtouch_objects_selected(i);
 
         lv_draw_rect_dsc_t dot;
@@ -533,14 +541,14 @@ static void ui_obj_plate_on_released(lv_event_t *e)
     }
 
     int index = object - 1;
-    const XTouchPrintObject *entry = xtouch_objects_get(index);
+    XTouchPrintObject entry;
 
-    if (entry == NULL)
+    if (!xtouch_objects_get(index, &entry))
     {
         return;
     }
 
-    if (entry->skipped || xtouch_objects_skipped(entry->id))
+    if (entry.skipped || xtouch_objects_skipped(entry.id))
     {
         // The printer skipped it already. It cannot be taken back.
         ui_obj_say("THE PRINTER SKIPPED IT ALREADY");
@@ -635,9 +643,9 @@ static void ui_obj_refresh_name(void)
         return;
     }
 
-    const XTouchPrintObject *object = xtouch_objects_get(ui_objLast);
+    XTouchPrintObject object;
 
-    if (object == NULL)
+    if (!xtouch_objects_get(ui_objLast, &object))
     {
         lv_label_set_text(ui_objName, "");
         return;
@@ -645,7 +653,7 @@ static void ui_obj_refresh_name(void)
 
     char text[XTOUCH_OBJECT_NAME_MAX + 8];
 
-    snprintf(text, sizeof(text), "%d %s", ui_objLast + 1, object->name);
+    snprintf(text, sizeof(text), "%d %s", ui_objLast + 1, object.name);
 
     lv_label_set_text(ui_objName, text);
 }
@@ -660,6 +668,71 @@ static void ui_obj_refresh(void)
     {
         lv_obj_invalidate(ui_objPlate);
     }
+}
+
+// The clock of the panel.
+//
+// It asks the device whether the plate has been read. The question is made
+// in the background, and the answer comes when it comes: the panel says
+// "READING THE PLATE" until then.
+static void ui_obj_on_tick(lv_timer_t *timer)
+{
+    (void)timer;
+
+    // The answer of a command that went out late.
+    //
+    // The command may go out through the API of BambuBuddy, and the answer
+    // of the server takes twenty seconds and more. The answer is left where
+    // the task of the source can put it, and the panel takes it here.
+    bool wentOut = false;
+
+    if (xtouch_objects_take_skip_result_late(&wentOut))
+    {
+        ui_obj_on_skip_result(wentOut);
+    }
+
+    int answer = xtouch_objects_fetch_result();
+
+    if (answer == XTOUCH_OBJECTS_FETCH_NONE)
+    {
+        return;
+    }
+
+    if (answer < 0)
+    {
+        ui_obj_say("BAMBUBUDDY DID NOT ANSWER");
+    }
+    else if (answer == 0)
+    {
+        ui_obj_say("THERE ARE NO OBJECTS ON THE PLATE");
+    }
+    else
+    {
+        ui_obj_say("TAP AN OBJECT ON THE PLATE");
+    }
+
+    ui_objLast = -1;
+    ui_obj_refresh();
+
+#ifdef XTOUCH_DEBUG_OBJECTS
+    // The build of the test chooses the first object of the plate and asks
+    // for the skip by itself, so the command can be seen on the wire.
+    //
+    // The plate is read in the background, so the choice is made when the
+    // answer comes.
+    static bool asked = false;
+
+    if (!asked && answer >= 0)
+    {
+        asked = true;
+
+        if (xtouch_objects_count() > 0)
+        {
+            xtouch_objects_select(0, true);
+            ui_obj_on_skip_clicked(NULL);
+        }
+    }
+#endif
 }
 
 // --- the actions ------------------------------------------------------------
@@ -686,25 +759,10 @@ static void ui_obj_on_reload_clicked(lv_event_t *e)
 
     ui_obj_say_and_draw("READING THE PLATE");
 
-    int count = xtouch_objects_fetch(true);
-
-    if (count < 0)
-    {
-        ui_obj_say("BAMBUBUDDY DID NOT ANSWER");
-        return;
-    }
-
-    if (count == 0)
-    {
-        ui_obj_say("THERE ARE NO OBJECTS ON THE PLATE");
-    }
-    else
-    {
-        ui_obj_say("THE PLATE IS READ");
-    }
-
-    ui_objLast = -1;
-    ui_obj_refresh();
+    // The plate is read in the background: the question to BambuBuddy takes
+    // seconds, and the screen of the device must go on being drawn while it
+    // waits.
+    xtouch_objects_fetch_async(true);
 }
 
 static void ui_obj_on_skip_clicked(lv_event_t *e)
@@ -749,9 +807,9 @@ static void ui_obj_on_skip_clicked(lv_event_t *e)
 
     for (int i = 0; i < count; i++)
     {
-        const XTouchPrintObject *object = xtouch_objects_get(i);
+        XTouchPrintObject object;
 
-        if (object != NULL && !object->skipped && !xtouch_objects_skipped(object->id))
+        if (xtouch_objects_get(i, &object) && !object.skipped && !xtouch_objects_skipped(object.id))
         {
             left++;
         }
@@ -835,6 +893,14 @@ static void ui_obj_destroy(void)
     // The panel does not wait for the outcome of a command any more.
     xtouch_objects_on_skip_result(NULL);
     xtouch_objects_on_changed(NULL);
+
+    // The clock of the panel stops with it: a clock that is still there asks
+    // about a panel that is not on the screen any more.
+    if (ui_objTimer != NULL)
+    {
+        lv_timer_del(ui_objTimer);
+        ui_objTimer = NULL;
+    }
 
     if (ui_objOverlay != NULL)
     {
@@ -963,6 +1029,19 @@ static void ui_obj_show(void)
 
     ui_objLast = -1;
 
+    // The clock of the panel asks whether the plate has been read.
+    //
+    // The clock is made even when the plate is already there: the user may
+    // ask for it to be read again with the button of RELOAD.
+    if (ui_objTimer == NULL)
+    {
+        ui_objTimer = lv_timer_create(ui_obj_on_tick, 250, NULL);
+    }
+    else
+    {
+        lv_timer_reset(ui_objTimer);
+    }
+
     // The panel wants to know what happened to the command of the skip, and
     // what the printer says about the objects of the plate.
     xtouch_objects_on_skip_result(ui_obj_on_skip_result);
@@ -970,7 +1049,8 @@ static void ui_obj_show(void)
 
     // The list of the objects comes from the place that keeps the file of
     // the print. When the device does not have it yet, it asks for it: the
-    // question is answered in a moment, because the answer is already there.
+    // question is answered in the background, and the panel says what came
+    // back when it comes.
     if (xtouch_objects_count() == 0)
     {
         if (xTouchConfig.xTouchBambuddyUrl[0] == '\0')
@@ -985,14 +1065,7 @@ static void ui_obj_show(void)
         {
             ui_obj_say_and_draw("READING THE PLATE");
 
-            if (xtouch_objects_fetch(false) < 0)
-            {
-                ui_obj_say("BAMBUBUDDY DID NOT ANSWER");
-            }
-            else
-            {
-                ui_obj_say("TAP AN OBJECT ON THE PLATE");
-            }
+            xtouch_objects_fetch_async(false);
         }
     }
 
@@ -1002,20 +1075,14 @@ static void ui_obj_show(void)
     // The build of the test chooses the first object of the plate and asks
     // for the skip by itself, so the command can be seen on the wire.
     //
-    // It waits for the plate to be read: the objects of the plate are asked
-    // for at the end of the building of the panel.
+    // The plate is read in the background, so the choice is made when the
+    // answer comes: the clock of the panel does it.
     printf("[TRACE] the objects: %d, printing=%d, can skip=%d, the printer says it can do %llu (%d known)\n",
            xtouch_objects_count(),
            (int)xtouch_objects_printing(),
            (int)xtouch_objects_can_skip(),
            (unsigned long long)bambuStatus.print_fun,
            (int)bambuStatus.print_fun_known);
-
-    if (xtouch_objects_count() > 0)
-    {
-        xtouch_objects_select(0, true);
-        ui_obj_on_skip_clicked(NULL);
-    }
 #endif
 }
 

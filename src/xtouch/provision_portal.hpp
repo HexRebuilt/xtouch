@@ -27,6 +27,12 @@
 
 #include "provision_fields.h"
 
+// The names of the sections that can be tried.
+//
+// The names come from the module of the tests, so the page and the device
+// always talk about the same sections.
+#include "checks.h"
+
 // The largest page that is built in a buffer.
 //
 // The page of the portal is written to the browser as it is built: the memory
@@ -445,6 +451,23 @@ static void xtouch_portal_json_error_to(bool (*write)(void *context, const char 
     xtouch_portal_add(&page, "}");
 }
 
+// The answer of the device with a message in it.
+//
+// The message says what happened, in the words of the user: the browser puts
+// it in the page as it is.
+static void xtouch_portal_json_message_to(bool (*write)(void *context, const char *data, size_t length),
+                                          void *context, bool ok, const char *message)
+{
+    XTouchPortalPage page;
+    xtouch_portal_begin_to(&page, write, context);
+
+    xtouch_portal_add(&page, "{\"ok\":");
+    xtouch_portal_add(&page, ok ? "true" : "false");
+    xtouch_portal_add(&page, ",\"message\":");
+    xtouch_portal_add_json(&page, message != NULL ? message : "");
+    xtouch_portal_add(&page, "}");
+}
+
 // The head of the page: the title, the look and the way the phone shows it.
 static void xtouch_portal_head(XTouchPortalPage *page, const char *title)
 {
@@ -519,6 +542,13 @@ static void xtouch_portal_head(XTouchPortalPage *page, const char *title)
                       ".actions{display:flex;gap:10px}\n"
                       ".actions button{width:50%}\n"
                       "#save{width:100%;margin-top:10px}\n"
+                      // The test of a section: the button is small and the
+                      // words of the result come under it.
+                      ".test{margin-top:14px;padding-top:12px;border-top:1px solid #f0f0f5}\n"
+                      ".test button{width:auto;padding:10px 16px;font-size:15px}\n"
+                      ".testResult{margin:10px 0 0}\n"
+                      ".testResult.good{color:#1d7a3c}\n"
+                      ".testResult.bad{color:#b3261e}\n"
                       "</style>\n"
                       "</head>\n"
                       "<body>\n"
@@ -537,6 +567,11 @@ static void xtouch_portal_head(XTouchPortalPage *page, const char *title)
 // The last entry of the menu is not a section of the setup: the screen of the
 // device has a page of its own, because it is a picture and not a part of
 // the setup.
+//
+// The menu holds the sections of the setup and nothing else. The screen of
+// the device has a link at the foot of the page instead: in the menu it
+// looked like a step of the setup that could not be reached, and it is not
+// one.
 static void xtouch_portal_menu(XTouchPortalPage *page)
 {
     xtouch_portal_add(page,
@@ -546,7 +581,6 @@ static void xtouch_portal_menu(XTouchPortalPage *page)
                       "<a class=\"menuItem\" href=\"#status\">Status</a>\n"
                       "<a class=\"menuItem\" href=\"#filament\">Filament</a>\n"
                       "<a class=\"menuItem\" href=\"#updates\">Updates</a>\n"
-                      "<a class=\"menuItem\" href=\"/mirror\">Screen</a>\n"
                       "</nav>\n");
 }
 
@@ -727,6 +761,53 @@ static void xtouch_portal_printers(XTouchPortalPage *page,
                       "are offered in the material picker of the device.</p>\n");
 }
 
+// The certificate of the user.
+//
+// The things of the user prove who they are with a certificate: the printer
+// of Bambu with a certificate of Bambu, and the printer that BambuBuddy
+// fronts with the certificate of that BambuBuddy.
+//
+// The certificates of BambuLab are in the device already. The certificate
+// here is the one of the user: the certificate of his own BambuBuddy - the
+// one that BambuBuddy gives to the slicer, the same one for every printer
+// that BambuBuddy fronts. The device then checks the certificate of the
+// thing against it instead of taking every certificate for the right one.
+//
+// The file is read by the browser and sent to the device as it is. The
+// certificate never goes through the internet: it goes from the file of the
+// user to the device on the network of the user.
+static void xtouch_portal_certificate(XTouchPortalPage *page, const char *state)
+{
+    xtouch_portal_add(page,
+                      "<h3>The certificate of your BambuBuddy</h3>\n"
+                      "<p class=\"note\">Your BambuBuddy proves who it is with a certificate. Give the "
+                      "device the certificate of your own BambuBuddy - the <code>ca.pem</code> that "
+                      "BambuBuddy gives to the slicer, the same one for every printer that BambuBuddy "
+                      "fronts - and the device checks the certificate of the printer against it instead "
+                      "of taking every certificate for the right one.</p>\n"
+                      "<p class=\"note\">Your certificate is used <em>instead of</em> the default for "
+                      "the things of the user: the printer and your BambuBuddy. The certificates of "
+                      "BambuLab are in the device already, and they are the default of the cloud.</p>\n"
+                      "<input type=\"file\" id=\"certFile\" accept=\".pem,.crt,.cer,.txt\">\n"
+                      "<button type=\"button\" class=\"secondary\" id=\"certUpload\">Give the "
+                      "certificate to the device</button>\n"
+                      "<button type=\"button\" class=\"secondary\" id=\"certForget\">Forget the "
+                      "certificate</button>\n"
+                      "<p class=\"note\" id=\"certState\">");
+
+    if (state != NULL && state[0] != '\0')
+    {
+        xtouch_portal_add_escaped(page, state);
+    }
+    else
+    {
+        xtouch_portal_add(page, "The device has no certificate: it takes every "
+                                "certificate for the right one.");
+    }
+
+    xtouch_portal_add(page, "</p>\n");
+}
+
 // The way out of the cloud: the user forgets the printer of the account.
 //
 // The button is a part of the form of the setup, but it goes to the page
@@ -888,12 +969,28 @@ static void xtouch_portal_scripts(XTouchPortalPage *page)
                       "if(level==='filament'){return 'colours';}\n"
                       "return 'choices';\n"
                       "}\n"
+                      // The sentence for a list that came back empty.
+                      //
+                      // The list of the slots of the printer is empty when the
+                      // device has not heard of the printer yet, and the list
+                      // of the spools of the user is empty when the account
+                      // of BambuBuddy holds no spools. The two are not the
+                      // same fault, and the user is told which one it is.
+                      "function filamentEmpty(data){\n"
+                      "var level=(data&&data.level)?data.level:'';\n"
+                      "if(level==='own'){return 'The account of BambuBuddy holds no spools of its own. "
+                      "The filaments of the printer are in the slots above.';}\n"
+                      "if(level==='slot'){return 'The device does not know the slots of the printer yet. "
+                      "The status of the printer has to come first.';}\n"
+                      "return 'There is nothing to choose here.';\n"
+                      "}\n"
                       // The names of the filaments come from the outside, so
                       // they are put in the page as text and not as marks.
                       "function esc(text){return String(text).replace(/&/g,'&amp;').replace(/</g,'&lt;')"
                       ".replace(/>/g,'&gt;').replace(/\"/g,'&quot;');}\n"
-                      "function filamentDraw(list,box){\n"
-                      "if(!box||!list){return;}\n"
+                      "function filamentDraw(data,box){\n"
+                      "if(!box||!data){return;}\n"
+                      "var list=data.choices||[];\n"
                       "var html='';\n"
                       "for(var i=0;i<list.length;i++){\n"
                       "var c=list[i];\n"
@@ -906,6 +1003,14 @@ static void xtouch_portal_scripts(XTouchPortalPage *page)
                       // The note says what came back, so the user is not left
                       // looking at a note that says the device is still being
                       // asked.
+                      //
+                      // An empty list is said plainly, with the reason. A
+                      // list of nothing that says "choose one" is a page
+                      // that lies: there is nothing to choose.
+                      "if(!list.length){\n"
+                      "filamentSay(filamentEmpty(data));\n"
+                      "return;\n"
+                      "}\n"
                       "filamentSay(list.length+' '+filamentName(list)+' - choose one.');\n"
                       "var rows=box.querySelectorAll('.choice');\n"
                       "for(var r=0;r<rows.length;r++){\n"
@@ -932,13 +1037,13 @@ static void xtouch_portal_scripts(XTouchPortalPage *page)
                       "filamentUnit=choice.unit;\n"
                       "filamentSlot=choice.slot;\n"
                       "filamentAsk('/ams/list?unit='+filamentUnit+'&slot='+filamentSlot,function(data){\n"
-                      "filamentDraw(data.choices,filamentChoices);\n"
+                      "filamentDraw(data,filamentChoices);\n"
                       "});\n"
                       "return;\n"
                       "}\n"
                       "if(choice.level==='kind'){\n"
                       "filamentAsk('/ams/list?unit='+filamentUnit+'&slot='+filamentSlot+'&kind='+encodeURIComponent(choice.value),function(data){\n"
-                      "filamentDraw(data.choices,filamentChoices);\n"
+                      "filamentDraw(data,filamentChoices);\n"
                       "});\n"
                       "return;\n"
                       "}\n"
@@ -946,13 +1051,13 @@ static void xtouch_portal_scripts(XTouchPortalPage *page)
                       // on the shelf, and they come from BambuBuddy.
                       "if(choice.level==='own'){\n"
                       "filamentAsk('/ams/list?unit='+filamentUnit+'&slot='+filamentSlot+'&own=1',function(data){\n"
-                      "filamentDraw(data.choices,filamentChoices);\n"
+                      "filamentDraw(data,filamentChoices);\n"
                       "});\n"
                       "return;\n"
                       "}\n"
                       "if(choice.level==='profile'){\n"
                       "filamentAsk('/ams/list?unit='+filamentUnit+'&slot='+filamentSlot+'&kind='+encodeURIComponent(choice.kind)+'&profile='+encodeURIComponent(choice.value),function(data){\n"
-                      "filamentDraw(data.choices,filamentChoices);\n"
+                      "filamentDraw(data,filamentChoices);\n"
                       "});\n"
                       "return;\n"
                       "}\n"
@@ -974,7 +1079,7 @@ static void xtouch_portal_scripts(XTouchPortalPage *page)
                       "if(filamentAsked||!filamentSlots){return;}\n"
                       "filamentAsked=true;\n"
                       "filamentAsk('/ams/list',function(data){\n"
-                      "filamentDraw(data.choices,filamentSlots);\n"
+                      "filamentDraw(data,filamentSlots);\n"
                       "});\n"
                       "}\n"
                       // The spools of the user.
@@ -995,7 +1100,14 @@ static void xtouch_portal_scripts(XTouchPortalPage *page)
                       "}).then(function(text){\n"
                       "var data=null;\n"
                       "try{data=JSON.parse(text);}catch(e){data=null;}\n"
-                      "if(data&&data.ok){materialsNote.textContent=data.count+' spools were added.';}\n"
+                      "if(data&&data.ok){\n"
+                      // The account of BambuBuddy may hold no spools at all.
+                      // The user is told that plainly, with the reason, and
+                      // not with a number that looks like a fault.
+                      "if(data.count){materialsNote.textContent=data.count+' spools were added.';}\n"
+                      "else{materialsNote.textContent='The account of BambuBuddy holds no spools of its own. "
+                      "The filaments of the printer are in the slots above.';}\n"
+                      "}\n"
                       "else{materialsNote.textContent=(data&&data.error)?data.error:'The spools could not be fetched.';}\n"
                       "}).catch(function(){\n"
                       "materialsNote.textContent='The device could not be reached.';\n"
@@ -1072,6 +1184,110 @@ static void xtouch_portal_scripts(XTouchPortalPage *page)
                       "reader. The values can be typed by hand.';\n"
                       "});\n"
                       "};\n"
+                      "}\n"
+                      // The certificate of the user.
+                      //
+                      // The browser reads the file and sends it to the device
+                      // as it is. The certificate goes from the file of the
+                      // user to the device on the network of the user, and it
+                      // never goes through the internet.
+                      "var certFile=document.getElementById('certFile');\n"
+                      "var certUpload=document.getElementById('certUpload');\n"
+                      "var certForget=document.getElementById('certForget');\n"
+                      "var certState=document.getElementById('certState');\n"
+                      "function certSay(text){if(certState){certState.textContent=text;}}\n"
+                      "function certAnswer(answer){\n"
+                      "return answer.text().then(function(text){\n"
+                      "try{var data=JSON.parse(text);}catch(e){data=null;}\n"
+                      "if(data&&data.ok){certSay(data.message||'The certificate is with the device.');}\n"
+                      "else{certSay((data&&data.error)?data.error:'The certificate was not taken.');}\n"
+                      "});\n"
+                      "}\n"
+                      "if(certUpload&&certFile){\n"
+                      "certUpload.onclick=function(){\n"
+                      "var file=certFile.files&&certFile.files[0];\n"
+                      "if(!file){certSay('Choose the file of the certificate first.');return;}\n"
+                      "certSay('The certificate is being read...');\n"
+                      "var reader=new FileReader();\n"
+                      "reader.onload=function(){\n"
+                      "certSay('The certificate is being given to the device...');\n"
+                      "fetch('/certificate',{method:'POST',body:reader.result,cache:'no-store'})\n"
+                      ".then(certAnswer)\n"
+                      ".catch(function(){certSay('The device could not be reached.');});\n"
+                      "};\n"
+                      "reader.onerror=function(){certSay('The file could not be read.');};\n"
+                      "reader.readAsText(file);\n"
+                      "};\n"
+                      "}\n"
+                      "if(certForget){\n"
+                      "certForget.onclick=function(){\n"
+                      "certSay('The certificate is being forgotten...');\n"
+                      "fetch('/certificate/remove',{method:'POST',cache:'no-store'})\n"
+                      ".then(certAnswer)\n"
+                      ".catch(function(){certSay('The device could not be reached.');});\n"
+                      "};\n"
+                      "}\n"
+                      // The test of a section.
+                      //
+                      // The test is about what is on the page, not about what
+                      // the device has stored: the user wants to know whether
+                      // the settings he is looking at are good.
+                      //
+                      // The server of BambuBuddy takes twenty seconds and
+                      // more to answer, so the page asks and then waits, and
+                      // the words of the result come under the button.
+                      "var testButtons=document.querySelectorAll('.testButton');\n"
+                      "for(var t=0;t<testButtons.length;t++){\n"
+                      "(function(button){\n"
+                      "var section=button.getAttribute('data-section');\n"
+                      "var say=document.querySelector('.testResult[data-section=\"'+section+'\"]');\n"
+                      "var form=document.getElementById('setup');\n"
+                      "if(!say||!form){return;}\n"
+                      "function body(){\n"
+                      "var data=new FormData(form);\n"
+                      "var parts=[];\n"
+                      "data.forEach(function(value,key){\n"
+                      "if(typeof value==='string'){\n"
+                      "parts.push(encodeURIComponent(key)+'='+encodeURIComponent(value));\n"
+                      "}\n"
+                      "});\n"
+                      "parts.push('section='+encodeURIComponent(section));\n"
+                      "return parts.join('&');\n"
+                      "}\n"
+                      "function waiting(){\n"
+                      "say.textContent='The device is trying...';\n"
+                      "say.className='note testResult';\n"
+                      "}\n"
+                      "function show(answer){\n"
+                      "if(!answer||answer.state==='running'||answer.state==='idle'){\n"
+                      "waiting();\n"
+                      "setTimeout(ask,1200);\n"
+                      "return;\n"
+                      "}\n"
+                      "var words=(answer.lines&&answer.lines.length)?answer.lines.join(' '):"
+                      "'The device found no problem.';\n"
+                      "say.textContent=(answer.ok?'Everything is well. ':'There is a problem. ')+words;\n"
+                      "say.className='note testResult '+(answer.ok?'good':'bad');\n"
+                      "}\n"
+                      "function ask(){\n"
+                      "fetch('/test?section='+encodeURIComponent(section),{cache:'no-store'})\n"
+                      ".then(function(r){return r.json();}).then(show)\n"
+                      ".catch(function(){\n"
+                      "say.textContent='The device did not answer.';\n"
+                      "say.className='note testResult bad';\n"
+                      "});\n"
+                      "}\n"
+                      "button.onclick=function(){\n"
+                      "waiting();\n"
+                      "fetch('/test',{method:'POST',body:body(),cache:'no-store',"
+                      "headers:{'Content-Type':'application/x-www-form-urlencoded'}})\n"
+                      ".then(function(r){return r.json();}).then(show)\n"
+                      ".catch(function(){\n"
+                      "say.textContent='The device did not answer.';\n"
+                      "say.className='note testResult bad';\n"
+                      "});\n"
+                      "};\n"
+                      "})(testButtons[t]);\n"
                       "}\n"
                       "})();\n"
                       "</script>\n"
@@ -1261,6 +1477,29 @@ static bool xtouch_portal_mirror_page_to(bool (*write)(void *context, const char
 // ---------------------------------------------------------------------------
 // the page
 
+// The button that tries a section.
+//
+// The button is there so the user can see whether the settings of a section
+// are good before he stores them: a device that is set wrong is a device that
+// does not work, and the user deserves to know before the device goes on
+// with the wrong settings.
+//
+// The words of the result come under the button. The test needs the scripts
+// of the page, so a browser without scripts is told so.
+static void xtouch_portal_test_button(XTouchPortalPage *page, const char *section)
+{
+    xtouch_portal_add(page, "<div class=\"test\">\n");
+    xtouch_portal_add(page, "<button type=\"button\" class=\"secondary testButton\" data-section=\"");
+    xtouch_portal_add_escaped(page, section);
+    xtouch_portal_add(page, "\">Try this section</button>\n");
+    xtouch_portal_add(page, "<p class=\"note testResult\" data-section=\"");
+    xtouch_portal_add_escaped(page, section);
+    xtouch_portal_add(page, "\"></p>\n");
+    xtouch_portal_add(page, "<noscript><p class=\"note\">The test of a section needs the scripts of "
+                            "the page.</p></noscript>\n");
+    xtouch_portal_add(page, "</div>\n");
+}
+
 // The page that asks for the network, the printer, the source of the status
 // and the account of the cloud.
 //
@@ -1283,7 +1522,8 @@ static size_t xtouch_portal_page_into(XTouchPortalPage *page,
                                        int printerCount,
                                        const char *pairedId,
                                        const XTouchPortalNetwork *networks,
-                                       int networkCount)
+                                       int networkCount,
+                                       const char *certificateState)
 {
 
     // The values of the form. A device without a configuration has none of
@@ -1335,7 +1575,7 @@ static size_t xtouch_portal_page_into(XTouchPortalPage *page,
     // browser walks from one section to the one before it.
     xtouch_portal_menu(page);
 
-    xtouch_portal_add(page, "<form method=\"POST\" action=\"/save\">\n");
+    xtouch_portal_add(page, "<form method=\"POST\" action=\"/save\" id=\"setup\">\n");
 
     // The network of the device.
     xtouch_portal_add(page, "<section class=\"card step\" id=\"network\">\n<h2>The network of the device</h2>\n");
@@ -1343,6 +1583,7 @@ static size_t xtouch_portal_page_into(XTouchPortalPage *page,
     xtouch_portal_networks(page, networks, networkCount);
     xtouch_portal_field(page, "Network password", "pwd", XTOUCH_FORM_PASSWORD, "",
                         "password", "Leave it empty to keep the password the device knows.", NULL);
+    xtouch_portal_test_button(page, XTOUCH_CHECK_NETWORK);
     xtouch_portal_add(page, "</section>\n");
 
     // The printer.
@@ -1356,6 +1597,12 @@ static size_t xtouch_portal_page_into(XTouchPortalPage *page,
     xtouch_portal_field(page, "Model", "model", XTOUCH_FORM_MODEL, fields.model,
                         "text", "For instance P1P.", NULL);
 
+    // The certificate of the maker.
+    //
+    // The certificate belongs to the printer and not to the form of the
+    // setup: it is a file of its own, and it is sent on its own.
+    xtouch_portal_certificate(page, certificateState);
+
     // The reader of the pictures.
     xtouch_portal_add(page,
                       "<h3>Read the printer from a picture</h3>\n"
@@ -1366,6 +1613,7 @@ static size_t xtouch_portal_page_into(XTouchPortalPage *page,
                       "<input type=\"file\" id=\"photo\" accept=\"image/*\" capture=\"environment\">\n"
                       "<button type=\"button\" class=\"secondary\" id=\"readPhoto\">Read the picture</button>\n"
                       "<p class=\"note\" id=\"photoResult\"></p>\n");
+    xtouch_portal_test_button(page, XTOUCH_CHECK_PRINTER);
     xtouch_portal_add(page, "</section>\n");
 
     // Where the status comes from.
@@ -1482,6 +1730,7 @@ static size_t xtouch_portal_page_into(XTouchPortalPage *page,
     // The way out of the cloud.
     xtouch_portal_unlink(page, pairedId, printers, printerCount);
 
+    xtouch_portal_test_button(page, XTOUCH_CHECK_STATUS);
     xtouch_portal_add(page, "</section>\n");
 
     // The filaments.
@@ -1519,6 +1768,7 @@ static size_t xtouch_portal_page_into(XTouchPortalPage *page,
                       "<p><a class=\"again\" href=\"/ams\">Choose the filament of a slot</a></p>\n"
                       "</noscript>\n");
 
+    xtouch_portal_test_button(page, XTOUCH_CHECK_FILAMENT);
     xtouch_portal_add(page, "</section>\n");
 
     // The updates of the device.
@@ -1526,11 +1776,20 @@ static size_t xtouch_portal_page_into(XTouchPortalPage *page,
     xtouch_portal_field(page, "Where the device looks for its updates", "otaUrl", XTOUCH_FORM_OTA_URL,
                         fields.otaUrl, "text", "Leave it empty to keep the address the device knows.", NULL);
     xtouch_portal_add(page,
-                      "<p class=\"note\">The address of the page that flashes the device.</p>\n"
-                      "</section>\n");
+                      "<p class=\"note\">The address of the page that flashes the device.</p>\n");
+    xtouch_portal_test_button(page, XTOUCH_CHECK_UPDATES);
+    xtouch_portal_add(page, "</section>\n");
 
     xtouch_portal_actions(page);
     xtouch_portal_add(page, "</form>\n");
+
+    // The screen of the device is a picture of it and not a part of the
+    // setup, so it is not in the menu of the sections. It has a link here,
+    // at the foot of the page, where it does not look like a step of the
+    // setup that could not be reached.
+    xtouch_portal_add(page,
+                      "<p class=\"note\">The screen of the device is <a class=\"again\" href=\"/mirror\">"
+                      "here</a>. It is a picture of the device, not a part of the setup.</p>\n");
 
     xtouch_portal_scripts(page);
 
@@ -1551,7 +1810,8 @@ static size_t xtouch_portal_page(char *out, size_t outLen,
                                  int printerCount,
                                  const char *pairedId,
                                  const XTouchPortalNetwork *networks,
-                                 int networkCount)
+                                 int networkCount,
+                                 const char *certificateState)
 {
     if (out == NULL || outLen == 0)
     {
@@ -1564,7 +1824,8 @@ static size_t xtouch_portal_page(char *out, size_t outLen,
     size_t length = xtouch_portal_page_into(&page,
                                              deviceName, network, password, url,
                                              current, printers, printerCount,
-                                             pairedId, networks, networkCount);
+                                             pairedId, networks, networkCount,
+                                             certificateState);
 
     if (page.full)
     {
@@ -1592,7 +1853,8 @@ static bool xtouch_portal_page_to(bool (*write)(void *context, const char *data,
                                   int printerCount,
                                   const char *pairedId,
                                   const XTouchPortalNetwork *networks,
-                                  int networkCount)
+                                  int networkCount,
+                                  const char *certificateState)
 {
     XTouchPortalPage page;
     xtouch_portal_begin_to(&page, write, context);
@@ -1600,13 +1862,24 @@ static bool xtouch_portal_page_to(bool (*write)(void *context, const char *data,
     xtouch_portal_page_into(&page,
                              deviceName, network, password, url,
                              current, printers, printerCount,
-                             pairedId, networks, networkCount);
+                             pairedId, networks, networkCount,
+                             certificateState);
 
     return !page.full;
 }
 
 // The page that says the settings were saved.
-static size_t xtouch_portal_done(char *out, size_t outLen, const char *deviceName)
+//
+// The page says what the device is going to do, because the two ways are
+// very different for the user: a device that takes the settings as they are
+// goes on working and the browser may stay on the page, and a device that
+// has to join another network starts itself again in a moment and the page
+// is of no use any more.
+//
+// A page that says "the device restarts" when the device does not restart
+// teaches the user that the page of the setup is broken: the device stays
+// there, the browser stays there, and nobody knows what to do.
+static size_t xtouch_portal_done(char *out, size_t outLen, const char *deviceName, bool willRestart)
 {
     if (out == NULL || outLen == 0)
     {
@@ -1615,6 +1888,26 @@ static size_t xtouch_portal_done(char *out, size_t outLen, const char *deviceNam
 
     char name[64];
     xtouch_portal_escape(deviceName, name, sizeof(name));
+
+    // The two ways are very different for the user, so the page says which
+    // one it is.
+    char what[320];
+
+    if (willRestart)
+    {
+        snprintf(what, sizeof(what),
+                 "<p>The device %s starts itself again in a few seconds to join the new network.</p>\n"
+                 "<p>The page can be closed. The screen of the device shows when it is connected.</p>\n",
+                 name);
+    }
+    else
+    {
+        snprintf(what, sizeof(what),
+                 "<p>The device %s has taken the new settings and goes on working.</p>\n"
+                 "<p>The printer and the source of the status are asked again now. "
+                 "The page may be closed.</p>\n",
+                 name);
+    }
 
     int written = snprintf(out, outLen,
                            "<!DOCTYPE html>\n"
@@ -1632,12 +1925,10 @@ static size_t xtouch_portal_done(char *out, size_t outLen, const char *deviceNam
                            "</head>\n"
                            "<body>\n"
                            "<h1>Saved</h1>\n"
-                           "<p>The device %s restarts and joins the network.</p>\n"
-                           "<p>It can be closed after a moment. The screen of the device shows when it "
-                           "is connected.</p>\n"
+                           "%s"
                            "</body>\n"
                            "</html>\n",
-                           name);
+                           what);
 
     if (written <= 0 || (size_t)written >= outLen)
     {

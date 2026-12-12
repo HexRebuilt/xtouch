@@ -14,13 +14,28 @@
 #include <ArduinoJson.h>
 #include <stdlib.h>
 #include <string.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include "debug.h"
+#include "bambuddy_paths.hpp"
 #include "http.hpp"
 #include "objects.h"
 #include "objects_parse.hpp"
 #include "printer_id.h"
 #include "types.h"
+
+// The lock of the list of the objects.
+//
+// The list is written in the task that reads the plate of BambuBuddy and is
+// read in the task that draws the screen. The two tasks are not the same, and
+// the memory of the list is given back and taken again while the screen is
+// being drawn: a pointer into the list would point at memory that is not
+// there any more.
+//
+// The lock is a lock of the processor and not a lock of a task: it is very
+// short, and it is taken for the copy of one object and for nothing else.
+static portMUX_TYPE xtouchObjectsMux = portMUX_INITIALIZER_UNLOCKED;
 
 // The objects of the plate.
 static XTouchPrintObject *xtouchObjects = NULL;
@@ -74,17 +89,29 @@ static void xtouch_objects_read_the_bed(void)
 }
 
 // Gives the memory of the objects back.
+//
+// The list is taken away from the readers first, and the memory is given back
+// after: a reader that is copying an object is never left with a pointer to
+// memory that is gone.
 extern "C" void xtouch_objects_free(void)
 {
-    if (xtouchObjects != NULL)
-    {
-        free(xtouchObjects);
-        xtouchObjects = NULL;
-    }
+    XTouchPrintObject *room = NULL;
 
+    portENTER_CRITICAL(&xtouchObjectsMux);
+
+    room = xtouchObjects;
+    xtouchObjects = NULL;
     xtouchObjectsCount = 0;
     xtouchObjectsTotal = 0;
-    xtouch_objects_clear_selection();
+
+    memset(xtouchSelected, 0, sizeof(xtouchSelected));
+
+    portEXIT_CRITICAL(&xtouchObjectsMux);
+
+    if (room != NULL)
+    {
+        free(room);
+    }
 }
 
 // Asks Bambuddy for the objects of the running print.
@@ -103,51 +130,76 @@ extern "C" int xtouch_objects_fetch(bool reload)
         return -1;
     }
 
-    String url = String(xTouchConfig.xTouchBambuddyUrl);
-    while (url.endsWith("/"))
-    {
-        url.remove(url.length() - 1);
-    }
-    url += "/api/v1/printers/";
-    url += String(printerId);
-    url += "/print/objects";
+    // The address of the objects of the plate. The reload asks Bambuddy to
+    // read the file of the printer again: that takes a long time, because
+    // the file is the whole of the sliced print.
+    char url[256];
 
-    if (reload)
+    if (!xtouch_bambuddy_objects_path(url, sizeof(url), xTouchConfig.xTouchBambuddyUrl,
+                                      printerId, reload))
     {
-        // The reload asks Bambuddy to read the file of the printer again.
-        // That takes a long time: the file is the whole of the sliced print.
-        url += "?reload=true";
+        ConsoleError.println(F("[XTouch][Objects] The address of BambuBuddy does not fit"));
+        return -1;
     }
 
-    String body;
+    String &body = xtouch_internet_body();
     int status = 0;
 
-    // The question is asked from the task of the user interface, so the
-    // screen waits for the answer. Four seconds are enough for a server on
-    // the network of the user, and the user does not wait longer for a
-    // picture of a plate.
-    if (!xtouch_http_get(url.c_str(), xTouchConfig.xTouchBambuddyApiKey, body, status, 4000))
+    // The question is asked from the task that reads the plate, and not from
+    // the task of the user interface: the screen does not wait for the
+    // server. The instance of BambuBuddy that is on the internet asks its
+    // own printer and waits for the answer, and the answer takes twenty
+    // seconds and more.
+    //
+    // The lock of the connection is held while the answer is read: the body of
+    // the answer is in a room that every question shares, and another question
+    // must not write into it while this one is being read.
+    if (!xtouch_client_lock_wait_for(XTOUCH_HTTP_LOCK_WAIT))
+    {
+        return -1;
+    }
+
+    bool asked = xtouch_http_bambuddy_get(url, xTouchConfig.xTouchBambuddyApiKey, body, status);
+    bool parsed = false;
+
+    // The answer is read into a document of its own.
+    //
+    // The room of the body of the answer is shared by every question, and the
+    // question that comes next writes into it. The document keeps its own
+    // copy of the answer, so the reading of the objects may go on after the
+    // lock is given back.
+    DynamicJsonDocument doc(6144);
+
+    if (asked)
+    {
+        if (deserializeJson(doc, body) != DeserializationError::Ok)
+        {
+            ConsoleError.println(F("[XTouch][Objects] The answer of Bambuddy is not valid JSON"));
+        }
+        else
+        {
+            parsed = doc["objects"].is<JsonArray>();
+        }
+    }
+    else
     {
         ConsoleError.printf("[XTouch][Objects] Bambuddy did not answer: %d\n", status);
-        return -1;
     }
 
-    DynamicJsonDocument doc(6144);
-    if (deserializeJson(doc, body) != DeserializationError::Ok)
+    xtouch_client_lock_give();
+
+    if (!asked)
     {
-        ConsoleError.println(F("[XTouch][Objects] The answer of Bambuddy is not valid JSON"));
         return -1;
     }
 
-    JsonVariant list = doc["objects"];
-
-    if (!list.is<JsonArray>())
+    if (!parsed)
     {
         ConsoleError.println(F("[XTouch][Objects] The answer of Bambuddy holds no objects"));
         return -1;
     }
 
-    int wanted = list.as<JsonArray>().size();
+    int wanted = doc["objects"].as<JsonArray>().size();
 
     // The number of the objects of the plate is remembered as it is, even
     // when the list does not fit: a plate with more objects than the
@@ -169,7 +221,11 @@ extern "C" int xtouch_objects_fetch(bool reload)
 
     // The memory of the objects is taken only when it is needed, and only
     // for as many objects as there are.
-    XTouchPrintObject *room = (XTouchPrintObject *)realloc(xtouchObjects, sizeof(XTouchPrintObject) * wanted);
+    //
+    // The old list is not given back here: it is given back after the new
+    // one is in place, and the readers of the list are not left with a
+    // pointer to memory that is gone.
+    XTouchPrintObject *room = (XTouchPrintObject *)malloc(sizeof(XTouchPrintObject) * wanted);
 
     if (room == NULL)
     {
@@ -177,19 +233,15 @@ extern "C" int xtouch_objects_fetch(bool reload)
         return -1;
     }
 
-    xtouchObjects = room;
-
     float frame[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 
-    int count = xtouch_objects_parse_json(doc.as<JsonVariant>(), xtouchObjects, wanted, frame);
+    int count = xtouch_objects_parse_json(doc.as<JsonVariant>(), room, wanted, frame);
 
     if (count < 0)
     {
+        free(room);
         return -1;
     }
-
-    xtouchObjectsCount = count;
-    xtouch_objects_clear_selection();
 
     // The plate is the one of the printer of the user. When the objects do
     // not fit on it - a printer with a bigger plate - the plate grows, so
@@ -206,36 +258,167 @@ extern "C" int xtouch_objects_fetch(bool reload)
         xtouchBedHeight = frame[3];
     }
 
+    // The new list takes the place of the old one, and the old one is given
+    // back after: a reader that is copying an object is never left with a
+    // pointer to memory that is gone.
+    XTouchPrintObject *old = NULL;
+
+    portENTER_CRITICAL(&xtouchObjectsMux);
+
+    old = xtouchObjects;
+    xtouchObjects = room;
+    xtouchObjectsCount = count;
+
+    memset(xtouchSelected, 0, sizeof(xtouchSelected));
+
+    portEXIT_CRITICAL(&xtouchObjectsMux);
+
+    if (old != NULL)
+    {
+        free(old);
+    }
+
     ConsoleInfo.printf("[XTouch][Objects] %d objects on the plate\n", count);
     return count;
 }
 
-extern "C" int xtouch_objects_count(void)
+// The task that reads the plate.
+//
+// The question to BambuBuddy takes seconds, and the screen of the device must
+// go on being drawn while it waits. The task reads the plate and says that
+// the answer is there; the panel of the device asks for it.
+static TaskHandle_t xtouchObjectsTask = NULL;
+
+// True while the plate is being read.
+static volatile bool xtouchObjectsFetching = false;
+
+// The answer of the plate that came in.
+//
+// The number is XTOUCH_OBJECTS_FETCH_NONE when no answer has come yet.
+static volatile int xtouchObjectsAnswer = XTOUCH_OBJECTS_FETCH_NONE;
+
+// The stack of the task that reads the plate.
+//
+// The stack comes out of the memory of the chip: there is no room for it in
+// the memory that is always there.
+#define XTOUCH_OBJECTS_STACK 8192
+
+// The task that reads the plate.
+static void xtouch_objects_fetch_task(void *parameter)
 {
-    return xtouchObjectsCount;
+    bool reload = (parameter != NULL);
+
+    int count = xtouch_objects_fetch(reload);
+
+    xtouchObjectsAnswer = count;
+    xtouchObjectsFetching = false;
+    xtouchObjectsTask = NULL;
+
+    vTaskDelete(NULL);
 }
 
-extern "C" const XTouchPrintObject *xtouch_objects_get(int index)
+// Asks BambuBuddy for the objects of the running print, in the background.
+//
+// The question takes seconds, and the screen of the device must go on being
+// drawn while it waits.
+extern "C" void xtouch_objects_fetch_async(bool reload)
 {
-    if (index < 0 || index >= xtouchObjectsCount || xtouchObjects == NULL)
+    if (xtouchObjectsFetching)
     {
-        return NULL;
+        // The plate is being read already. A second question would make the
+        // server slower without making the answer any sooner.
+        return;
     }
 
-    return &xtouchObjects[index];
+    xtouchObjectsFetching = true;
+    xtouchObjectsAnswer = XTOUCH_OBJECTS_FETCH_NONE;
+
+    if (xTaskCreate(xtouch_objects_fetch_task, "objects", XTOUCH_OBJECTS_STACK,
+                    (void *)(intptr_t)(reload ? 1 : 0), 1, &xtouchObjectsTask) != pdPASS)
+    {
+        ConsoleError.println(F("[XTouch][Objects] The task of the plate could not be made"));
+        xtouchObjectsFetching = false;
+        xtouchObjectsAnswer = -1;
+    }
+}
+
+// The answer of the plate that came in the background.
+//
+// The answer is taken: the next call says that nothing has come until the
+// next answer.
+extern "C" int xtouch_objects_fetch_result(void)
+{
+    int answer = xtouchObjectsAnswer;
+
+    if (answer == XTOUCH_OBJECTS_FETCH_NONE)
+    {
+        return XTOUCH_OBJECTS_FETCH_NONE;
+    }
+
+    xtouchObjectsAnswer = XTOUCH_OBJECTS_FETCH_NONE;
+
+    return answer;
+}
+
+// True while the plate is being read.
+extern "C" bool xtouch_objects_fetching(void)
+{
+    return xtouchObjectsFetching;
+}
+
+extern "C" int xtouch_objects_count(void)
+{
+    int count;
+
+    portENTER_CRITICAL(&xtouchObjectsMux);
+
+    count = xtouchObjectsCount;
+
+    portEXIT_CRITICAL(&xtouchObjectsMux);
+
+    return count;
+}
+
+extern "C" bool xtouch_objects_get(int index, XTouchPrintObject *out)
+{
+    if (out == NULL || index < 0)
+    {
+        return false;
+    }
+
+    bool found = false;
+
+    portENTER_CRITICAL(&xtouchObjectsMux);
+
+    if (index < xtouchObjectsCount && xtouchObjects != NULL)
+    {
+        *out = xtouchObjects[index];
+        found = true;
+    }
+
+    portEXIT_CRITICAL(&xtouchObjectsMux);
+
+    return found;
 }
 
 extern "C" bool xtouch_objects_skipped(int id)
 {
+    bool skipped = false;
+
+    portENTER_CRITICAL(&xtouchObjectsMux);
+
     for (int i = 0; i < xtouchSkippedCount; i++)
     {
         if (xtouchSkippedIds[i] == id)
         {
-            return true;
+            skipped = true;
+            break;
         }
     }
 
-    return false;
+    portEXIT_CRITICAL(&xtouchObjectsMux);
+
+    return skipped;
 }
 
 extern "C" void xtouch_objects_bed(float *width, float *height)
@@ -309,10 +492,15 @@ extern "C" void xtouch_objects_report_skipped(const int *ids, int count)
         }
     }
 
+    bool changed = false;
+
+    portENTER_CRITICAL(&xtouchObjectsMux);
+
     if (freshCount != xtouchSkippedCount)
     {
         memcpy(xtouchSkippedIds, fresh, sizeof(int) * freshCount);
         xtouchSkippedCount = freshCount;
+        changed = true;
     }
     else
     {
@@ -327,12 +515,18 @@ extern "C" void xtouch_objects_report_skipped(const int *ids, int count)
             }
         }
 
-        if (same)
+        if (!same)
         {
-            return;
+            memcpy(xtouchSkippedIds, fresh, sizeof(int) * freshCount);
+            changed = true;
         }
+    }
 
-        memcpy(xtouchSkippedIds, fresh, sizeof(int) * freshCount);
+    portEXIT_CRITICAL(&xtouchObjectsMux);
+
+    if (!changed)
+    {
+        return;
     }
 
     if (xtouchObjectsChangedCallback != NULL)
@@ -348,12 +542,20 @@ extern "C" void xtouch_objects_select(int index, bool on)
         return;
     }
 
+    portENTER_CRITICAL(&xtouchObjectsMux);
+
     xtouchSelected[index] = on;
+
+    portEXIT_CRITICAL(&xtouchObjectsMux);
 }
 
 extern "C" void xtouch_objects_clear_selection(void)
 {
+    portENTER_CRITICAL(&xtouchObjectsMux);
+
     memset(xtouchSelected, 0, sizeof(xtouchSelected));
+
+    portEXIT_CRITICAL(&xtouchObjectsMux);
 }
 
 extern "C" bool xtouch_objects_selected(int index)
@@ -363,7 +565,15 @@ extern "C" bool xtouch_objects_selected(int index)
         return false;
     }
 
-    return xtouchSelected[index];
+    bool selected;
+
+    portENTER_CRITICAL(&xtouchObjectsMux);
+
+    selected = xtouchSelected[index];
+
+    portEXIT_CRITICAL(&xtouchObjectsMux);
+
+    return selected;
 }
 
 extern "C" int xtouch_objects_selection(int *out, int room)
@@ -375,6 +585,8 @@ extern "C" int xtouch_objects_selection(int *out, int room)
 
     int count = 0;
 
+    portENTER_CRITICAL(&xtouchObjectsMux);
+
     for (int i = 0; i < xtouchObjectsCount && count < room; i++)
     {
         if (!xtouchSelected[i])
@@ -384,6 +596,8 @@ extern "C" int xtouch_objects_selection(int *out, int room)
 
         out[count++] = xtouchObjects[i].id;
     }
+
+    portEXIT_CRITICAL(&xtouchObjectsMux);
 
     return count;
 }
@@ -401,6 +615,38 @@ extern "C" void xtouch_objects_report_skip_result(bool wentOut)
     }
 
     xtouchSkipResultCallback(wentOut);
+}
+
+// The answer of a command that goes out late.
+//
+// The answer is left here and not given to the panel at once: the question
+// of the API of BambuBuddy takes twenty seconds and more, and it is made in
+// the task of the source of the status. The panel takes the answer when it
+// is drawn again.
+static volatile bool xtouchSkipResultLateReady = false;
+static volatile bool xtouchSkipResultLate = false;
+
+extern "C" void xtouch_objects_set_skip_result_late(bool wentOut)
+{
+    xtouchSkipResultLate = wentOut;
+    xtouchSkipResultLateReady = true;
+}
+
+extern "C" bool xtouch_objects_take_skip_result_late(bool *wentOut)
+{
+    if (!xtouchSkipResultLateReady)
+    {
+        return false;
+    }
+
+    xtouchSkipResultLateReady = false;
+
+    if (wentOut != NULL)
+    {
+        *wentOut = xtouchSkipResultLate;
+    }
+
+    return true;
 }
 
 extern "C" void xtouch_objects_on_changed(XTouchObjectsChangedCallback callback)

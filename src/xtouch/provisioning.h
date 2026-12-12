@@ -126,8 +126,18 @@ extern "C"
     // Waits until the printer was tried at, or until the time is over.
     void xtouch_provision_wait_for_printer(uint32_t timeoutMs);
 
-    // True when the configuration was written and the device has to restart.
+    // True when the configuration was written and the device has to take it.
     bool xtouch_provision_saved(void);
+
+    // True when the device has to start itself again after the settings were
+    // stored.
+    //
+    // The device starts itself again only when the network changed: the
+    // device has to join the new network, and the only honest way of doing
+    // that is to start. Every other setting is taken by the device that is
+    // running, and a device that starts itself again takes the answer of the
+    // page away with it.
+    bool xtouch_provision_restart_wanted(void);
 
     // Forgets that a configuration was written, so the device can try again.
     void xtouch_provision_reset(void);

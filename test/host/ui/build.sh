@@ -198,6 +198,12 @@ gcc $CFLAGS -c "$ROOT/src/ui/components/ui_comp_controlcomponent.c" -o "$OUT/ui_
 # the portal opens over it when the device has no network.
 gcc $CFLAGS -c "$ROOT/src/ui/screens/ui_introScreen.c" -o "$OUT/ui_introScreen.o"
 
+# The publisher of the status of the printer. The sources of the status fill
+# the model of the printer and leave a word here, and the task of the user
+# tells the screen. The harness uses the very same code, so the test can see
+# whether the numbers of the printer reach the screen.
+g++ $CXXFLAGS -c "$ROOT/src/xtouch/status_publish.cpp" -o "$OUT/status_publish.o"
+
 g++ $CXXFLAGS \
     "$HERE/harness.cpp" \
     "$HERE/stubs/platform.cpp" \
@@ -218,6 +224,7 @@ g++ $CXXFLAGS \
     "$OUT/ui_comp_amseditor.o" \
     "$OUT/materials.o" \
     "$OUT/materials_catalogue.o" \
+    "$OUT/status_publish.o" \
     "$OUT/ui_comp_confirmpanel.o" \
     "$OUT/ui_comp_hmspanel.o" \
     "$OUT/ui_homeScreen.o" \

@@ -5,11 +5,55 @@
 #include <LittleFS.h>
 #include <ArduinoJson.h>
 #include <Arduino.h>
+#include <string.h>
 #include "debug.h"
 
 inline bool xtouch_filesystem_exist(fs::FS &fs, const char *path)
 {
     return fs.exists(path);
+}
+
+// Makes sure that the folder of a file is there.
+//
+// The core of the chip makes the folder of a file when the file is asked for
+// and is not there yet, but the call that makes the folder fails when the
+// folder is already there: the file is then never made, and the device keeps
+// the file it had. The folder is therefore made here, before the file is
+// asked for.
+//
+// The file is then asked for without the making of the folder: the core
+// makes the file itself when it is asked for it in that way, and the folder
+// is already there.
+inline void xtouch_filesystem_make_folder(fs::FS &fs, const char *path)
+{
+    if (path == NULL)
+    {
+        return;
+    }
+
+    const char *slash = strrchr(path, '/');
+
+    // A file at the root of the file system has no folder.
+    if (slash == NULL || slash == path)
+    {
+        return;
+    }
+
+    char folder[64];
+    size_t length = (size_t)(slash - path);
+
+    if (length >= sizeof(folder))
+    {
+        return;
+    }
+
+    memcpy(folder, path, length);
+    folder[length] = '\0';
+
+    if (!fs.exists(folder))
+    {
+        fs.mkdir(folder);
+    }
 }
 
 // Makes sure that a file of the device is there, with a document in it.
@@ -24,7 +68,9 @@ inline bool xtouch_filesystem_exist(fs::FS &fs, const char *path)
 // that is already there is left alone.
 inline void xtouch_filesystem_make_file(fs::FS &fs, const char *path, const char *content)
 {
-    File file = fs.open(path, "a");
+    xtouch_filesystem_make_folder(fs, path);
+
+    File file = fs.open(path, "a", false);
 
     if (!file)
     {
@@ -43,6 +89,22 @@ inline void xtouch_filesystem_make_file(fs::FS &fs, const char *path, const char
 
 inline File xtouch_filesystem_open(fs::FS &fs, const char *path)
 {
+    return fs.open(path);
+}
+
+// Opens a file for reading, and says nothing when the file is not there.
+//
+// The core of the chip complains in its log when it is asked for a file that
+// is not there. A file that the device expects but that is not there yet is
+// not a mistake: it is a file that the user has not given. The file is
+// therefore looked for before it is opened.
+inline File xtouch_filesystem_open_read(fs::FS &fs, const char *path)
+{
+    if (path == NULL || !fs.exists(path))
+    {
+        return File();
+    }
+
     return fs.open(path);
 }
 
@@ -69,7 +131,13 @@ inline void xtouch_filesystem_writeJson(fs::FS &fs, const char *filename, Dynami
 {
     ConsoleDebug.print(F("[XTouch][SD] Writting JSON file: "));
     ConsoleDebug.println(filename);
-    File configFile = fs.open(filename, FILE_WRITE);
+
+    // The folder of the file is made here and the file is asked for without
+    // the making of the folder: the core of the chip makes the file itself
+    // in that way, and the folder is already there.
+    xtouch_filesystem_make_folder(fs, filename);
+
+    File configFile = fs.open(filename, FILE_WRITE, false);
     if (!configFile)
     {
         ConsoleError.print(F("[XTouch][SD] Failed to write json file: "));

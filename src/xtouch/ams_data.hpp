@@ -139,6 +139,16 @@ static inline void xtouch_ams_parse_tray(JsonObject trayObject, XTouchAmsTray *t
         }
     }
 
+    // The instance of BambuBuddy has no mask of the slots, but it says for
+    // every slot whether a spool is in it. That answer is the authority when
+    // it is there: a slot can carry the settings of a material without a
+    // spool being in it.
+    if (trayObject.containsKey("exists"))
+    {
+        tray->exist = trayObject["exists"].as<bool>();
+        return;
+    }
+
     tray->exist = (tray->tray_type[0] != '\0') || (tray->remain > 0);
 }
 

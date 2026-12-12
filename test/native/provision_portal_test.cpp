@@ -51,7 +51,7 @@ static void test_page(void)
 {
     char page[XTOUCH_PORTAL_PAGE_MAX];
 
-    size_t written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5", "ABCD2345", "https://192.168.4.1/", NULL, NULL, 0, NULL, NULL, 0);
+    size_t written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5", "ABCD2345", "https://192.168.4.1/", NULL, NULL, 0, NULL, NULL, 0, NULL);
     check(written > 0, "the page is built");
     if (written == 0)
     {
@@ -143,8 +143,12 @@ static void test_page(void)
           "the list of the slots is asked for again when the user comes back");
 
     // The screen of the device is not a part of the setup: it has a page of
-    // its own.
-    check(strstr(page, "href=\"/mirror\"") != NULL, "the menu has the way to the screen");
+    // its own. It is not in the menu of the sections either - in the menu it
+    // looked like a step of the setup that could not be reached - but the
+    // page still has the way to it.
+    check(strstr(page, "menuItem\" href=\"/mirror\"") == NULL,
+          "the menu of the sections holds no picture of the device");
+    check(strstr(page, "href=\"/mirror\"") != NULL, "the page has the way to the screen");
     check(strstr(page, "<canvas id=\"screen\"") == NULL, "the page of the setup has no canvas");
     check(strstr(page, "fetch('/screen'") == NULL, "the page of the setup does not watch the screen");
 
@@ -223,7 +227,7 @@ static void test_the_sources_of_the_status(void)
 
     size_t written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5",
                                          "ABCD2345", "https://192.168.4.1/", &fields,
-                                         NULL, 0, NULL, NULL, 0);
+                                         NULL, 0, NULL, NULL, 0, NULL);
     check(written > 0, "the page with the source of the status is built");
 
     // Every source is offered, every one on its own line with the mark
@@ -316,7 +320,7 @@ static void test_the_size_of_the_page(void)
     size_t written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5",
                                          "ABCD2345", "https://192.168.4.1/", &fields,
                                          printers, XTOUCH_PORTAL_PRINTERS_MAX, "01P00A000000001",
-                                         networks, XTOUCH_PORTAL_NETWORKS_MAX);
+                                         networks, XTOUCH_PORTAL_NETWORKS_MAX, NULL);
     check(written > 0, "the page with everything on it is built");
     check(written < sizeof(page), "the page with everything on it fits in its buffer");
     printf("  the biggest page is %d bytes of the %d bytes of the buffer\n",
@@ -332,7 +336,7 @@ static void test_the_values_the_device_knows(void)
 
     XTouchFormFields known = known_values();
 
-    size_t written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5", "ABCD2345", "https://192.168.4.1/", &known, NULL, 0, NULL, NULL, 0);
+    size_t written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5", "ABCD2345", "https://192.168.4.1/", &known, NULL, 0, NULL, NULL, 0, NULL);
     check(written > 0, "the page with the values of the device is built");
 
     // The values the device knows are already in the form, so the user only
@@ -361,7 +365,7 @@ static void test_escape(void)
 
     // A name with characters that have a meaning in a page must not break
     // the page.
-    xtouch_portal_page(page, sizeof(page), "A&B<C>", "Net", "pwd", "https://192.168.4.1/", NULL, NULL, 0, NULL, NULL, 0);
+    xtouch_portal_page(page, sizeof(page), "A&B<C>", "Net", "pwd", "https://192.168.4.1/", NULL, NULL, 0, NULL, NULL, 0, NULL);
     check(strstr(page, "A&" "amp;B&" "lt;C&" "gt;") != NULL,
           "the special characters are escaped");
     check(strstr(page, "A&B<C>") == NULL, "no raw special character is left");
@@ -371,13 +375,13 @@ static void test_escape(void)
     memset(longName, 'x', sizeof(longName) - 1);
     longName[sizeof(longName) - 1] = '\0';
 
-    size_t written = xtouch_portal_page(page, sizeof(page), longName, "Net", "pwd", "https://192.168.4.1/", NULL, NULL, 0, NULL, NULL, 0);
+    size_t written = xtouch_portal_page(page, sizeof(page), longName, "Net", "pwd", "https://192.168.4.1/", NULL, NULL, 0, NULL, NULL, 0, NULL);
     check(written > 0, "a page with a long name is built");
     check(written < sizeof(page), "a page with a long name still fits");
 
     // A buffer that is too small is refused.
     char small[64];
-    check(xtouch_portal_page(small, sizeof(small), "x", "Net", "pwd", "url", NULL, NULL, 0, NULL, NULL, 0) == 0,
+    check(xtouch_portal_page(small, sizeof(small), "x", "Net", "pwd", "url", NULL, NULL, 0, NULL, NULL, 0, NULL) == 0,
           "a page that does not fit is refused");
 }
 
@@ -400,7 +404,7 @@ static void test_the_printers_of_the_account(void)
 
     size_t written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5",
                                          "ABCD2345", "https://192.168.4.1/", NULL,
-                                         printers, 2, "01P00A000000002", NULL, 0);
+                                         printers, 2, "01P00A000000002", NULL, 0, NULL);
     check(written > 0, "the page with the printers is built");
 
     check(strstr(page, "name=\"cloudPrinter\"") != NULL, "the form asks for the printer");
@@ -419,7 +423,7 @@ static void test_the_printers_of_the_account(void)
     // Without a printer of the account the page says so, and the form has
     // no empty list in it.
     written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5",
-                                  "ABCD2345", "https://192.168.4.1/", NULL, NULL, 0, NULL, NULL, 0);
+                                  "ABCD2345", "https://192.168.4.1/", NULL, NULL, 0, NULL, NULL, 0, NULL);
     check(written > 0, "the page without printers is built");
     check(strstr(page, "name=\"cloudPrinter\"") == NULL, "there is no empty list of printers");
     check(strstr(page, "formaction=\"/unpair\"") == NULL, "there is nothing to forget without a printer");
@@ -450,7 +454,7 @@ static void test_the_networks_around_the_device(void)
 
     size_t written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5",
                                          "ABCD2345", "https://192.168.4.1/", NULL, NULL, 0, NULL,
-                                         networks, 3);
+                                         networks, 3, NULL);
     check(written > 0, "the page with the networks is built");
 
     // The search and the list.
@@ -484,7 +488,7 @@ static void test_the_networks_around_the_device(void)
     // Without a network around the device the page says so, and there is no
     // empty list in it.
     written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5",
-                                 "ABCD2345", "https://192.168.4.1/", NULL, NULL, 0, NULL, NULL, 0);
+                                 "ABCD2345", "https://192.168.4.1/", NULL, NULL, 0, NULL, NULL, 0, NULL);
     check(written > 0, "the page without networks is built");
     check(strstr(page, "type=\"radio\" value=\"Home\"") == NULL, "there is no empty list of networks");
     check(strstr(page, "No network was found") != NULL, "the page says that there is no network yet");
@@ -508,7 +512,7 @@ static void test_a_page_with_many_networks(void)
 
     size_t written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5",
                                          "ABCD2345", "https://192.168.4.1/", NULL, NULL, 0, NULL,
-                                         networks, XTOUCH_PORTAL_NETWORKS_MAX);
+                                         networks, XTOUCH_PORTAL_NETWORKS_MAX, NULL);
     check(written > 0, "the page with many networks is built");
     check(written < sizeof(page), "the page with many networks fits in its buffer");
     check(written < XTOUCH_PORTAL_PAGE_MAX, "the page with many networks is smaller than the buffer");
@@ -517,10 +521,19 @@ static void test_a_page_with_many_networks(void)
 static void test_other_pages(void){
     char page[XTOUCH_PORTAL_PAGE_MAX];
 
-    size_t written = xtouch_portal_done(page, sizeof(page), "XTouch-E4F5");
+    size_t written = xtouch_portal_done(page, sizeof(page), "XTouch-E4F5", false);
     check(written > 0, "the page that says it is saved is built");
     check(strstr(page, "Saved") != NULL, "the page says it is saved");
     check(strstr(page, "XTouch-E4F5") != NULL, "the page names the device");
+    check(strstr(page, "goes on working") != NULL,
+          "the page says that the device does not stop when the network did not change");
+    check(strstr(page, "restarts") == NULL,
+          "the page does not say that the device stops when it does not stop");
+
+    written = xtouch_portal_done(page, sizeof(page), "XTouch-E4F5", true);
+    check(written > 0, "the page that says it is saved is built for a change of the network");
+    check(strstr(page, "starts itself again") != NULL,
+          "the page says that the device starts itself again when the network changed");
 
     written = xtouch_portal_error(page, sizeof(page), "The network name is missing");
     check(written > 0, "the page that says something went wrong is built");
@@ -574,7 +587,7 @@ static void test_the_page_that_is_written_as_it_is_built(void)
 
     size_t written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5",
                                          "ABCD2345", "https://192.168.4.1/", &fields,
-                                         printers, 1, "01P00A000000001", networks, 2);
+                                         printers, 1, "01P00A000000001", networks, 2, NULL);
     check(written > 0, "the page in the buffer is built");
 
     memset(streamed, 0, sizeof(streamed));
@@ -582,7 +595,7 @@ static void test_the_page_that_is_written_as_it_is_built(void)
 
     bool ok = xtouch_portal_page_to(collect, NULL, "XTouch-E4F5", "XTouch-E4F5",
                                     "ABCD2345", "https://192.168.4.1/", &fields,
-                                    printers, 1, "01P00A000000001", networks, 2);
+                                    printers, 1, "01P00A000000001", networks, 2, NULL);
     check(ok, "the page is written to the browser");
     check(streamedLength == written, "the page that is written is as long as the page in the buffer");
     check(memcmp(streamed, page, written) == 0, "the page that is written is the very same page");
@@ -593,8 +606,101 @@ static void test_the_page_that_is_written_as_it_is_built(void)
 
     ok = xtouch_portal_page_to(NULL, NULL, "XTouch-E4F5", "XTouch-E4F5",
                                "ABCD2345", "https://192.168.4.1/", &fields,
-                               printers, 1, "01P00A000000001", networks, 2);
+                               printers, 1, "01P00A000000001", networks, 2, NULL);
     check(!ok, "the page stops when the browser is gone");
+}
+
+// Every section of the page can be tried on its own.
+//
+// The user wants to know whether the settings of a section are good before
+// he stores them: a device that is set wrong is a device that does not work,
+// and the user deserves to know before the device goes on with the wrong
+// settings.
+static void test_the_test_of_a_section(void)
+{
+    char page[XTOUCH_PORTAL_PAGE_MAX];
+
+    size_t written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5",
+                                         "ABCD2345", "https://192.168.4.1/", NULL, NULL, 0,
+                                         NULL, NULL, 0, NULL);
+    check(written > 0, "the page with the buttons of the test is built");
+
+    const char *sections[] = {
+        XTOUCH_CHECK_NETWORK, XTOUCH_CHECK_PRINTER, XTOUCH_CHECK_STATUS,
+        XTOUCH_CHECK_FILAMENT, XTOUCH_CHECK_UPDATES};
+
+    for (size_t i = 0; i < sizeof(sections) / sizeof(sections[0]); i++)
+    {
+        char expected[128];
+
+        snprintf(expected, sizeof(expected),
+                 "class=\"secondary testButton\" data-section=\"%s\"", sections[i]);
+        check(strstr(page, expected) != NULL, "the section has a button that tries it");
+
+        snprintf(expected, sizeof(expected),
+                 "class=\"note testResult\" data-section=\"%s\"", sections[i]);
+        check(strstr(page, expected) != NULL, "the section has a place for the answer");
+    }
+
+    // The test is made about what is on the page, and not about what the
+    // device has stored: the user wants to know whether the settings he is
+    // looking at are good.
+    check(strstr(page, "id=\"setup\"") != NULL, "the form has a name, so the script can read it");
+    check(strstr(page, "new FormData(form)") != NULL, "the test sends what is on the page");
+    check(strstr(page, "fetch('/test',{method:'POST'") != NULL, "the test asks the device");
+    check(strstr(page, "fetch('/test?section=") != NULL, "the page waits for the answer");
+    check(strstr(page, "answer.lines") != NULL, "the page shows the answer of the device");
+
+    // A browser without scripts cannot try a section, and the page has to
+    // say so instead of leaving a button that does nothing.
+    check(strstr(page, "<noscript><p class=\"note\">The test of a section needs the scripts") != NULL,
+          "the page says that the test needs the scripts");
+}
+
+// The page says what the device has for the certificate of the user.
+//
+// The user has to know whether the device has a certificate at all, and
+// whether BambuBuddy took it: a certificate that was refused is a
+// certificate that does not protect anything.
+static void test_the_certificate_of_the_user(void)
+{
+    char page[XTOUCH_PORTAL_PAGE_MAX];
+
+    size_t written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5",
+                                         "ABCD2345", "https://192.168.4.1/", NULL, NULL, 0,
+                                         NULL, NULL, 0,
+                                         "The device has your certificate "
+                                         "(-----BEGIN CERTIFICATE-----).");
+    check(written > 0, "the page with the certificate is built");
+
+    check(strstr(page, "id=\"certUpload\"") != NULL, "the page can give a certificate to the device");
+    check(strstr(page, "id=\"certForget\"") != NULL, "the page can make the device forget it");
+    check(strstr(page, "id=\"certState\"") != NULL, "the page has a place for the state");
+    check(strstr(page, "The device has your certificate") != NULL,
+          "the page says what the device has");
+    check(strstr(page, "-----BEGIN CERTIFICATE-----") != NULL,
+          "the page says which certificate the device has");
+
+    // The certificate is the one of the BambuBuddy of the user: the page has
+    // to say so, so the user does not look for the certificate of Bambu.
+    check(strstr(page, "The certificate of your BambuBuddy") != NULL,
+          "the page says whose certificate it is");
+    check(strstr(page, "in the device already") != NULL,
+          "the page says that the certificates of Bambu are already in the device");
+
+    // The certificate of the user takes the place of the default for the
+    // things of the user, and the default of BambuLab stays where it is.
+    check(strstr(page, "instead of") != NULL,
+          "the page says that the certificate of the user takes the place of the default");
+    check(strstr(page, "the default of the cloud") != NULL,
+          "the page says that the certificates of BambuLab are the default of the cloud");
+
+    // The certificate of the user is a file the user has on his own
+    // computer: the browser reads it and sends it as it is.
+    check(strstr(page, "FileReader") != NULL, "the browser reads the certificate");
+    check(strstr(page, "fetch('/certificate'") != NULL, "the certificate goes to the device");
+    check(strstr(page, "fetch('/certificate/remove'") != NULL,
+          "the device can forget the certificate");
 }
 
 int main(void)
@@ -611,6 +717,8 @@ int main(void)
     test_a_page_with_many_networks();
     test_other_pages();
     test_the_page_that_is_written_as_it_is_built();
+    test_the_test_of_a_section();
+    test_the_certificate_of_the_user();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

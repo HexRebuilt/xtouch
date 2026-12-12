@@ -57,6 +57,23 @@
 #define MBEDTLS_SSL_OUT_CONTENT_LEN 8192
 
 /*
+ * The trace of the library of the secure side.
+ *
+ * The messages of mbedTLS are the only way to know why a record was refused:
+ * the library says "the record is not good" and not which part of it is not
+ * good. They are said only when the build asks for them, because they are
+ * big and they slow the handshake down.
+ *
+ * The secure side is built again for the chip (tools/mbedtls/build.sh), so
+ * the build of the archive has to be made with the same flag, or the two
+ * would not agree.
+ */
+#ifdef XTOUCH_DEBUG_TLS
+#define MBEDTLS_SSL_DEBUG_ALL
+#define MBEDTLS_DEBUG_C
+#endif
+
+/*
  * Everything else is left as the configuration of Espressif has it.
  *
  * The cipher of the chip (AES, SHA and GCM) and the source of the random

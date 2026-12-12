@@ -788,6 +788,14 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_style_pad_right(cui_mainScreenController, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_top(cui_mainScreenController, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_bottom(cui_mainScreenController, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    // The gap between the marks of the row is small.
+    //
+    // The row holds the mark of the nozzle, the two marks of the transport
+    // and the button of the objects of the plate, and all of them have to be
+    // on the screen of 2.8 inches. The theme of the library leaves a gap of
+    // twelve pixels between the children of a row, and three gaps of that
+    // size push the button of the objects off the panel.
+    lv_obj_set_style_pad_row(cui_mainScreenController, 2, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(cui_mainScreenController, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_opa(cui_mainScreenController, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
 
@@ -858,10 +866,13 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     // The word is written in the ordinary font of the device and not in the
     // font of the marks of the top bar: that font has no capital letters,
     // and the word has to be read at a glance.
+    //
+    // The height is the height of the word and not a number of its own: a
+    // label with room of its own and a word in it cuts the word in half.
     lv_obj_t *cui_mainScreenObjectsButton;
     cui_mainScreenObjectsButton = lv_label_create(cui_mainScreenController);
-    lv_obj_set_height(cui_mainScreenObjectsButton, 48);
-    lv_obj_set_width(cui_mainScreenObjectsButton, 76);
+    lv_obj_set_height(cui_mainScreenObjectsButton, LV_SIZE_CONTENT);
+    lv_obj_set_width(cui_mainScreenObjectsButton, 72);
     lv_obj_set_flex_grow(cui_mainScreenObjectsButton, 0);
     lv_label_set_text(cui_mainScreenObjectsButton, "OBJECTS");
     lv_obj_add_flag(cui_mainScreenObjectsButton, LV_OBJ_FLAG_CLICKABLE);                                                                                                                                                                                                      /// Flags
@@ -873,10 +884,10 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_style_border_color(cui_mainScreenObjectsButton, lv_color_hex(0x888888), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_border_opa(cui_mainScreenObjectsButton, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_border_width(cui_mainScreenObjectsButton, 1, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_left(cui_mainScreenObjectsButton, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_right(cui_mainScreenObjectsButton, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_top(cui_mainScreenObjectsButton, 16, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_bottom(cui_mainScreenObjectsButton, 16, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_left(cui_mainScreenObjectsButton, 2, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_right(cui_mainScreenObjectsButton, 2, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_top(cui_mainScreenObjectsButton, 12, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_bottom(cui_mainScreenObjectsButton, 12, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_row(cui_mainScreenObjectsButton, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_column(cui_mainScreenObjectsButton, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_color(cui_mainScreenObjectsButton, lv_color_hex(0x0a84ff), LV_PART_MAIN | LV_STATE_PRESSED);

@@ -178,7 +178,20 @@ inline void xtouch_form_build_config(XTouchFormFields &fields,
         doc[XTOUCH_FORM_PASSWORD] = fields.password;
     }
 
-    JsonObject mqtt = doc["mqtt"].to<JsonObject>();
+    // The object of the printer is kept as it is.
+    //
+    // The library of the JSON has two ways of reaching an object: one of them
+    // makes a new object and throws the old one away, and the other one keeps
+    // the object that is there. The first one was used here, and every save
+    // of the page of the setup threw the serial of the printer, the name of
+    // it and the account of the cloud away: the device forgot the printer it
+    // was watching and went back to the screen of the setup.
+    JsonObject mqtt = doc["mqtt"].as<JsonObject>();
+
+    if (mqtt.isNull())
+    {
+        mqtt = doc["mqtt"].to<JsonObject>();
+    }
 
     if (fields.host[0] != '\0')
     {
@@ -203,7 +216,14 @@ inline void xtouch_form_build_config(XTouchFormFields &fields,
 
     if (fields.cloudRegion[0] != '\0' || fields.cloudEmail[0] != '\0' || fields.cloudPassword[0] != '\0')
     {
-        JsonObject cloud = doc["cloud"].to<JsonObject>();
+        // The account of the cloud is kept as it is, for the same reason as
+        // the object of the printer.
+        JsonObject cloud = doc["cloud"].as<JsonObject>();
+
+        if (cloud.isNull())
+        {
+            cloud = doc["cloud"].to<JsonObject>();
+        }
 
         if (fields.cloudRegion[0] != '\0')
         {

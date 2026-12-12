@@ -185,6 +185,51 @@ static void test_header_only(void)
     check(memcmp(whole, out, headerLen) == 0, "the header is the same in both");
 }
 
+// The browser asks whether it may send the body.
+//
+// A browser that sends a certificate of more than a kilobyte asks first. The
+// device has to answer "100 Continue", or the browser gives up on the whole
+// request and the answer of the device is never read.
+static void test_continue(void)
+{
+    const char *asking = "POST /certificate HTTP/1.1\r\n"
+                         "Host: 192.168.0.83\r\n"
+                         "Content-Length: 1078\r\n"
+                         "Expect: 100-continue\r\n"
+                         "\r\n";
+
+    XTouchHttpRequest request;
+    check(xtouch_http_parse(asking, strlen(asking), request) == XTOUCH_HTTP_READY,
+          "a request that asks for the body is ready");
+    check(xtouch_http_wants_continue(asking, request.headerLen),
+          "the browser that asks is heard");
+
+    // The name of the header and its value do not care about the case.
+    const char *upper = "POST /certificate HTTP/1.1\r\n"
+                        "EXPECT: 100-CONTINUE\r\n"
+                        "\r\n";
+    check(xtouch_http_wants_continue(upper, strlen(upper)),
+          "the case of the header does not matter");
+
+    // A request that does not ask is not asked.
+    const char *plain = "POST /save HTTP/1.1\r\n"
+                        "Content-Length: 4\r\n"
+                        "\r\n";
+    check(!xtouch_http_wants_continue(plain, strlen(plain)),
+          "a request that does not ask is left alone");
+
+    // Another expectation is not the one we know.
+    const char *other = "POST /save HTTP/1.1\r\n"
+                        "Expect: something-else\r\n"
+                        "\r\n";
+    check(!xtouch_http_wants_continue(other, strlen(other)),
+          "another expectation is not answered");
+
+    // Nothing at all is nothing.
+    check(!xtouch_http_wants_continue(NULL, 0), "no request at all asks for nothing");
+    check(!xtouch_http_wants_continue(plain, 0), "no header asks for nothing");
+}
+
 int main(void)
 {
     printf("provision http\n");
@@ -196,6 +241,7 @@ int main(void)
     test_invalid_request();
     test_response();
     test_header_only();
+    test_continue();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

@@ -12,11 +12,22 @@
 # of mbedTLS (2.28.7) and the same configuration of Espressif, but with a
 # shorter record of TLS. See docs/TLS-MEMORY.md.
 #
-# Only the secure side is built again. The cipher, the numbers and the
-# certificates do not know how long a record of TLS is, so the archives of the
-# framework are used as they are. The hooks of the hardware of the chip (the
-# cipher of AES, of SHA and of GCM, and the source of the random numbers) are
-# part of them too, so they keep the exact shape the framework was built with.
+# Only the secure side is built again, and the numbers with it. The cipher and
+# the certificates do not know how long a record of TLS is, so the archives of
+# the framework are used as they are. The hooks of the hardware of the chip
+# (the cipher of AES, of SHA and of GCM, and the source of the random numbers)
+# are part of them too, so they keep the exact shape the framework was built
+# with.
+#
+# The numbers are built again because the numbers of Espressif are the ones of
+# the hardware of the chip, and the hardware cannot do the work of a key of
+# four thousand and ninety-six bits: the certificate of the instance of
+# BambuBuddy has such a key, and the arithmetic of the hardware of the chip
+# asks for a piece of two thousand three hundred and eight bytes in one piece
+# and takes it without asking whether the memory of the chip is in pieces. The
+# arithmetic of the software asks for pieces of a kilobyte and gives an answer
+# when there is none, and it gives the same answer as the arithmetic of the
+# desk, which is what the certificates of the world are made for.
 #
 # The result is one archive, libmbedtls_2.a. It is put in front of the archive
 # of the framework when the program is linked (tools/mbedtls/platformio_mbedtls.py),
@@ -69,6 +80,27 @@ if [ -z "$SDKCONFIG" ]; then
     exit 1
 fi
 
+# The fix that the archive carries.
+#
+# The library of mbedTLS 2.28.7 does not look at the answer of the function
+# that makes the room of Montgomery, and a room that could not be made leaves
+# the room of the power full of a number that is too big. The answer of the
+# power is then wrong, and the certificate of the thing is called bad when the
+# truth is that the chip had no room left. The fix makes the library say that
+# it had no room.
+#
+# The fix is made here and not in the sources of the cache, because the cache
+# is fetched again from the world when it is missing.
+fix_the_room_of_montgomery() {
+    BIGNUM="$SOURCE/library/bignum.c"
+
+    if grep -q '^        mbedtls_mpi_get_mont_r2_unsafe(&RR, N);$' "$BIGNUM" 2>/dev/null; then
+        echo "The fix of the room of Montgomery is made in bignum.c" >&2
+        sed -i.bak 's|^        mbedtls_mpi_get_mont_r2_unsafe(&RR, N);$|        MBEDTLS_MPI_CHK(mbedtls_mpi_get_mont_r2_unsafe(\&RR, N));|' "$BIGNUM"
+        rm -f "$BIGNUM.bak"
+    fi
+}
+
 # The sources of mbedTLS.
 if [ ! -d "$SOURCE" ]; then
     mkdir -p "$CACHE"
@@ -79,6 +111,8 @@ if [ ! -d "$SOURCE" ]; then
     # The archive of GitHub puts the sources in a folder of its own name.
     mv "$CACHE/mbedtls-mbedtls-$VERSION" "$SOURCE"
 fi
+
+fix_the_room_of_montgomery
 
 # The same flags as the program of the device uses, so that the two agree on
 # how a function is called.
@@ -99,7 +133,8 @@ CFLAGS="-Os -mlongcalls -ffunction-sections -fdata-sections -fno-jump-tables \
 -I$SDK/include/esp_system/include \
 -I$SDK/include/esp_rom/include \
 -I$SDK/include/esp32/include \
--I$SDK/include/xtensa/include"
+-I$SDK/include/xtensa/include \
+${XTOUCH_MBEDTLS_EXTRA_FLAGS:-}"
 
 # The name of the configuration of mbedTLS. The quotes belong to the name:
 # the file of the configuration is included by its name.
@@ -108,7 +143,13 @@ CONFIG_DEFINE='-DMBEDTLS_CONFIG_FILE="mbedtls/esp_config.h"'
 # The files of the secure side. The list is the one of the Makefile of
 # mbedTLS (OBJS_TLS), with the sockets of the chip left out: the sockets of
 # the framework of Espressif are used, not the ones of mbedTLS.
-SOURCES="debug ssl_cache ssl_cli ssl_ciphersuites ssl_msg ssl_srv ssl_ticket ssl_tls"
+#
+# The numbers are in the list too: the numbers of Espressif are the ones of the
+# hardware of the chip, and the hardware cannot do the work of a key of four
+# thousand and ninety-six bits (the certificate of the instance of BambuBuddy
+# has such a key). The numbers of mbedTLS are used instead, and they come in
+# front of the ones of the framework when the program is linked.
+SOURCES="debug ssl_cache ssl_cli ssl_ciphersuites ssl_msg ssl_srv ssl_ticket ssl_tls bignum"
 
 echo "Building the secure side of mbedTLS $VERSION for the chip..." >&2
 

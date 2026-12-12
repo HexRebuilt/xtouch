@@ -283,6 +283,112 @@ where it should be, the plate turns the millimetres of the printer into
 pixels with the front at the bottom, a touch chooses the object that is
 nearest, and the panel says what really happened (2 586 checks).
 
+### B13 — The certificate of the user — **done**
+
+The device took every certificate for the right one when it talked to the
+printer. The user wanted to give the device **his own** certificate — the CA
+of his own Bambuddy, the one that Bambuddy gives to the slicer — and to have
+it used **instead of** the default.
+
+The certificates of BambuLab stay in the chip for the cloud and for the
+service of Bambu. The certificate of the user is used for the things of the
+user: the printer, and the instance of Bambuddy. A thing that does not take
+it is asked without it, and the device keeps working.
+
+The certificate is given in the section `printer` of the page of the setup,
+it lives in the file of the device (it is not a secret), and the page says
+what came of it: `The printer took it.`, `The printer did not take it: the
+device went on without it.`, or `Your BambuBuddy has a certificate of its
+own`.
+
+The hard part was the **name** of the certificate: the core of the chip asks
+the certificate for the address of the thing, and the certificate of a
+printer carries the serial of the printer. The device asks for the serial
+now, and learns the name from the certificate itself when it has to.
+
+Measured on the device with the certificate of Bambuddy:
+
+```
+The printer takes the certificate of the user.
+```
+
+### B14 — The device says what is wrong — **done**
+
+The device was silent when it could not do what it was asked to do. It now
+shows a **screen of the problem** with the reason in red: it stopped itself
+the last time, there is no broker, there is no Bambuddy, there is no printer,
+the printer is quiet. The mark of the code in the top bar takes the user to
+the page where it can be put right.
+
+### B15 — Every section of the page can be tried — **done**
+
+Every section of the page of the setup has a button **TRY THIS SECTION**. The
+button asks the device to check the settings that are in the page and the
+answer comes under the button. The answer tells apart a thing that refused
+the certificate, a thing that is not there at all, and a device that did not
+have the memory for the question.
+
+### B16 — The device does not stop itself any more — **done**
+
+The device was stopping itself in a loop. Three things were at the bottom of
+it, and all three are measured and fixed:
+
+- the **client of MQTT** was made without a network client, and the library
+  called a null pointer (`LoadProhibited`);
+- the **second connection of TLS** took 5 300 bytes of the memory of the chip
+  before the scheduler of the system, and the idle task of the system had not
+  enough room left for its stack;
+- the **reading of a message** could abandon a message in the middle, and the
+  broker then dropped the connection.
+
+The memory of the connections of TLS is the subject of
+[docs/TLS-MEMORY.md](TLS-MEMORY.md). The device now boots, serves the page,
+talks to Bambuddy and keeps the printer, without a single stop.
+
+### B17 — The status reaches the screen in real time — **done**
+
+The status of the printer reached the **model** of the device but never
+reached the **screen**. The printer's own MQTT tells the screen itself,
+message by message, the way it always did; the other sources (the API of
+BambuBuddy, the broker of the user) filled the model in one go and said
+nothing, and the screen kept the numbers it was built with. The user saw a
+screen that never changed and thought the printer had stopped reporting.
+
+Every source now says that it filled the model, and the task of the user
+tells the screen when it comes round again. The words of the state of the
+print are turned into the words of the device by a rule of its own, so a
+source that says `FINISH` and a source that says `RUNNING` are both
+understood. The rule is tried without a device (`test/native/print_state_test.cpp`)
+and the screen is tried without a device (`test/host/ui`).
+
+### B18 — The page of the filaments tells the truth — **done**
+
+The section `filament` of the page of the setup showed a list of nothing and
+said "choose one" when the account of BambuBuddy held no spools, and it asked
+the user to write the address of BambuBuddy again to fetch the list. The page
+now says plainly that the account holds no spools of its own, that the
+filaments of the printer are in the slots above, and it uses the address that
+the device knows when the field is left empty. The slots of the section are
+the slots that the printer says it has, and the page says so when the source
+of the status has not answered yet.
+
+### B19 — The rooms of the memory are asked for at the right time — **done**
+
+The room of the answer of a question of the internet, the room of the reading
+of the status and the room of its filter were asked for **after** the memory
+of the chip was already in pieces, and they did not come: the status of
+BambuBuddy was lost, again and again, and the log said that the answer did
+not fit in the room of the reader. The rooms are asked for at the start of
+the program now, while the pool is still whole, and the room of the answer is
+a `String` that is made once and never grows.
+
+The rooms of the MQTT of the printer are the opposite: they are twenty-two
+kilobytes of the pool of eight bits of the chip, and they are dead weight
+when the source of the status is the API of BambuBuddy. They are asked for
+when the first message of the printer comes, and never otherwise.
+
+The subject is [docs/TLS-MEMORY.md](TLS-MEMORY.md).
+
 ---
 
 ## B4 — The sign-in to OrcaCloud in the page of the setup

@@ -103,6 +103,7 @@ The choice between USB and the JST 1.25 4-pin connector depends on your preferen
 - **The slots of the AMS in the top bar**: the four boxes of the top bar of the home screen show the colour of the filaments of the first unit of the AMS. They are always there, even when the printer says nothing, and a touch on them opens the editor of the slots.
 - **The code of the page of the setup in the top bar**: the fourth mark of the top bar is a picture of a code. A touch on it opens the screen of the setup with the code of the address of the page, so the phone is one touch away from the page of the setup.
 - **Temperature Monitoring**: Real-time display of nozzle, bed, and chamber temperatures.
+- **The status reaches the screen in real time**: every source of the status — the printer itself, a Home Assistant feed, a BambuBuddy instance over MQTT or over HTTPS, the Bambu Cloud — tells the screen when it fills the model of the printer. The screen shows the temperature of the nozzle, the state of the print and the layer that is being printed as they change, and not the numbers the screen was built with.
 - **Printing Control**: Full control over your print job, including the ability to change print speed during printing.
 - **Precise Control**: Control your printer's XYZ position with adjustable head movement steps (1mm and 10mm).
 - **Filament Handling**: Load, unload, extrude, and retract filament.
@@ -116,6 +117,9 @@ The choice between USB and the JST 1.25 4-pin connector depends on your preferen
 - **The objects of the plate can be skipped**: while the printer is printing, the home screen has an `OBJECTS` button. It opens the plate of the printer, seen from above with the front at the bottom, and the user chooses the object to skip with a touch. The list of the objects comes from Bambuddy and the command goes to the printer itself.
 - **The light of the chamber is in the settings of the device**: the bulb in the settings of the screen turns the light of the printer on and off. It is not on the page of the setup: the page is for the setup, the light is for the day.
 - **The phone reads the label of the printer**: a button in the page of the setup reads a picture of the label of the printer with the camera of the phone and fills in the host, the code, the serial and the model. The picture never leaves the phone. The reader is a program of the internet, so the phone needs internet for it; every field can also be typed by hand.
+- **The certificate of the user**: the printer section of the page of the setup takes the certificate of the CA of his own Bambuddy — the one Bambuddy gives to the slicer. The device then checks the certificate of the printer against it instead of taking every certificate for the right one. The certificates of BambuLab stay in the chip for the cloud, and the page says what came of it: `The printer took it.`
+- **Every section of the page can be tried**: a button in each section asks the device to check the settings that are in the page, and the answer comes under the button. A thing that refused the certificate, a thing that is not there at all, and a device that did not have the memory for the question are told apart.
+- **The device says what is wrong**: when something is not right, the screen of the setup says so in red — the device stopped itself, there is no broker, there is no Bambuddy, there is no printer, the printer is quiet — and the mark of the code in the top bar takes the user to the page where it can be put right.
 - **The page of the setup is a page of the device, not a page of a server**: it is served by the device itself, over HTTPS, with a certificate the device made for itself. Nothing is sent to any cloud account unless an account is filled in.
 - **No SD card**: Everything the screen needs lives in its own memory. The passwords of the screen live in the NVS of the chip, not in the files of the screen.
 - **Switch Between Printers**: With a single xtouch screen, you can seamlessly switch between different printers. The access code for linked printers is saved for future use, making it convenient to switch printer connections.
@@ -391,6 +395,49 @@ The device serves **one visitor at a time**. The page of the screen of the
 device watches it, and that watch holds the portal while it lasts; the other
 pages are quick. The screen of the device keeps working all the time in every
 case.
+
+## The certificate of the user
+
+The printer section of the page of the setup takes **the certificate of the
+user**: the certificate of the CA of his own Bambuddy, the `ca.pem` that
+BambuBuddy gives to the slicer. It is not a secret — it is the public half of
+a promise — so it lives in the file of the device and not in the store of the
+secrets.
+
+The certificates of BambuLab are in the chip already, for the cloud and for
+the service of Bambu, and they stay there. The certificate of the user is used
+**instead of** the default for the things of the user — the printer, and the
+instance of Bambuddy — and a thing that does not take it is asked without it,
+so the device keeps working. The page says what came of it:
+
+> The device has your certificate (MIIC7j...). The printer took it.
+
+The certificate of a printer carries the **serial** of the printer in it, and
+not the address of the network. The core of the chip asks the certificate of
+the thing for the address of the thing, so a good certificate was refused for
+a name that was not in it. The device asks for the serial now, and learns the
+name from the certificate itself when it has to; the certificate is always
+checked in the question that counts.
+
+## The status of the printer reaches the screen
+
+The screen of the device does not look at the state of the printer by itself:
+it waits to be told. The printer's own MQTT tells it, message by message, the
+way it always did. The other sources — a Home Assistant feed, a BambuBuddy
+instance over MQTT or over HTTPS, the Bambu Cloud — fill the model of the
+printer in one go, and they now **say that they did**: the task of the user
+takes the word and tells the screen when it comes round again.
+
+The state of the print is a word of its own in every source, and the device has
+its own words for it. The rule that turns one into the other is in
+`src/xtouch/print_state.hpp`: `RUNNING` and `PRINTING` are a print that runs,
+`FINISH` and `FINISHED` and `DONE` are a print that is done, `FAILED` is a
+print that went wrong, and a word the device does not know is a printer that
+is not printing.
+
+**What it looks like when it is broken.** The screen shows the numbers it was
+built with and never changes them, while the log of the device says that the
+source answered. The status arrives; the screen is not told.
 
 ## The memory of the screen
 

@@ -123,3 +123,148 @@ which comes back later. The framework of the network writes in blocks and waits
 for the socket when it is full — and it waits for ten whole seconds, which
 would close the page of the setup for everybody else.
 
+## The rooms of the connections
+
+There is **one room of a connection of TLS at a time**, and the rule that
+follows from it is kept everywhere:
+
+> **A question of the internet takes the printer off the air, and the two never
+> share the room.**
+
+The connection of the printer is made once, when the program starts, and it
+stays. A question that goes out to the internet (the instance of Bambuddy, the
+place of the updates, the test of a section of the page) makes a **connection
+of its own**, and the connection of the printer is put on hold while the
+question is made: the printer is disconnected, its room is given back, and it
+is made again when the question is done.
+
+The reason is the memory and not the comfort: a connection of TLS asks for
+about **22 000 bytes** (the room of the context, 5 300, and the two buffers of
+the records, 8 525 each), and the heap of eight bits of the chip has about
+**45 000 bytes** free when the device is quiet. Two connections at the same
+time do not fit, and the question that asks for its room when the memory is
+full of small pieces does not get it: the library of the core asks with a
+plain `new`, and a plain `new` that cannot be satisfied **stops the device
+without a word**. That was the reason of the loop of stops of the summer of
+2026, measured and proved: a second `WiFiClientSecure` that was made before
+the scheduler of the system took 5 300 bytes of the memory of the chip, and
+the idle task of the system had not enough room left for its stack.
+
+The **lock of the connection** (`src/xtouch/client_lock.h`) is what keeps the
+questions out of each other, and the **hold of the printer** is what gives the
+room back before a question is made. The page of the portal takes the lock for
+the whole time a browser is on the page, so the questions of the device wait
+until the browser is gone.
+
+### The room that the core of the chip empties
+
+The core of the chip empties the room of a connection when it is closed: the
+socket becomes the number zero, and a later close of the connection closes the
+standard input of the program. The room is made ready again after every close
+(`XtouchSecureClient::stop()` calls `ssl_init()` again), so the next use of
+the connection finds a room the core understands.
+
+## The name of the certificate
+
+The core of the chip asks the certificate of the thing for the **address** of
+the thing. The certificate of a printer carries the **serial** of the printer
+in it, and not the address of the network, so a certificate that was good and
+signed by the certificate of the user was refused for a name that was not in
+it (`-9984`, `X509 - Certificate verification failed`).
+
+The device asks now for the serial of the printer, and, when the certificate
+carries another name, it **learns the name from the certificate itself**: the
+thing is asked once without checking the certificate (only a name is taken
+from the answer) and it is asked again with the certificate of the user and
+with the name that the certificate carries. The certificate is always checked
+in the question that counts — the name is a word and not a proof — and the
+name that was learned is remembered, so the question is made once and not at
+every connection.
+
+The library of the chip does not say *what* was wrong with the certificate:
+the answer is in the room of the connection, and the room is emptied when the
+connection is closed. The device reads the answer before the room goes
+(`XtouchSecureClient::rememberWhy()`), and it only learns a name when the
+name was the **only** thing that was wrong. A certificate that is not good at
+all is not a name that is wrong, and the device does not ask the thing again
+for nothing.
+
+## The big numbers of the certificates of the internet
+
+The handshake of TLS checks the signature of the certificate of the thing, and
+the numbers of a big key want room: a certificate with a key of **4096 bits**
+(the kind of certificate that a public house gives today) wants about **4 000
+bytes** of temporary numbers, and a certificate with a key of 2048 bits wants
+about half of that.
+
+The heap of eight bits of the chip has about 45 000 bytes free when the
+device is quiet and about **13 000** while a question is in flight. A
+handshake with a big key can therefore fail with `-17040`
+(`MBEDTLS_ERR_RSA_PUBLIC_FAILED` + `MBEDTLS_ERR_MPI_ALLOC_FAILED`) when the
+page of the setup is open, and it succeeds a second later when the page is
+gone. The device says so when it happens: the test of a section tells the
+user that the device **did not have the memory** for the question, and not
+that the thing refused the certificate.
+
+## The rooms that are asked for too late
+
+A room that is asked for **after** the memory of the chip is in pieces is a
+room that is not given. The handshake of TLS breaks the pool of the chip into
+pieces of about five hundred bytes, and a room of four kilobytes that is
+asked for after the handshake is a room that does not come.
+
+Two rooms of the device were asked for at the wrong time, and both are asked
+for **before** the question now:
+
+| The room | How big | When it is asked for |
+|---|---|---|
+| The room of the answer of a question of the internet | 4 608 | At the start of the program, while the pool is whole |
+| The room of the reading of the status of BambuBuddy | 4 096 | At the start of the program, while the pool is whole |
+| The room of the filter of the status | 2 048 | At the start of the program, while the pool is whole |
+
+The room of the answer is a `String` of the program that is **made once** and
+kept. The `String` of the program grows by asking for more room every time it
+grows, and the room it asks for is the room of the chip: a body of 3 965
+bytes made the `String` ask for 2 308 bytes that the chip could not give, and
+the answer was lost. The room is asked for **once**, at the start, and the
+reader refuses a piece that does not fit instead of reading half of an answer.
+
+The reading of the status and its filter are the same story: ArduinoJson
+takes **one flat room** for the whole of the document, so a room of four
+kilobytes is one piece of memory that has to be there in one piece.
+
+## The rooms that are not needed at all
+
+A room that is not used is a room that is taken away from the rooms that are
+used. When the source of the status is the **API of BambuBuddy**, the
+connection of the MQTT of the printer is not opened at all, and the rooms of
+the MQTT are not asked for:
+
+| The room | How big |
+|---|---|
+| The reader of the messages of the printer | 8 192 |
+| The filter of the messages of the printer | 2 048 |
+| The stream of the messages of the printer | 12 288 |
+
+That is more than **twenty-two kilobytes** of the pool of eight bits of the
+chip, and the pool of the chip is the thing that is tight. The rooms of the
+MQTT are made **on demand** now: they are asked for when the first message of
+the printer comes, and they are never asked for when the source of the status
+is not the printer.
+
+## The clock of the chip
+
+The certificate of a thing carries the dates between which it is good, and
+the library of the chip looks at the clock of the chip to know whether the
+thing is inside those dates. The clock of the chip of the device was at the
+epoch **four** — the chip has no battery for the clock, and the framework of
+Espressif only asks the network for the time when the program says so.
+
+The device asks now (`src/xtouch/clock_of_day.cpp`): the network of the time
+is asked once the WiFi is up, and the answer of a server carries the time of
+the day in its head `Date`. The time is **trusted** when it comes from the
+network of the time or from the head of an answer of a server, and a time
+that is only *plausible* (after the first of January of 2024) is not a time
+that a certificate may be checked against.
+
+
