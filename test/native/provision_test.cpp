@@ -254,13 +254,145 @@ static void test_read_config(void)
                 "the cut network keeps its first characters");
 }
 
+// The source of the status is the one thing that a save must not change by
+// accident.
+//
+// The page shows the source that the device is using now, and a browser sends
+// the radio that is chosen. A browser that sends nothing — a page that was
+// made by an older version of the page, a program that asks the page of the
+// device — must not turn the device into another source: an empty field is
+// what the device knows.
+//
+// The source that was written here without this rule was the printer itself,
+// because a name that is not known is the printer: a browser that sent no
+// radio at all turned a device that was reading the status of BambuBuddy into
+// a device that talks to the printer, and the status of the printer stopped
+// coming without anybody asking for it.
+static void test_build_settings(void)
+{
+    DynamicJsonDocument doc(1024);
+    doc[XTOUCH_FORM_DATA_SOURCE] = XTOUCH_DATASOURCE_BAMBUDDY_REST;
+
+    XTouchFormFields empty;
+    memset(&empty, 0, sizeof(empty));
+
+    xtouch_form_build_settings(empty, doc);
+
+    check(doc[XTOUCH_FORM_DATA_SOURCE].as<int>() == XTOUCH_DATASOURCE_BAMBUDDY_REST,
+          "an empty source keeps the source the device knows");
+
+    // A source that is chosen is taken.
+    XTouchFormFields chosen;
+    memset(&chosen, 0, sizeof(chosen));
+    strcpy(chosen.dataSource, XTOUCH_SOURCE_HA_MQTT);
+
+    xtouch_form_build_settings(chosen, doc);
+
+    check(doc[XTOUCH_FORM_DATA_SOURCE].as<int>() == XTOUCH_DATASOURCE_HA_MQTT,
+          "the source that is chosen is taken");
+
+    // The address of the instance is kept when the field is empty.
+    DynamicJsonDocument withUrl(1024);
+    withUrl[XTOUCH_FORM_BAMBUDDY_URL] = "https://bambuddy.example.org";
+
+    xtouch_form_build_settings(empty, withUrl);
+
+    checkString(withUrl[XTOUCH_FORM_BAMBUDDY_URL].as<const char *>(),
+                "https://bambuddy.example.org",
+                "an empty address keeps the address the device knows");
+}
+
+// The page shows the device that is running.
+//
+// The page of the setup was built from the **files** of the settings, and the
+// device runs on the settings that are in its **memory**. The two can be
+// apart, and a page that shows an old file is a page that lies: the user
+// pressed SAVE, and the page wrote the source that was shown over the source
+// that was working — and the status of the printer stopped coming without
+// anybody touching the printer.
+//
+// The test says that every field of the page is the one the device is using
+// now, and that the secrets are not in the page at all.
+static void test_the_page_shows_the_device_that_is_running(void)
+{
+    XTouchConfig config;
+
+    memset(&config, 0, sizeof(config));
+
+    strcpy(config.xTouchHost, "192.168.0.75");
+    strcpy(config.xTouchAccessCode, "12345678");
+    strcpy(config.xTouchSerialNumber, "01P00A380200138");
+    strcpy(config.xTouchPrinterModel, "P1S");
+    strcpy(config.xTouchOtaUrl, "https://ota.example.org");
+    strcpy(config.xTouchCloudRegion, "world");
+    strcpy(config.xTouchCloudEmail, "user@example.org");
+    strcpy(config.xTouchCloudPassword, "the-password-of-the-cloud");
+    config.xTouchDataSource = XTOUCH_DATASOURCE_BAMBUDDY_REST;
+    strcpy(config.xTouchBambuddyUrl, "https://bambuddy.example.org");
+    strcpy(config.xTouchBambuddyApiKey, "the-key-of-the-instance");
+    strcpy(config.xTouchBrokerHost, "broker.example.org");
+    config.xTouchBrokerPort = 8883;
+    strcpy(config.xTouchBrokerUser, "the-user");
+    strcpy(config.xTouchBrokerPassword, "the-password-of-the-broker");
+    strcpy(config.xTouchTopicPrefix, "device/01P00A380200138");
+    strcpy(config.xTouchRemoteSerial, "01P00A380200139");
+    strcpy(config.xTouchStatusTopic, "home/assistant/status");
+
+    XTouchFormFields fields;
+
+    memset(&fields, 0, sizeof(fields));
+
+    xtouch_form_from_config(fields, config);
+
+    checkString(fields.host, "192.168.0.75", "the page shows the address the device is using");
+    checkString(fields.accessCode, "12345678", "the page shows the code the device is using");
+    checkString(fields.serial, "01P00A380200138", "the page shows the serial the device is using");
+    checkString(fields.model, "P1S", "the page shows the model the device is using");
+    checkString(fields.otaUrl, "https://ota.example.org", "the page shows the place of the updates");
+    checkString(fields.cloudRegion, "world", "the page shows the region of the account");
+    checkString(fields.cloudEmail, "user@example.org", "the page shows the account of the cloud");
+
+    checkString(fields.dataSource, XTOUCH_SOURCE_BAMBUDDY_REST,
+                "the page shows the source of the status the device is using");
+    checkString(fields.bambuddyUrl, "https://bambuddy.example.org",
+                "the page shows the address of the instance the device is using");
+    checkString(fields.brokerHost, "broker.example.org",
+                "the page shows the broker the device is using");
+    checkString(fields.brokerPort, "8883", "the page shows the door of the broker");
+    checkString(fields.brokerUser, "the-user", "the page shows the user of the broker");
+    checkString(fields.topicPrefix, "device/01P00A380200138",
+                "the page shows the prefix of the topics the device is using");
+    checkString(fields.remoteSerial, "01P00A380200139",
+                "the page shows the serial of the printer as the source names it");
+    checkString(fields.statusTopic, "home/assistant/status",
+                "the page shows the topic of the status the device is using");
+
+    // The secrets are not in the page: they are in the store of the secrets,
+    // and the field of the page is empty. An empty field keeps the secret
+    // the device knows.
+    check(fields.password[0] == '\0', "the password of the network is not in the page");
+    check(fields.cloudPassword[0] == '\0', "the password of the cloud is not in the page");
+    check(fields.bambuddyKey[0] == '\0', "the key of the instance is not in the page");
+    check(fields.brokerPassword[0] == '\0', "the password of the broker is not in the page");
+
+    // The source of the status is the name of the source and not its number:
+    // the page shows the radio of the source that is in use.
+    config.xTouchDataSource = XTOUCH_DATASOURCE_HA_MQTT;
+
+    xtouch_form_from_config(fields, config);
+
+    checkString(fields.dataSource, XTOUCH_SOURCE_HA_MQTT,
+                "the page shows the source of the status that is in use");
+}
+
 int main(void)
 {
-    printf("provision form\n");
     test_url_decode();
     test_form_get();
     test_build_config();
     test_read_config();
+    test_build_settings();
+    test_the_page_shows_the_device_that_is_running();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

@@ -16,7 +16,10 @@
 #include <string.h>
 
 // The room of the address of a command.
-#define XTOUCH_BAMBUDDY_COMMAND_PATH 128
+#define XTOUCH_BAMBUDDY_COMMAND_PATH 256
+
+// The room of a value that goes into the address of a command.
+#define XTOUCH_BAMBUDDY_COMMAND_VALUE 96
 
 // The room of the body of a command.
 #define XTOUCH_BAMBUDDY_COMMAND_BODY 256
@@ -36,6 +39,13 @@ struct XTouchBambuddyCommand
 
     // True when the API of BambuBuddy knows the command.
     bool known;
+
+    // The name of the command, in the words of the user.
+    //
+    // The name is what the device says when the instance refuses the
+    // command: a refusal that does not name the command is a refusal the
+    // user cannot do anything about.
+    char name[48];
 };
 
 // Writes the path of a command of the API.
@@ -105,6 +115,88 @@ inline bool xtouch_bambuddy_command_skip_body(char *out, size_t outLen, JsonVari
     return true;
 }
 
+// Writes a value into a room, escaped for an address.
+//
+// The value is written as it is when every character of it may go into an
+// address as it is, and as the number of the character when it may not: the
+// name of a filament has a space in it, and a space in an address is a
+// space that the server refuses.
+//
+// Returns false when the value does not fit.
+inline bool xtouch_bambuddy_command_escape(char *out, size_t outLen, const char *value)
+{
+    if (out == NULL || outLen == 0)
+    {
+        return false;
+    }
+
+    size_t used = 0;
+
+    for (size_t i = 0; value != NULL && value[i] != '\0'; i++)
+    {
+        unsigned char character = (unsigned char)value[i];
+
+        bool plain = (character >= 'a' && character <= 'z') ||
+                     (character >= 'A' && character <= 'Z') ||
+                     (character >= '0' && character <= '9') ||
+                     character == '-' || character == '_' ||
+                     character == '.' || character == '~';
+
+        if (plain)
+        {
+            if (used + 2 > outLen)
+            {
+                return false;
+            }
+
+            out[used++] = (char)character;
+            continue;
+        }
+
+        if (used + 4 > outLen)
+        {
+            return false;
+        }
+
+        snprintf(out + used, outLen - used, "%%%02X", character);
+        used += 3;
+    }
+
+    out[used] = '\0';
+
+    return true;
+}
+
+// Writes the colour of a filament into a room.
+//
+// The printer says the colour in six characters and the API of BambuBuddy
+// wants it in eight: the two last ones are the opacity, and a filament that
+// is not transparent is fully opaque.
+//
+// Returns false when the colour is not a colour.
+inline bool xtouch_bambuddy_command_color(char *out, size_t outLen, const char *color)
+{
+    if (out == NULL || outLen < 9 || color == NULL)
+    {
+        return false;
+    }
+
+    size_t length = strlen(color);
+
+    if (length == 6)
+    {
+        snprintf(out, outLen, "%sFF", color);
+        return true;
+    }
+
+    if (length != 8)
+    {
+        return false;
+    }
+
+    return xtouch_bambuddy_command_escape(out, outLen, color);
+}
+
 // The map between a command of the device and an address of the API.
 //
 // The request is the command as the device writes it for the MQTT of the
@@ -149,6 +241,8 @@ inline bool xtouch_bambuddy_command_map(const char *request, int printerId, XTou
             return false;
         }
 
+        snprintf(out->name, sizeof(out->name), "the skip of the objects");
+
         out->known = true;
         return true;
     }
@@ -165,6 +259,10 @@ inline bool xtouch_bambuddy_command_map(const char *request, int printerId, XTou
         {
             return false;
         }
+
+        snprintf(out->name, sizeof(out->name), "%s of the print",
+                 strcmp(printCommand, "stop") == 0 ? "the stop" :
+                 (strcmp(printCommand, "pause") == 0 ? "the hold" : "the going on"));
 
         out->known = true;
         return true;
@@ -188,6 +286,72 @@ inline bool xtouch_bambuddy_command_map(const char *request, int printerId, XTou
             return false;
         }
 
+        snprintf(out->name, sizeof(out->name), "the speed of the print");
+
+        out->known = true;
+        return true;
+    }
+
+    // The filament of a slot is written.
+    //
+    // The API of BambuBuddy takes the filament of a slot as a question whose
+    // values are in the address itself. The spool that is outside the printer
+    // is not a slot of an AMS, and the API has no place for it: the command
+    // is refused, and the user is told that it is refused.
+    if (strcmp(printCommand, "ams_filament_setting") == 0)
+    {
+        int amsId = doc["print"]["ams_id"] | -1;
+        int trayId = doc["print"]["tray_id"] | -1;
+
+        if (amsId < 0 || amsId > 3 || trayId < 0 || trayId > 3)
+        {
+            return false;
+        }
+
+        char infoIdx[XTOUCH_BAMBUDDY_COMMAND_VALUE];
+        char type[XTOUCH_BAMBUDDY_COMMAND_VALUE];
+        char color[XTOUCH_BAMBUDDY_COMMAND_VALUE];
+        char brands[XTOUCH_BAMBUDDY_COMMAND_VALUE];
+        char setting[XTOUCH_BAMBUDDY_COMMAND_VALUE];
+
+        if (!xtouch_bambuddy_command_escape(infoIdx, sizeof(infoIdx),
+                                            doc["print"]["tray_info_idx"] | "") ||
+            !xtouch_bambuddy_command_escape(type, sizeof(type),
+                                            doc["print"]["tray_type"] | "") ||
+            !xtouch_bambuddy_command_color(color, sizeof(color),
+                                           doc["print"]["tray_color"] | "") ||
+            !xtouch_bambuddy_command_escape(brands, sizeof(brands),
+                                            doc["print"]["tray_id_name"] | "") ||
+            !xtouch_bambuddy_command_escape(setting, sizeof(setting),
+                                            doc["print"]["setting_id"] | ""))
+        {
+            return false;
+        }
+
+        char tail[XTOUCH_BAMBUDDY_COMMAND_PATH];
+
+        int written = snprintf(tail, sizeof(tail),
+                               "/slots/%d/%d/configure"
+                               "?tray_info_idx=%s&tray_type=%s&tray_sub_brands=%s"
+                               "&tray_color=%s&nozzle_temp_min=%d&nozzle_temp_max=%d"
+                               "&setting_id=%s",
+                               amsId, trayId, infoIdx, type, brands, color,
+                               doc["print"]["nozzle_temp_min"] | 0,
+                               doc["print"]["nozzle_temp_max"] | 0,
+                               setting);
+
+        if (written <= 0 || (size_t)written >= sizeof(tail))
+        {
+            return false;
+        }
+
+        if (!xtouch_bambuddy_command_path(out->path, sizeof(out->path), printerId, tail))
+        {
+            return false;
+        }
+
+        snprintf(out->name, sizeof(out->name), "the filament of the slot");
+
         out->known = true;
         return true;
     }
@@ -205,6 +369,8 @@ inline bool xtouch_bambuddy_command_map(const char *request, int printerId, XTou
         {
             return false;
         }
+
+        snprintf(out->name, sizeof(out->name), "the light of the chamber");
 
         out->known = true;
         return true;
@@ -231,6 +397,8 @@ inline bool xtouch_bambuddy_command_map(const char *request, int printerId, XTou
             return false;
         }
 
+        snprintf(out->name, sizeof(out->name), "the loading of the filament");
+
         out->known = true;
         return true;
     }
@@ -252,6 +420,8 @@ inline bool xtouch_bambuddy_command_map(const char *request, int printerId, XTou
         {
             return false;
         }
+
+        snprintf(out->name, sizeof(out->name), "the taking out of the filament");
 
         out->known = true;
         return true;

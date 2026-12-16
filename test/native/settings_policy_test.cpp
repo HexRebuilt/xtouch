@@ -84,11 +84,77 @@ static void test_the_edges(void)
           "a device without a password and an empty field is not a change");
 }
 
+static void test_the_place_of_the_status(void)
+{
+    printf("the place of the status does not change\n");
+
+    check(!xtouch_settings_status_place_changed(XTOUCH_SOURCE_BAMBUDDY_REST,
+                                                 "https://bambuddy.example.org",
+                                                 XTOUCH_SOURCE_BAMBUDDY_REST,
+                                                 "https://bambuddy.example.org"),
+          "the same source and the same instance is not a change");
+
+    check(!xtouch_settings_status_place_changed(XTOUCH_SOURCE_BAMBUDDY_REST,
+                                                 "https://bambuddy.example.org",
+                                                 "",
+                                                 ""),
+          "an empty field keeps the source and the instance the device knows");
+
+    check(!xtouch_settings_status_place_changed(XTOUCH_SOURCE_BAMBUDDY_REST,
+                                                 "https://bambuddy.example.org",
+                                                 NULL,
+                                                 NULL),
+          "a field that is not there keeps the source and the instance");
+
+    check(!xtouch_settings_status_place_changed(XTOUCH_SOURCE_PRINTER,
+                                                 "",
+                                                 XTOUCH_SOURCE_PRINTER,
+                                                 "https://bambuddy.example.org"),
+          "the address of the instance does not matter when the printer is the place");
+}
+
+static void test_another_place_of_the_status(void)
+{
+    printf("the place of the status changes\n");
+
+    check(xtouch_settings_status_place_changed(XTOUCH_SOURCE_BAMBUDDY_REST,
+                                                "https://bambuddy.example.org",
+                                                XTOUCH_SOURCE_PRINTER,
+                                                "https://bambuddy.example.org"),
+          "another source is another place");
+
+    check(xtouch_settings_status_place_changed(XTOUCH_SOURCE_BAMBUDDY_REST,
+                                                "https://bambuddy.example.org",
+                                                XTOUCH_SOURCE_BAMBUDDY_REST,
+                                                "https://other.example.org"),
+          "another instance is another place");
+
+    check(xtouch_settings_status_place_changed(XTOUCH_SOURCE_PRINTER,
+                                                "",
+                                                XTOUCH_SOURCE_BAMBUDDY_MQTT,
+                                                ""),
+          "the instance over messages is another place");
+
+    check(xtouch_settings_status_place_changed(NULL,
+                                                NULL,
+                                                XTOUCH_SOURCE_PRINTER,
+                                                ""),
+          "a device that did not know where the status comes from starts again");
+
+    check(xtouch_settings_status_place_changed("",
+                                                "",
+                                                "",
+                                                ""),
+          "a device that knows nothing starts again");
+}
+
 int main(void)
 {
     test_the_same_network();
     test_another_network();
     test_the_edges();
+    test_the_place_of_the_status();
+    test_another_place_of_the_status();
 
     printf("%d checks, %d failures\n", checks, failures);
 

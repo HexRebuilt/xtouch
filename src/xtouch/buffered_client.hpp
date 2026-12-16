@@ -23,6 +23,8 @@
 #include <Client.h>
 
 #include "debug.h"
+#include "outgoing_buffer.hpp"
+#include "tls_room.hpp"
 
 class XtouchBufferedClient : public Client
 {
@@ -57,36 +59,59 @@ public:
         return _client.connect(host, port);
     }
 
+    // True when the last reading gave up in the middle of a message.
+    //
+    // A message that is half read is not a message, and the bytes of it that
+    // are already there must not be read as the beginning of the next one.
+    // The library of the MQTT gives up on a message whose pieces do not come
+    // and says nothing about it: the connection says here that it happened,
+    // and the caller throws the half-read message away.
+    bool readGaveUp() const
+    {
+        return xtouchReadGaveUp;
+    }
+
+    // Says that the half-read message has been thrown away.
+    void clearReadGaveUp()
+    {
+        xtouchReadGaveUp = false;
+    }
+
     size_t write(uint8_t byte) override
     {
-        return _client.write(byte);
+        return write(&byte, 1);
     }
 
     size_t write(const uint8_t *buffer, size_t size) override
     {
-        // What goes out is said here.
+        // The bytes are kept here and go out in one piece.
         //
-        // A message that goes out when nothing asked for it is the reason
-        // why the broker closes the connection, and the only way to see it
-        // is to say what goes out.
-#ifdef XTOUCH_DEBUG_TLS
-        if (buffer != NULL && size > 0)
+        // The library of MQTT writes a packet in three pieces: the head, the
+        // length, and the rest. Every piece is a write of its own, and every
+        // write is a record of TLS of its own. The bridge of BambuBuddy that
+        // stands in the place of the printer reads one record and wants a
+        // whole packet of MQTT in it: when the packet comes in pieces, the
+        // bridge closes the connection.
+        //
+        // The bytes therefore wait here, and they go out when the library
+        // asks whether there is something to read. The library always asks
+        // right after it has written a packet, and it never asks in the
+        // middle of the writing of a packet.
+#ifdef XTOUCH_TLS_ROOM_TRACE
         {
-            size_t shown = size < 8 ? size : 8;
-            char head[17];
+            char what[96];
+            snprintf(what, sizeof(what), "the library of MQTT writes %u bytes: %02x %02x %02x %02x",
+                     (unsigned)size,
+                     size > 0 ? buffer[0] : 0,
+                     size > 1 ? buffer[1] : 0,
+                     size > 2 ? buffer[2] : 0,
+                     size > 3 ? buffer[3] : 0);
 
-            for (size_t i = 0; i < shown; i++)
-            {
-                snprintf(head + (i * 2), 3, "%02x", buffer[i]);
-            }
-
-            head[shown * 2] = '\0';
-
-            ConsoleError.printf("[TRACE][TLS] the connection writes %d bytes, the first ones are %s\n",
-                                (int)size, head);
+            xtouch_tls_room_say(what);
         }
 #endif
-        return _client.write(buffer, size);
+
+        return XtouchOutgoingWrite(_outgoing, _client, buffer, size);
     }
 
     // The number of bytes that are ready to be read.
@@ -101,6 +126,13 @@ public:
     // chip stops the device when it has been waiting for too long.
     int available() override
     {
+        // What waits to go out goes out now.
+        //
+        // The library of MQTT asks whether there is something to read right
+        // after it has written a packet, and that is the moment the packet
+        // goes out, in one piece.
+        flushOutgoing();
+
         if (_length > _position)
         {
             return (int)(_length - _position);
@@ -119,6 +151,25 @@ public:
             // Nothing to read: the task gives the room of the chip back for
             // a moment, so the task that watches the time gets its turn.
             delay(1);
+
+#ifdef XTOUCH_PROVISION_TRACE
+            {
+                // The hunt of a printer that stops talking: the length of the
+                // quiet is said, so a quiet that is long is seen.
+                static uint32_t quietSince = 0;
+
+                if (quietSince == 0)
+                {
+                    quietSince = millis();
+                }
+                else if ((int32_t)(millis() - quietSince) > 1000)
+                {
+                    ConsoleError.printf("[TRACE] the printer says nothing for %u ms\n",
+                                        (unsigned)(millis() - quietSince));
+                    quietSince = millis();
+                }
+            }
+#endif
 
             return 0;
         }
@@ -159,6 +210,44 @@ public:
 
         _length = (size_t)got;
         _position = 0;
+
+#ifdef XTOUCH_PROVISION_TRACE
+        {
+            static uint32_t counted = 0;
+            static uint32_t lastPrint = 0;
+            static uint32_t pieces = 0;
+
+            counted += (uint32_t)got;
+            pieces++;
+
+            if (lastPrint == 0)
+            {
+                lastPrint = millis();
+            }
+            else if ((int32_t)(millis() - lastPrint) > 1000)
+            {
+                ConsoleError.printf("[TRACE] the traffic of the printer: %u bytes in %u pieces in %u ms\n",
+                                    counted, pieces, (unsigned)(millis() - lastPrint));
+                counted = 0;
+                pieces = 0;
+                lastPrint = millis();
+            }
+        }
+#endif
+
+#ifdef XTOUCH_TLS_ROOM_TRACE
+        {
+            char what[96];
+            snprintf(what, sizeof(what), "the printer says %u bytes: %02x %02x %02x %02x",
+                     (unsigned)got,
+                     got > 0 ? _buffer[0] : 0,
+                     got > 1 ? _buffer[1] : 0,
+                     got > 2 ? _buffer[2] : 0,
+                     got > 3 ? _buffer[3] : 0);
+
+            xtouch_tls_room_say(what);
+        }
+#endif
 
         return (int)_length;
     }
@@ -205,6 +294,18 @@ public:
                 // The connection is quiet for too long. The library of the
                 // MQTT gives up on the message, and the connection is closed
                 // and made again.
+                //
+                // The message is half read, and the bytes of it that came are
+                // not a message: the caller is told, so that the bytes are
+                // thrown away instead of being read as the beginning of the
+                // next message.
+                xtouchReadGaveUp = true;
+
+#ifdef XTOUCH_PROVISION_TRACE
+                ConsoleError.printf("[TRACE] the read of the printer gave up after %u ms, "
+                                    "%d bytes are kept, the position is %u\n",
+                                    (unsigned)(millis() - start), (int)_length, (unsigned)_position);
+#endif
                 return -1;
             }
 
@@ -242,6 +343,13 @@ public:
 
     void flush() override
     {
+        // The pieces that are half read are thrown away, and the bytes that
+        // wait to go out go out now.
+        //
+        // A piece of a message that was half read is not a message, and the
+        // device must not read it as the beginning of the next one.
+        flushOutgoing();
+
         _length = 0;
         _position = 0;
     }
@@ -250,11 +358,29 @@ public:
     {
         _length = 0;
         _position = 0;
+
+        // The connection is gone: a message that was half read is not a
+        // message any more, and the bytes of it must not be read as the
+        // beginning of the next one.
+        xtouchReadGaveUp = true;
+
+        // The bytes that wait to go out are thrown away with the connection:
+        // they were meant for a connection that is not there any more.
+        _outgoing.clear();
+
         _client.stop();
     }
 
     uint8_t connected() override
     {
+        // What waits to go out goes out now.
+        //
+        // The library of MQTT asks whether the connection is there before it
+        // asks whether there is something to read, and a packet that is
+        // written while the library is asking is a packet that waits for
+        // nothing.
+        flushOutgoing();
+
         return _client.connected();
     }
 
@@ -264,10 +390,34 @@ public:
     }
 
 protected:
+    // Sends the bytes that wait, in one piece.
+    //
+    // The bytes go out through the connection underneath, and they go out in
+    // one write: one write is one record of TLS, and one record of TLS holds
+    // one whole packet of MQTT.
+    void flushOutgoing()
+    {
+#ifdef XTOUCH_DEBUG_NET
+        if (_outgoing.length() > 0)
+        {
+            ConsoleError.printf("[TRACE][NET] the connection writes %d bytes in one piece\n",
+                                (int)_outgoing.length());
+        }
+#endif
+
+        XtouchOutgoingFlush(_outgoing, _client);
+    }
+
     Client &_client;
     uint8_t _buffer[BUFFER_SIZE];
     size_t _length;
     size_t _position;
+
+    // True when the last reading gave up in the middle of a message.
+    bool xtouchReadGaveUp = false;
+
+    // The bytes that wait to go out.
+    XtouchOutgoingBuffer _outgoing;
 };
 
 #endif

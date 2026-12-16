@@ -4,6 +4,7 @@
 #include "xtouch/secrets.h"
 #include "xtouch/types.h"
 #include "xtouch/printer_id.h"
+#include "xtouch/instance_pair.hpp"
 
 void xtouch_settings_save(bool onlyRoot = false)
 {
@@ -181,6 +182,14 @@ void xtouch_settings_loadSettings()
     // and to the address of Bambuddy. When either of them changes, the
     // number is looked up again.
     xtouch_printer_id_forget();
+
+    // The address of the instance and its key are put in one piece.
+    //
+    // The task of the instance is asking the instance at this moment, and a
+    // reader that took the address and the key at two different moments could
+    // get the address of one instance and the key of another one.
+    xtouch_instance_pair_set(xTouchConfig.xTouchBambuddyUrl,
+                             xTouchConfig.xTouchBambuddyApiKey);
 }
 
 #endif

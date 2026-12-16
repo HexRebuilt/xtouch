@@ -57,11 +57,16 @@ before (`libesp-tls` and friends) — only the size of the buffers changes.
 
 ### What was built again, and what was not
 
-Only the **core of TLS** is built again. The parts of the library that do the
-numbers and the certificates (`libmbedx509`, `libmbedcrypto`) are the ones of the
-framework and are left alone: their layout does not depend on the content length,
-and building them again would mean that the two halves of the library are not the
-same version any more.
+Only the **core of TLS** is built again, together with the **cipher** (the
+cipher of AES, of GCM and the rooms of the ciphers). The parts of the library
+that do the certificates and the other numbers (`libmbedx509`, the rest of
+`libmbedcrypto`) are the ones of the framework and are left alone: their
+layout does not depend on the content length, and building them again would
+mean that the two halves of the library are not the same version any more.
+
+The cipher is built again because the cipher of the **hardware** of the chip
+does not encrypt the body of the records: the reason is told in
+[The body of the record that was in the clear](#the-body-of-the-record-that-was-in-the-clear).
 
 The two halves have to agree about one thing: the **configuration**. The build of
 the project puts its own `include/mbedtls/esp_config.h` in front of the one of
@@ -295,6 +300,276 @@ MQTT are made **on demand** now: they are asked for when the first message of
 the printer comes, and they are never asked for when the source of the status
 is not the printer.
 
+## The name of the server that is not found
+
+The core of the chip asks the name of the server and, when the answer of the
+network does not come, it **returns without a word**: the call returns zero and
+the number of the last failure of the library of TLS is still in the
+connection. The device read that old number and told the user that the
+certificate of the server "wanted its data to be aligned" — a lie about a
+thing that was never asked.
+
+The device asks the name itself now (`XtouchSecureClient::connectNamed()`), and
+when the answer does not come it says so:
+
+```
+the name of the server was not found
+```
+
+The question of the section that failed says the same thing, and the test of
+the address of the instance is honest about it. A name that is not found is
+not a certificate that is bad, and the two are told apart.
+
+## The address of the instance and its key go together
+
+The address of the instance of BambuBuddy and its key are **two halves of one
+setting**, and they are read as one piece
+(`src/xtouch/instance_pair.hpp`, `src/xtouch/instance_pair.cpp`).
+
+The task of the instance is asking the instance at this moment, and the page of
+the setup writes the settings while the device is running. A reader that took
+the address and the key at two different moments could get the address of one
+instance and the key of another one — and the instance refuses the key of
+another instance with the number `401`, which looks like a wrong key and is
+not one.
+
+The pair is therefore written and read under a lock of the chip
+(`portMUX_TYPE`), and the reader takes a **copy** of the pair and not the two
+halves one after the other. The rule is tried on the computer
+(`test/native/instance_pair_test.cpp`): a value that is too long is cut
+without touching the one that comes after it, and the two that come out of
+the pair belong to the same instance.
+
+The pair is published when the settings are read into the memory of the chip
+(`xtouch_settings_loadSettings()`), and therefore also when the page of the
+setup saves them without a restart.
+
+## A change of the place of the status starts the device again
+
+The status of the printer comes from a connection of its own: the connection
+with the instance of BambuBuddy, the connection with the printer itself, or
+the connection with a broker of messages. **A change of the source of the
+status, or of the address of the instance, wants a connection that is not
+there yet** — and a connection that is made while the device is running asks
+for its room from a memory that is in pieces.
+
+The device therefore **starts itself again** when the place of the status
+changes, and it says so on the page:
+
+```
+The device xTouch-GLKM starts itself again in a few seconds to make the
+connection with the new source of the status.
+```
+
+The rule is in `src/xtouch/settings_policy.hpp`
+(`xtouch_settings_status_place_changed()`), it is tried on the computer
+(`test/native/settings_policy_test.cpp`), and it has two edges that are easy
+to get wrong:
+
+- **An empty field keeps what the device knows.** A browser that sends the
+  form without the radio of the source must not turn the device into another
+  source: the device went on with the source it had.
+- **The address of the instance matters only when the instance is the place of
+  the status.** The address of an instance that is not used is not a change of
+  the place of the status, and the device does not start itself again for it.
+
+Everything else — the name of the network, the code of the printer, the
+certificate of the user, the slot of the filament — is taken by the device
+that is running, **without a restart**: the page saves, the device applies the
+settings to itself and the screen goes on working.
+
+## What the verdict of the verification says
+
+The library of TLS says what is wrong with a certificate in a number of
+flags, and the device writes them out when the handshake fails
+(`src/xtouch/tls_handshake.cpp`):
+
+| the flag | what it says |
+|---|---|
+| `0x0100` | the certificate is over |
+| `0x0200` | the certificate is of the future |
+| `0x08` | the certificate is **not trusted** |
+| `0x10` | nobody signed the certificate |
+| `0x20` | the signature does not fit |
+| `0x80` | nobody vouches for the certificate |
+
+The flag `0x08` is the one that lies. A certificate that is "not trusted" is
+what the library says when the **arithmetic of the key did not come out
+right**: the key of four thousand and ninety-six bits of a certificate of the
+internet wants four pieces of a kilobyte in one piece each, and a chip whose
+memory is in pieces cannot give them. The verdict is not a verdict about the
+certificate — it is a verdict about the room of the chip.
+
+The library of mbedTLS 2.28.7 makes it worse: it does not look at the answer
+of the function that makes the room of Montgomery, so a room that could not be
+made leaves the room of the power full of a number that is too big, and the
+answer of the power is wrong without a word. The archive that the build makes
+carries the fix (`tools/mbedtls/build.sh`, `library/bignum.c`):
+
+```c
+MBEDTLS_MPI_CHK(mbedtls_mpi_get_mont_r2_unsafe(&RR, N));
+```
+
+The fix makes the library **say that it had no room** instead of saying that
+the certificate is bad. The big numbers are made by the **software** of the
+library and not by the assembler of the chip: the assembler is faster, but the
+build of the software is the one that the framework of Espressif uses, and the
+two halves of the library have to be the same build.
+
+## The body of the record that was in the clear
+
+The device connected to the broker of the printer and the broker **refused the
+connection without a word**. The handshake was good, the words of the MQTT were
+good, and the answer of the broker never came.
+
+### What was measured
+
+The traffic of the device was captured on its way to the printer
+(`192.168.0.205:8883`). The handshake of TLS is complete and is good:
+
+```
+ClientHello → ServerHello → ClientKeyExchange → CCS → Finished
+            → NewSessionTicket → CCS → Finished
+```
+
+The **only** record that is wrong is the first record of the application:
+
+```
+17 03 03 00 54                      the frame of the record is right
+00 00 00 00 00 00 00 01             the number of the record
+10 3a 00 04 4d 51 54 54 04 c2 ...  the MQTT CONNECT, IN THE CLEAR
+75 a7 58 79 34 82 b2 bb 32 8d ...  the mark of sixteen bytes
+```
+
+The body of the record of TLS was **not encrypted**. The frame was right, the
+mark was there, and the words of the MQTT were in the clear between the two.
+
+### What it was not
+
+The fault was looked for everywhere else before it was found in the cipher,
+and everything else was proved innocent:
+
+| the suspect | the proof that it is innocent |
+|---|---|
+| the words of the MQTT | the same CONNECT, made by the computer, is answered with `CONNACK 20 02 00 00` |
+| the code of the printer | `bblp` and the code of the printer are accepted by the broker |
+| the frame of the record | the frame is right, and the mark of sixteen bytes is there |
+| the pieces of the record | PubSubClient 2.8 writes a packet in **one** write, and the computer works with the pieces broken on purpose |
+| the shape of the structures of TLS | the same version of the library works on the computer, and the sizes of the structures do not change between the two |
+| the room of the records | the room is 8 192 bytes, and the body of the record is 84 bytes |
+
+### Where the fault was
+
+The configuration of Espressif takes the cipher of AES and of GCM from the
+**hardware** of the chip when the build says so
+(`CONFIG_MBEDTLS_HARDWARE_AES` → `MBEDTLS_AES_ALT` and `MBEDTLS_GCM_ALT`). The
+hook of the hardware is `esp_aes_gcm_crypt_and_tag`, and it copies the tail of
+the body through the stream of the hardware (`esp_aes_process_dma_gcm`). The
+body of the record came out of it in the clear.
+
+### The fix
+
+The **cipher of the software** of mbedTLS is used instead of the hook of the
+hardware:
+
+1. `include/mbedtls/esp_config.h` takes the hook of the hardware away:
+
+   ```c
+   #undef MBEDTLS_AES_ALT
+   #undef MBEDTLS_GCM_ALT
+   ```
+
+   The two lines come **after** the inclusion of the configuration of
+   Espressif, which is what turns the hook on.
+
+2. `tools/mbedtls/build.sh` builds `aes.c`, `gcm.c`, `cipher.c` and
+   `cipher_wrap.c` into the archive of the chip.
+
+The **whole** of `cipher.c` has to be built again, and not only the two files of
+the cipher: the `cipher.c` of the framework is written against the hook of the
+hardware, so the hook cannot be dodged without also replacing the file that
+uses it.
+
+And the **table of the ciphers** has to be built again too (`cipher_wrap.c`).
+The GCM of mbedTLS is not a cipher of its own: it is built **on top of** the
+table (it takes the AES of the table and makes the mode of GCM with it), so a
+table of the hardware would make the cipher of the software go through the
+hardware again. The table of the project has a **name of its own**
+(`xtouch_cipher_definitions`), so the table of the framework can stay in the
+program for the parts of the framework that need it (the numbers of the OIDs)
+without the two tables fighting over one name.
+
+### What the table is, and why it is not in the header
+
+The table of the ciphers is a list of the ciphers and of the room of each of
+them. The shape of the room of a cipher is **not** in the header of mbedTLS:
+the header only says that the room exists (`mbedtls_cipher_base_t` is a name
+without a shape there), and the shape is decided by `cipher_wrap.c`, which is
+the file that builds the table.
+
+So the file that uses the table and the file that builds it have to be of the
+same build. The table of the framework and the `cipher.c` of the project were
+two different builds, and the room of one was used with the code of the other:
+the handshake of the printer failed with `-24832` (`CIPHER - Bad input
+parameters`) before it was understood.
+
+The shape of the **other** structures of mbedTLS does not depend on the table:
+`mbedtls_cipher_info_t` and `mbedtls_cipher_context_t` are in the header, and
+the header of the framework is **the same file, byte for byte**, as the header
+of the release of 2.28.7 that the archive of the project is built from. That
+was checked before the change was made:
+
+```sh
+diff test/host/.cache/mbedtls-mbedtls-2.28.7/include/mbedtls/cipher.h \
+     $SDK/include/mbedtls/mbedtls/include/mbedtls/cipher.h
+```
+
+(no output means they are the same)
+
+### Why the shapes do not change
+
+The room of the cipher is pointed at by a **pointer**
+(`mbedtls_cipher_context_t` holds a `void *cipher_ctx`), and the room of GCM is
+not inside the table of the ciphers (`mbedtls_cipher_info_t` of 2.28 has no
+room of GCM of its own). The only thing that changes is the **size** of the
+room of the cipher, which the cipher decides for itself: a little more room is
+asked for in the heap of every connection.
+
+### Why the link does not shout
+
+The archive of the framework defines the same names: `cipher.c.obj` defines
+the whole public API of the ciphers (but not `mbedtls_cipher_self_test`),
+`gcm.c.obj` defines only `mbedtls_gcm_self_test` and `aes.c.obj` only
+`mbedtls_aes_self_test`. The archive of the project is put **in front** of the
+one of the framework (`tools/mbedtls/platformio_mbedtls.py`), so the names are
+taken from the archive of the project and there is no repeated symbol.
+`MBEDTLS_USE_PSA_CRYPTO` is not turned on, so no room of PSA is needed.
+
+### The proof that the cipher is right
+
+The body of the MQTT CONNECT of the device is **60 bytes**, and the test tries
+the cipher of the software with a body of that length
+(`test/native/cipher_test.cpp`). The answer is the published one of NIST (the
+case 17 of GCM, with a key of 256 bits):
+
+```
+the body of the software: 16 checks, 0 failures
+```
+
+The same test reads the configuration of the project and says that the hook of
+the hardware is taken away **after** the configuration of the framework is
+included, and that the archive carries the cipher of the software. A cipher
+that is wrong, or a configuration that asks for the hardware, breaks the test.
+
+### What it cost
+
+The cipher of the software takes a little more room in the heap of every
+connection, and the **memory of the program** was full: the link of the firmware
+did not fit any more (272 bytes too much). The store of the materials of the
+user (64 materials of 80 bytes) was therefore moved from the memory of the
+program to the memory of the chip, where there is room for it. The number of
+materials did not change.
+
 ## The clock of the chip
 
 The certificate of a thing carries the dates between which it is good, and
@@ -309,5 +584,304 @@ the day in its head `Date`. The time is **trusted** when it comes from the
 network of the time or from the head of an answer of a server, and a time
 that is only *plausible* (after the first of January of 2024) is not a time
 that a certificate may be checked against.
+
+## The network of the chip and the pieces of its messages
+
+The printer's reports stopped after a few seconds, the page of the setup came
+half way and then stopped, and the device said nothing about either. The
+fault was not in the TLS, and it was not in the MQTT: it was in the **network
+of the chip**.
+
+### The piece of a kilobyte and a half that lwIP always wants
+
+ESP-IDF's lwIP is built with
+
+```
+components/lwip/port/include/lwipopts.h:744
+#define LWIP_NETIF_TX_SINGLE_PBUF 1
+```
+
+With that flag, `tcp_pbuf_prealloc()` (lwip/src/core/tcp_out.c:225-272) gives
+up the length of the message and asks for a piece of the **full MSS** (1436
+bytes) **whatever the size of the message is**:
+
+```c
+alloc = max_length;                 /* the MSS, 1436 bytes */
+...
+pbuf_alloc(PBUF_TRANSPORT, alloc, PBUF_RAM)   /* -> mem_malloc(1536) */
+```
+
+The 1536 bytes are the 1436 of the message and the hundred bytes of the heads
+of the piece and of the address of the internet.
+
+So **every** message that the chip sends, and **every** copy that the chip
+makes of a message that it receives, wants a piece of 1536 bytes **in one
+piece** of the memory of the chip. A window update of forty bytes wants the
+same 1536 bytes as a full segment.
+
+And the memory of the chip was in bits: the biggest piece fell to **356 bytes**
+at the very moment the data of the broker began to arrive. The network could
+then neither copy the data of the broker out nor answer the browser, and the
+printer went quiet. The heap was not full — there were 45 732 bytes free — it
+was in pieces.
+
+### What is not the reason
+
+Two theories were measured and are **not** the reason. They are written here
+because they are the two that look right and are wrong:
+
+| the theory | the measurement |
+|---|---|
+| the room of the socket of the sender is full | the socket of the printer had sent 952 bytes of a room of 5760 bytes; the room of the socket was empty |
+| the pieces of the network are counted in bytes and the count is wrong | `pcb->snd_queuelen` counts **pieces**, not bytes, and `TCP_SND_QUEUELEN` is 17 pieces. The theory of "forty bytes" was wrong |
+| Nagle gathers the little messages | `getsockopt(TCP_NODELAY)` answers **1** on the socket of the browser: Nagle was off |
+| the memory of the chip is exhausted | the memory of the chip had 45 732 bytes free and the biggest piece of it was 1 268 bytes. The refusal was `errno 11` (`EWOULDBLOCK`) with `SO_ERROR == 0`, and **every** size of the piece failed, down to 32 bytes |
+| the heap is the problem and the room of the page is enough | the room of the page made the biggest piece of the chip fall to 1 396 bytes, and the record of the printer was cut at 1 356 bytes of 1 604 |
+
+### The room of the pieces of the network
+
+The pieces of the network are now taken from a room of their own
+(`src/xtouch/net_room.cpp`, `src/xtouch/net_room.hpp`):
+
+* the room lives in the **slow memory of the clock** of the chip
+  (`rtc_slow_seg`, 7 680 bytes, about 7 560 of them free; the room takes
+  6 400). The radio of the chip and the two connections of TLS cannot break
+  that memory in pieces and cannot take it away;
+* the room is a **free list**, and not a row of boxes: the first attempt used
+  four boxes of 1600 bytes and the device proved it wrong — lwIP asks for
+  pieces of 16, 24 and 96 bytes as well, and a box per size starved the piece
+  of 1536 bytes. Every piece has a head of eight bytes in front of it, and
+  the pieces are joined when they come back;
+* the room serves **only the pieces of 1024 bytes and more**. lwIP's
+  `sys_mbox_new()` and `sys_thread_sem_init()` ask for their room with
+  `mem_malloc()` and give it back with the **system** `free()`, and a piece
+  that the room gave was then given to a memory that does not know it: the
+  device stopped with `assert failed: heap_caps_free heap_caps.c:381 (heap !=
+  NULL && "free() target pointer is outside heap areas")`. The little pieces
+  come from the heap of the chip, and the `free` of the room is strict: a
+  piece that is inside the room and is not the start of a piece of the room
+  is kept and never given to the raw `free()`;
+* when the room of the network is full, the piece of 1024 bytes and more goes
+  to the **room of TLS** (`xtouch_tls_room_take_piece()` and
+  `xtouch_tls_room_give_piece()`), which is already carved out of the chip.
+
+### The room that was carved out of the memory of the chip — and why it was not
+
+A second room of 16 384 bytes was carved out of the memory of the chip
+**after the radio was up**, to give the pieces of the network a place of
+their own. The device associated with the network and then nothing went out:
+
+```
+the chip has 56840 bytes free, 11764 in one piece
+Connected to the WiFi network with IP: 192.168.0.83
+ERROR opening socket
+start_ssl_client: -1
+---- CONNECTION FAIL ----: -2
+```
+
+The radio had the memory it needed to associate and not the memory it needed
+to carry a packet. **No room is carved out of the memory of the chip after the
+radio is up.** The pieces of the network come from the room of TLS (49 152
+bytes, carved out **before** the radio) and from the slow memory of the
+clock.
+
+## The wall of the room of the chip
+
+The room of TLS is **49 152 bytes** (`XTOUCH_TLS_ROOM_SIZE`, with a reserve
+of 51 200). The number is not a taste: it is a measurement.
+
+| the size of the room | what happened |
+|---|---|
+| 86 016 | `esp_wifi_init` answered **257** (`ESP_ERR_NO_MEM`): "STA enable failed!". The device had no network at all |
+| 53 248 | the printer connected and then stopped after three messages. The room is carved out of the **biggest piece** of the chip (112 628 bytes at the start): the leftover was 59 380 bytes with this room and 63 476 with the room of 49 152, and the radio of the chip broke that leftover differently — 20 468 bytes in one piece instead of 42 996. The biggest piece of the chip then fell to 356–3 188 bytes, and the piece of 1536 bytes of the network could not be made |
+| 49 152 | the printer connected and stayed connected: **19 readings a second for 84 seconds**, and the page came whole 8 times out of 8 |
+
+The reserve of 51 200 is the wall: the room never takes so much that less
+than that much of the biggest piece is left.
+
+### The room always serves
+
+There was a switch that said "the room does not serve while the page is being
+prepared". The switch was **written and never read**, and the device said the
+wrong thing while it served all the same:
+
+```
+[XTouch][TLS room] the room is not serving: the pieces go to the chip
+```
+
+The switch is gone. The room always serves, and the numbers say why:
+
+| who | the bytes of the room that are out |
+|---|---|
+| the printer | 25 800 (62 pieces) |
+| the browser of the page | 24 765–24 882 (65 pieces), and it gives them back when it is gone |
+| the two of them together | 50 582 of 49 152 — the peak of the room is 32 599, because the two of them do not have their peak at the same time |
+
+The pieces of the secure side of the page were measured in the memory of the
+chip as well, and the memory of the chip went from 63 476 bytes in one piece
+to 1396: **the room always serves**.
+
+### The room's arithmetic is tried
+
+The room once said that 43 972 bytes of it were out while the pieces that
+were really out were a fraction of that: the room had lost the chain of its
+pieces and the numbers it said were not true. The rules of the room are now
+tried under the pressure of the arithmetic of a key
+(`test/native/tls_room_test.cpp`): twenty thousand rounds of pieces of 68, 32,
+64, 36, 21, 12 and 4 bytes, given back in a mixed order, and after every
+round the number of the room and the sum of the chain of its pieces have to be
+the same.
+
+## The size of the records of TLS
+
+The record of a connection of TLS is made of a buffer of
+`content + 333` bytes (mbedTLS 2.28.7: the head of thirteen bytes, the room
+of the overhead of the cipher of three hundred and twenty bytes, and the
+content itself).
+
+| the room of the record | the buffer |
+|---|---|
+| 8192 | 8525 bytes |
+| 5120 (the inward room now) | 5453 bytes |
+| 2048 (the outward room now) | 2381 bytes |
+| the room of the handshake | 2264 bytes |
+
+A connection of the printer is therefore 5453 + 2381 + 2264 = 10 098 bytes,
+and the little pieces of the arithmetic of the key are about 15 700 more: the
+printer's connection has **25 800 bytes** out of the room.
+
+### The ask of the small pieces, and the two rules of it
+
+The device asks the broker to cut its records in pieces
+(`src/xtouch/tls_frag.cpp`). The ask has **two** rules, and both of them were
+learned the hard way:
+
+1. **the ask cannot be bigger than the smaller of the inward and the outward
+   room.** `mbedtls_ssl_conf_max_frag_len()` refuses silently any ask that is
+   bigger than `MBEDTLS_TLS_EXT_ADV_CONTENT_LEN` (`ssl_internal.h:204`, the
+   smaller of the two). An ask of 4096 with an outward room of 2048 went on
+   the wire **without the extension**, and the broker sent its records of
+   9528 and 9530 bytes, and the room of 5453 bytes refused them with
+   `-28928` (`MBEDTLS_ERR_SSL_BAD_INPUT_DATA`).
+2. **the ask has to be bigger than the biggest message of the handshake of the
+   other side.** The certificate of the broker of the printer is 1608 bytes.
+   An ask of 1024 split that certificate in two records, and mbedTLS 2.28
+   cannot read a handshake that is split over two records: the handshake died
+   with `-28800` (`MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`, "TLS handshake
+   fragmentation not supported").
+
+The ask is therefore **2048 bytes**. It goes on the wire as the **draft**
+extension `0x0001` (mbedTLS 2.28 sends the extension of the draft, and not the
+number `0x0017` of the RFC), and the broker **does not echo it**: the size of
+the records of the broker follows the size of the message of the MQTT.
+
+| the ask | the records of the broker |
+|---|---|
+| none | 9528 and 9530 bytes |
+| 1024 | the handshake dies with -28800 |
+| 2048 | 2048 and 2072 bytes |
+| 4096 | 4096 and 4120 bytes |
+
+The broker sends **one record per MQTT PUBLISH**, and the report of the printer
+is one MQTT message of about 9500 bytes.
+
+### What was proved innocent
+
+The suspicion fell on the library of TLS, on the ask and on the way the core
+of the chip reads. All three were proved innocent on the computer:
+
+* the cache of the library is **byte for byte the release of 2.28.7** (the
+  only file that differs is `bignum.c`, and the difference is the fix of the
+  room of Montgomery). The record layer of 2.28.7 is a backport of the layer
+  of 3.x, and it is the release itself;
+* a computer that is built with the **same configuration** (IN 5120, OUT 2048)
+  and that asks for 2048 receives every message of the broker;
+* a computer that does what the core of the chip does — the probe of
+  `mbedtls_ssl_read(ssl, NULL, 0)` before every reading — receives every
+  message of the broker as well.
+
+The real cause of the printer's silence was the **size of the room of the
+chip** (53 248 instead of 49 152), and the reason why the size of the room
+matters is the piece of 1536 bytes of the network.
+
+## The page of the setup and the printer at the same time
+
+The page of the setup holds the lock of the room of the chip for the whole
+handshake of the browser, and the handshake takes about two seconds, and the
+server flight waits for a piece of the network that cannot be made for up to
+three seconds. The printer was not read during that time, and a printer that
+is not read closes its window: the window of the device went down to 0, 16, 27
+and 281 bytes, the broker stopped sending, and the printer was silent for as
+long as the page was there.
+
+There are **two** locks now (`src/xtouch/client_lock.cpp`):
+
+| the lock | what it keeps | who wants it |
+|---|---|---|
+| the lock of the **room of the chip** | the memory of the chip: two handshakes of TLS at the same time do not fit in it | the connection of the printer, the questions to the internet, the browser of the page |
+| the lock of the **connection to the printer** | the connection itself: two tasks that drive a connection of TLS at the same time break it in ways that nobody can explain | the task of the user interface (which reads the messages of the printer) and the task of the try (which makes the connection) |
+
+The reading of the messages of the printer wants the second lock and **not**
+the first: the printer keeps talking while the page of the setup holds the
+room of the chip.
+
+## The two teardowns of the same connection
+
+The device died with
+
+```
+CORRUPT HEAP: Bad head at 0x3fff38f8. Expected 0xabba1234 got 0x3ffe4364
+```
+
+and the log showed the teardown of the connection **twice**, with the two
+`free` of the library of TLS **after** the two traces of the teardown. Two
+teardowns of the same `mbedtls_ssl_context` free the two buffers of the
+records twice, and the TLSF of the chip says that the piece is not a piece.
+
+The two teardowns were not the same task: the core of the chip calls `stop()`
+of its own when a reading fails, and it does it **inside** the reading. The
+answer is a lock of its own for every connection
+(`src/xtouch/secure_client.h`): a recursive mutex of FreeRTOS around
+`connect()`, `stop()`, `available()` and `write()`. It is recursive because
+the core of the chip calls our `stop()` from inside our `available()`.
+
+## The message of the MQTT and the buffer that holds it
+
+The report of the printer is one MQTT message of about 9500 bytes, and the
+library of the MQTT keeps it in a buffer that grows. The buffer was kept in
+**sixteen bits**, and the sum of the size of the buffer and of half of itself
+went over them: the buffer was then made **smaller** while the message was
+still being written, and the message was written past the end of it. The
+device stopped with `Guru Meditation Error: Core 1 panic'ed (LoadStoreError)`.
+
+The length and the size are kept in the whole numbers of the machine now
+(`src/xtouch/autogrowstream.cpp`), the buffer grows by half until it is 65 535
+bytes, and a message that does not fit in that is **thrown away** instead of
+being read in half.
+
+## The stacks of the tasks
+
+| the task | the stack | why |
+|---|---|---|
+| the page of the setup | 12 288 (static) | the handshake of TLS and the writing of the page: the mark of the stack was 1 500 bytes free after the page |
+| the try of the printer | 8 192 | the old stack of 5 120 overflowed in the middle of the handshake of the printer: the panic was in `mbedtls_sha256_update_ret` |
+| the question of BambuBuddy | 12 288 | the answer of the status is nearly four kilobytes and is parsed in that stack |
+| the test of a section | 8 192 | the question to the instance and its answer |
+| the objects of the plate | 8 192 | the list of the objects and the answer of the instance |
+
+## The certificate of the user is read back
+
+The device has been seen with a certificate of the user in the folder and a
+certificate of the user that **cannot be read**: the folder of the device says
+that the file is there, and the file cannot be opened. The device said "the
+device has a certificate of the user" and went on without checking the
+printer.
+
+The file is read back after it is written, and the answer of the device is the
+answer of the file (`src/xtouch/certificate.cpp`): a file that was written and
+that cannot be read is not a certificate, and a file that cannot be written is
+cut away and written again. The device that has a certificate of the user and
+that cannot read it says so in the log and in the page of the setup.
+
 
 

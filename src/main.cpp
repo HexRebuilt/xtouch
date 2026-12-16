@@ -37,7 +37,10 @@
 #include "xtouch/mirror.h"
 #include "xtouch/heap.h"
 #include "xtouch/panic.h"
+#include "xtouch/tls_room.hpp"
+#include "xtouch/net_room.hpp"
 #include "xtouch/status_publish.h"
+#include "xtouch/command_result.h"
 #include "ui/components/ui_comp_objectskip.h"
 #include "ui/components/ui_comp_provision.h"
 
@@ -143,17 +146,66 @@ static void xtouch_problem_check(void)
   // answer is a printer the device cannot talk to.
   if (xtouch_mqtt_printer_ready())
   {
-    if (xtouch_pubSubClient.connected())
+    // The connection of the printer belongs to one task at a time.
+    //
+    // The library of the MQTT closes the connection when it is asked whether
+    // the connection is there while it is not there yet, and the room of the
+    // connection of TLS is emptied with it. The question is therefore not
+    // asked while the task of the try is in the middle of a handshake: the
+    // device would stop with a panic that says nothing about the reason.
+    //
+    // The question is not asked at all when the connection is busy, and the
+    // answer comes a moment later.
+    bool asked = false;
+    bool talking = false;
+
+    if (xtouch_mqtt_client_try())
+    {
+      asked = true;
+      talking = xtouch_pubSubClient.connected();
+      xtouch_mqtt_client_give();
+    }
+
+    if (asked && talking)
     {
       xtouch_printer_answeredAt = millis();
     }
-    else if (xtouch_printer_answeredAt != 0 &&
+    else if (asked && xtouch_printer_answeredAt != 0 &&
              (int32_t)(millis() - xtouch_printer_answeredAt) > XTOUCH_PRINTER_SILENT_MS)
     {
       ui_provision_problem("THE PRINTER IS QUIET", "SCAN THE CODE IF IT SHOULD ANSWER.");
       return;
     }
   }
+
+  // A command that did not go out is a standing problem.
+  //
+  // The user pressed a button and nothing happened: the device has to say
+  // so, and it has to keep saying it until a command goes out. The words are
+  // left by the task of the instance, and the screen belongs to this task
+  // alone.
+  static char told[XTOUCH_COMMAND_REFUSAL_MAX] = "";
+
+  char refusal[XTOUCH_COMMAND_REFUSAL_MAX];
+
+  if (xtouch_command_result_words(refusal, sizeof(refusal)))
+  {
+    // The words are said once, when they are new: the problem is standing,
+    // and the device says it over and over on the screen. The log says it
+    // once, so the log can be read.
+    if (strcmp(told, refusal) != 0)
+    {
+      snprintf(told, sizeof(told), "%s", refusal);
+
+      ConsoleInfo.printf("[XTouch][Problem] The command was refused: %s\n", refusal);
+    }
+
+    ui_provision_problem("THE COMMAND FAILED", refusal);
+
+    return;
+  }
+
+  told[0] = '\0';
 
   // Nothing is wrong: the words of the problem go away.
   ui_provision_problem_clear();
@@ -169,6 +221,28 @@ void setup()
   // The handler of the stop of the device is in place from the first moment
   // of the program: the link puts it in front of the one of the chip.
   xtouch_panic_install();
+
+  // The room of the small pieces of mbedTLS is in place before anything else.
+  //
+  // The library of TLS asks for its pieces in the middle of a handshake, and
+  // the memory of the chip is in bits by then. The handshake of the page of
+  // the setup died with "BIGNUM - Memory allocation failed" because of it, and
+  // the connection of the printer would die the same way when it comes back.
+  //
+  // The room is in the static memory of the chip: it is never in bits.
+  xtouch_tls_room_install();
+
+  // The room of the pieces of the network is in place before anything else.
+  //
+  // The network of the chip copies every message it sends into a piece of
+  // memory of 1536 bytes, even when the message is a short one, and the
+  // memory of the chip is in bits when the printer is connected. The network
+  // then says that it is not ready, the connection with the printer dies, and
+  // the page of the setup is not written.
+  //
+  // The room lives in the slow memory of the clock of the chip: the radio
+  // cannot break that memory in pieces.
+  xtouch_net_room_start_room();
 
   // The door of the asks that the chip cannot answer is opened here.
   //
@@ -418,17 +492,21 @@ void loop()
 
   xtouch_loop_stage = 0;
 
-  // The portal asked for the screen to be drawn again, so the shadow of the
-  // screen that the portal sends to the browser is filled from the top.
+  // The browser of the portal is watching the screen: the screen is copied
+  // to the browser piece by piece.
   //
-  // The screen is drawn here and not in the task of the portal: the
-  // framework of the screen belongs to this task alone.
-  if (xtouch_mirror_capture_wanted())
+  // The copy is made here and not in the task of the portal: the framework
+  // of the screen belongs to this task alone.
+  //
+  // The screen is copied in bands of six lines, and a band is drawn only
+  // when the room of the pieces is free: the screen of the device is never
+  // held up by a browser that does not read.
+  int band = xtouch_mirror_next_band();
+
+  if (band >= 0)
   {
-    lv_obj_invalidate(lv_scr_act());
-    lv_obj_invalidate(lv_layer_top());
-    lv_refr_now(lv_disp_get_default());
-    xtouch_mirror_capture_done();
+    xtouch_screen_draw_band(band);
+    xtouch_mirror_band_drawn();
   }
 
   // The colours of the slots in the top bar follow the status of the

@@ -40,18 +40,44 @@ static void a_printer_with_a_spool(void)
     unit->temp = 23.0f;
 
     unit->trays[0].exist = true;
+    unit->trays[0].known_fields = XTOUCH_AMS_FIELD_EXISTS;
     unit->trays[0].remain = 80;
     strcpy(unit->trays[0].tray_type, "PLA");
     strcpy(unit->trays[0].tray_color, "0000FFFF");
+    strcpy(unit->trays[0].tray_info_idx, "GFL99");
+    strcpy(unit->trays[0].tray_sub_brands, "PLA Basic");
+    unit->trays[0].nozzle_temp_min = 190;
+    unit->trays[0].nozzle_temp_max = 240;
 
     unit->trays[1].exist = true;
+    unit->trays[1].known_fields = XTOUCH_AMS_FIELD_EXISTS;
     strcpy(unit->trays[1].tray_type, "PETG");
     strcpy(unit->trays[1].tray_color, "00FF00FF");
+    strcpy(unit->trays[1].tray_info_idx, "GFG99");
+    strcpy(unit->trays[1].tray_sub_brands, "PETG HF");
+    unit->trays[1].nozzle_temp_min = 230;
+    unit->trays[1].nozzle_temp_max = 250;
+
+    // The third slot has no spool, but the material it is configured for is
+    // still information the page must show.
+    unit->trays[2].exist = false;
+    unit->trays[2].known_fields = XTOUCH_AMS_FIELD_EXISTS;
+    strcpy(unit->trays[2].tray_type, "PETG");
+    strcpy(unit->trays[2].tray_color, "00FF00");
+    strcpy(unit->trays[2].tray_info_idx, "GFG99");
+    strcpy(unit->trays[2].tray_sub_brands, "PETG HF");
+    unit->trays[2].nozzle_temp_min = 230;
+    unit->trays[2].nozzle_temp_max = 250;
 
     bambuStatus.vt_tray_count = 1;
     bambuStatus.vt_tray[0].exist = true;
+    bambuStatus.vt_tray[0].known_fields = XTOUCH_AMS_FIELD_EXISTS;
     strcpy(bambuStatus.vt_tray[0].tray_type, "ABS");
     strcpy(bambuStatus.vt_tray[0].tray_color, "FF0000FF");
+    strcpy(bambuStatus.vt_tray[0].tray_info_idx, "GFB99");
+    strcpy(bambuStatus.vt_tray[0].tray_sub_brands, "ABS Basic");
+    bambuStatus.vt_tray[0].nozzle_temp_min = 230;
+    bambuStatus.vt_tray[0].nozzle_temp_max = 270;
 }
 
 // The list of the slots of the printer.
@@ -96,6 +122,15 @@ static void test_the_slots(void)
     check(strstr(page, "Blue PLA") != NULL, "the slot says the colour of the filament");
     check(strstr(page, "Green PETG") != NULL, "the slot says the colour of the filament");
     check(strstr(page, "Red ABS") != NULL, "the external spool says the colour of the filament");
+
+    // The exact colour, the brand/profile, the temperature range and the
+    // occupancy are all in the description of the slot.
+    check(strstr(page, "0000FFFF") != NULL, "the slot keeps the exact colour");
+    check(strstr(page, "PLA Basic") != NULL, "the slot says the brand/profile");
+    check(strstr(page, "190-240 C") != NULL, "the slot says the temperature range");
+    check(strstr(page, "OCCUPIED") != NULL, "the slot says that it is occupied");
+    check(strstr(page, "empty | PETG") != NULL,
+          "an empty slot keeps the material it is configured for");
 
     // The page has to fit in the buffer of the device.
     check(written < sizeof(page), "the page of the slots fits in its buffer");

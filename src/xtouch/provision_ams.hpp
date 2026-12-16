@@ -22,6 +22,7 @@
 #include <string.h>
 
 #include "types.h"
+#include "ams_inventory.hpp"
 #include "materials.h"
 #include "materials_catalogue.h"
 
@@ -320,11 +321,34 @@ static void xtouch_ams_colour_name(const char *colour, const char *id,
     }
 }
 
+// Adds one piece of information to the description of a slot.
+static void xtouch_ams_slot_append(char *out, size_t outLen, const char *text)
+{
+    if (out == NULL || outLen == 0 || text == NULL || text[0] == '\0')
+    {
+        return;
+    }
+
+    size_t used = strlen(out);
+    if (used >= outLen - 1)
+    {
+        return;
+    }
+
+    int written = snprintf(out + used, outLen - used, " | %s", text);
+    if (written < 0 || (size_t)written >= outLen - used)
+    {
+        out[outLen - 1] = '\0';
+    }
+}
+
 // What a slot holds, the way the user says it.
 //
 // The name of the colour comes first: it is what the user sees when he
 // looks at the spool, and the square of the colour alone does not tell him
-// which of two white spools is which.
+// which of two white spools is which. The exact colour, the brand/profile,
+// the temperature range and the occupancy follow it, so the page carries
+// every piece of information the status gave for the slot.
 static void xtouch_ams_slot_content(const XTouchAmsTray *tray, char *out, size_t outLen)
 {
     if (out == NULL || outLen == 0)
@@ -334,35 +358,95 @@ static void xtouch_ams_slot_content(const XTouchAmsTray *tray, char *out, size_t
 
     out[0] = '\0';
 
-    if (tray == NULL || !tray->exist)
+    if (tray == NULL)
     {
         snprintf(out, outLen, "empty");
         return;
     }
 
-    char colour[48];
-    xtouch_ams_colour_name(tray->tray_color, tray->tray_info_idx, colour, sizeof(colour));
+    bool occupancyKnown = xtouch_ams_field_known(tray, XTOUCH_AMS_FIELD_EXISTS);
+    bool occupied = occupancyKnown && tray->exist;
+    bool typeInSummary = false;
 
-    if (tray->tray_type[0] != '\0')
+    if (!occupancyKnown)
     {
-        if (colour[0] != '\0')
+        snprintf(out, outLen, "occupancy unknown");
+    }
+    else if (!occupied)
+    {
+        snprintf(out, outLen, "empty");
+    }
+    else
+    {
+        char colour[48];
+        xtouch_ams_colour_name(tray->tray_color, tray->tray_info_idx, colour, sizeof(colour));
+
+        if (tray->tray_type[0] != '\0')
         {
-            snprintf(out, outLen, "%s %s", colour, tray->tray_type);
+            typeInSummary = true;
+            if (colour[0] != '\0')
+            {
+                snprintf(out, outLen, "%s %s", colour, tray->tray_type);
+            }
+            else
+            {
+                snprintf(out, outLen, "%s", tray->tray_type);
+            }
+        }
+        else if (colour[0] != '\0')
+        {
+            snprintf(out, outLen, "%s spool", colour);
         }
         else
         {
-            snprintf(out, outLen, "%s", tray->tray_type);
+            snprintf(out, outLen, "spool");
         }
-        return;
+
+        xtouch_ams_slot_append(out, outLen, "OCCUPIED");
     }
 
-    if (colour[0] != '\0')
+    if (!typeInSummary)
     {
-        snprintf(out, outLen, "%s spool", colour);
-        return;
+        if (tray->tray_type[0] != '\0')
+        {
+            xtouch_ams_slot_append(out, outLen, tray->tray_type);
+        }
+        else
+        {
+            xtouch_ams_slot_append(out, outLen, "TYPE UNKNOWN");
+        }
     }
 
-    snprintf(out, outLen, "spool");
+    if (tray->tray_color[0] != '\0')
+    {
+        xtouch_ams_slot_append(out, outLen, tray->tray_color);
+    }
+    else
+    {
+        xtouch_ams_slot_append(out, outLen, "COLOR UNKNOWN");
+    }
+
+    const char *profile = xtouch_ams_profile_name(tray);
+    if (profile != NULL)
+    {
+        xtouch_ams_slot_append(out, outLen, profile);
+    }
+    else
+    {
+        xtouch_ams_slot_append(out, outLen, "PROFILE UNKNOWN");
+    }
+
+    if (tray->nozzle_temp_min > 0 && tray->nozzle_temp_max > 0)
+    {
+        char temperatures[32];
+        snprintf(temperatures, sizeof(temperatures), "%d-%d C",
+                 tray->nozzle_temp_min, tray->nozzle_temp_max);
+        xtouch_ams_slot_append(out, outLen, temperatures);
+    }
+    else
+    {
+        xtouch_ams_slot_append(out, outLen, "TEMP UNKNOWN");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -442,7 +526,7 @@ static size_t xtouch_ams_page_slots_into(XTouchPortalPage *page)
             xtouch_portal_add_escaped(page, name);
             xtouch_portal_add(page, "</span><span class=\"signal\">");
 
-            char content[64];
+            char content[192];
             xtouch_ams_slot_content(tray, content, sizeof(content));
             xtouch_portal_add_escaped(page, content);
 
@@ -462,7 +546,7 @@ static size_t xtouch_ams_page_slots_into(XTouchPortalPage *page)
         xtouch_portal_add(page, swatch);
         xtouch_portal_add(page, "\"></span><span>The external spool</span><span class=\"signal\">");
 
-        char content[64];
+        char content[192];
         xtouch_ams_slot_content(tray, content, sizeof(content));
         xtouch_portal_add_escaped(page, content);
 
@@ -991,7 +1075,7 @@ static void xtouch_ams_json_level_to(bool (*write)(void *context, const char *da
                 char slotName[48];
                 xtouch_ams_slot_name(u, s, slotName, sizeof(slotName));
 
-                char content[64];
+                char content[192];
                 xtouch_ams_slot_content(tray, content, sizeof(content));
 
                 char swatch[16];
@@ -1005,7 +1089,7 @@ static void xtouch_ams_json_level_to(bool (*write)(void *context, const char *da
         {
             const XTouchAmsTray *tray = xtouch_ams_tray(XTOUCH_AMS_EXTERNAL_UNIT, 0);
 
-            char content[64];
+            char content[192];
             xtouch_ams_slot_content(tray, content, sizeof(content));
 
             char swatch[16];

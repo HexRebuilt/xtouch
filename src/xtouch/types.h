@@ -17,6 +17,9 @@
 #define XTOUCH_AMS_MAX_UNITS 4
 #define XTOUCH_AMS_MAX_TRAYS 4
 
+// Room for the brand/profile name reported for a slot.
+#define XTOUCH_AMS_TRAY_SUB_BRANDS_MAX 28
+
 // Reserved ids of the external spool (the printer calls it the virtual tray).
 // ams_id 255 is the main external spool, 254 the deputy one; both are sent
 // with tray_id 254.
@@ -37,10 +40,17 @@ extern "C"
         bool is_bbl;
         int remain;      // filament remaining, percent
         char tray_type[12];       // "PLA", "PETG", "ABS", ...
-        char tray_color[10];      // "RRGGBBAA"
+        char tray_color[10];      // "RRGGBB" or "RRGGBBAA"
         char tray_info_idx[16];   // Bambu filament id, e.g. "GFL99"
+        char tray_sub_brands[XTOUCH_AMS_TRAY_SUB_BRANDS_MAX]; // brand/profile name
         int nozzle_temp_min;
         int nozzle_temp_max;
+
+        // Which fields the status actually reported, and which family of
+        // status reported them. The values are private to the inventory
+        // helpers.
+        unsigned char known_fields;
+        unsigned char inventory_kind;
     } XTouchAmsTray;
 
     typedef struct XTouchAmsUnitStruct

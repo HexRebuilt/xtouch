@@ -337,7 +337,20 @@ static XtouchSecureClient *xtouch_internet_open(const XTouchInternetAddress &add
 
         char reason[128] = "";
 
-        xtouchInternetClient->lastError(reason, sizeof(reason));
+        if (xtouchInternetClient->nameNotFound())
+        {
+            // The name of the server was not found.
+            //
+            // The core of the chip says nothing about it and keeps the number
+            // of the last failure of the library of TLS. The device said once
+            // that the certificate wanted its data to be aligned, when the
+            // truth was that the name of the server was not found.
+            snprintf(reason, sizeof(reason), "the name of the server was not found");
+        }
+        else
+        {
+            xtouchInternetClient->lastError(reason, sizeof(reason));
+        }
 
         ConsoleError.printf("[XTouch][Net] The connection to %s:%d did not open: %s\n",
                             address.host, (int)address.port, reason);

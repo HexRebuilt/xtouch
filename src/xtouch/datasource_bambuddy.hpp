@@ -27,13 +27,16 @@
 #include "certificate.h"
 #include "client_lock.h"
 #include "clock_of_day.h"
+#include "command_result.h"
 #include "datasource_filter.hpp"
 #include "http.hpp"
+#include "instance_pair.hpp"
 #include "mqtt.h"
 #include "mqtt_state.h"
 #include "printer_id.h"
 #include "print_state.hpp"
 #include "provisioning.h"
+#include "refusal_words.hpp"
 #include "status_publish.h"
 #include "types.h"
 #include "datasource_cloud.hpp"
@@ -595,7 +598,17 @@ static void xtouch_datasource_poll_rest()
         return;
     }
 
-    String url = String(xTouchConfig.xTouchBambuddyUrl);
+    // The address of the instance and its key are taken in one piece: the
+    // settings are written while the device is running, and a reader that
+    // took the two at two different moments could get the address of one
+    // instance and the key of another one.
+    char instanceUrl[XTOUCH_INSTANCE_URL_MAX];
+    char instanceKey[XTOUCH_INSTANCE_KEY_MAX];
+
+    xtouch_instance_pair_get(instanceUrl, sizeof(instanceUrl),
+                             instanceKey, sizeof(instanceKey));
+
+    String url = String(instanceUrl);
     while (url.endsWith("/"))
     {
         url.remove(url.length() - 1);
@@ -615,7 +628,7 @@ static void xtouch_datasource_poll_rest()
         return;
     }
 
-    bool asked = xtouch_http_bambuddy_get(url.c_str(), xTouchConfig.xTouchBambuddyApiKey, body, status);
+    bool asked = xtouch_http_bambuddy_get(url.c_str(), instanceKey, body, status);
     bool read = asked && xtouch_datasource_apply_status(body);
 
     xtouch_client_lock_give();
@@ -648,6 +661,36 @@ static void xtouch_datasource_poll_rest()
     }
 }
 
+// The words of a refusal of the instance.
+//
+// The number of the refusal is turned into words, because a number is
+// nothing that a user can do anything about. The words say what the instance
+// refused and why, and the name of the command says which command it was.
+//
+// Returns the words.
+static const char *xtouch_datasource_refusal_words(int status, const char *name)
+{
+    static char words[XTOUCH_COMMAND_REFUSAL_MAX];
+
+    xtouch_refusal_words(words, sizeof(words), status, name);
+
+    return words;
+}
+
+// Tells the screen that a command did not go out.
+//
+// The words are left for the task of the user: the screen belongs to that
+// task alone, and this task is the task of the instance.
+static void xtouch_datasource_tell_command_refused(const char *words)
+{
+    if (words == NULL || words[0] == '\0')
+    {
+        return;
+    }
+
+    xtouch_command_result_refused(words);
+}
+
 // Asks the API of BambuBuddy to do what the command of the device says.
 //
 // The command of the device is in the language of the printer: the map turns
@@ -664,10 +707,13 @@ static void xtouch_datasource_command_now(const XTouchDatasourceCommand *command
     }
 
     bool wentOut = false;
+    const char *reason = "";
+    char refusal[XTOUCH_COMMAND_REFUSAL_MAX] = "";
 
     if (!xtouch_datasource_resolve_printer_id())
     {
         ConsoleError.println(F("[XTouch][Source] The printer of BambuBuddy is not known"));
+        reason = "THE PRINTER OF THE INSTANCE IS NOT KNOWN.";
     }
     else
     {
@@ -676,10 +722,21 @@ static void xtouch_datasource_command_now(const XTouchDatasourceCommand *command
         if (!xtouch_bambuddy_command_map(command->request, xtouch_datasource_printerId, &mapped))
         {
             ConsoleError.println(F("[XTouch][Source] The API of BambuBuddy does not know this command"));
+            reason = "THE API OF THE INSTANCE DOES NOT KNOW THIS COMMAND.";
         }
         else
         {
-            String url = String(xTouchConfig.xTouchBambuddyUrl);
+            // The address of the instance and its key are taken in one piece:
+            // the settings are written while the device is running, and a
+            // reader that took the two at two different moments could get the
+            // address of one instance and the key of another one.
+            char instanceUrl[XTOUCH_INSTANCE_URL_MAX];
+            char instanceKey[XTOUCH_INSTANCE_KEY_MAX];
+
+            xtouch_instance_pair_get(instanceUrl, sizeof(instanceUrl),
+                                     instanceKey, sizeof(instanceKey));
+
+            String url = String(instanceUrl);
 
             while (url.endsWith("/"))
             {
@@ -691,17 +748,28 @@ static void xtouch_datasource_command_now(const XTouchDatasourceCommand *command
             String &body = xtouch_internet_body();
             int status = 0;
 
-            wentOut = xtouch_http_bambuddy_post(url.c_str(), xTouchConfig.xTouchBambuddyApiKey,
+            wentOut = xtouch_http_bambuddy_post(url.c_str(), instanceKey,
                                                 mapped.hasBody ? mapped.body : "", body, status);
 
             if (wentOut)
             {
                 ConsoleInfo.printf("[XTouch][Source] The command went out: %s\n", mapped.path);
+
+                // A command went out: the device can do the thing the user
+                // asked for, and the words of the last refusal are not true
+                // any more.
+                xtouch_command_result_forget();
             }
             else
             {
                 ConsoleError.printf("[XTouch][Source] The command did not go out: %s (%d)\n",
                                     mapped.path, status);
+
+                // The words name the command that was refused: a refusal that
+                // does not name the command is a refusal the user cannot do
+                // anything about.
+                snprintf(refusal, sizeof(refusal), "%s",
+                         xtouch_datasource_refusal_words(status, mapped.name));
             }
         }
     }
@@ -709,6 +777,23 @@ static void xtouch_datasource_command_now(const XTouchDatasourceCommand *command
     if (command->done != NULL)
     {
         command->done(wentOut);
+    }
+
+    if (!wentOut)
+    {
+        if (refusal[0] != '\0')
+        {
+            // The user has to know that the command did not go out: a button
+            // that changes when nothing happened is a lie.
+            //
+            // The message is left for the task of the user, and the screen is
+            // drawn by that task alone.
+            xtouch_datasource_tell_command_refused(refusal);
+        }
+        else if (reason[0] != '\0')
+        {
+            xtouch_datasource_tell_command_refused(reason);
+        }
     }
 }
 
@@ -768,7 +853,15 @@ static void xtouch_datasource_rest_task(void *parameter)
 // The stack comes out of the memory of the chip: there is no room for it in
 // the memory that is always there. The task is made once, when the device
 // starts, and it lives as long as the device lives.
-#define XTOUCH_DATASOURCE_REST_STACK 8192
+//
+// Twelve kilobytes. The question of the status makes the handshake of TLS,
+// and the handshake of TLS is the deepest thing this task does: the core of
+// the chip holds five hundred and twelve bytes of its own on the stack while
+// it is handshaking, and the reading of the certificate of the instance adds
+// its own room on top of it. Eight kilobytes were not enough: the watchman
+// of the stack of the chip said so, and the device stopped with a panic that
+// named the task but not the reason.
+#define XTOUCH_DATASOURCE_REST_STACK 12288
 
 // Starts the task that asks BambuBuddy for the status.
 static void xtouch_datasource_rest_start()
@@ -886,6 +979,11 @@ static bool xtouch_datasource_connect_locked(void)
         // the pieces when the device asks. See tls_frag.h for the story of
         // the ask.
         xtouch_datasource_secure->setSmallPieces(true);
+
+        // The connection is named in the log of the device: when a record of
+        // TLS is refused, the log says that it was the connection with the
+        // bridge of BambuBuddy.
+        xtouch_datasource_secure->setRoomName("the bridge of BambuBuddy");
 
         // The bridge of BambuBuddy is a printer of the user: it is the
         // printer that the instance of BambuBuddy fronts, and it proves who

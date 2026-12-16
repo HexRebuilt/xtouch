@@ -121,7 +121,15 @@ The choice between USB and the JST 1.25 4-pin connector depends on your preferen
 - **Every section of the page can be tried**: a button in each section asks the device to check the settings that are in the page, and the answer comes under the button. A thing that refused the certificate, a thing that is not there at all, and a device that did not have the memory for the question are told apart. An empty field of a secret means the secret that the device knows, the numbers of the answers are said by their name, and the browser is never sent away while a test runs.
 - **The page shows the device that is running**: the source of the status, the address of Bambuddy and the fields of the printer are shown as the device has them now, and not as an old file says. The save writes the memory of the device and the file together, so the page cannot lie about what the device is doing. A question — asking for the list of the spools, for instance — writes nothing at all.
 - **The device says what is wrong**: when something is not right, the screen of the setup says so in red — the device stopped itself, there is no broker, there is no Bambuddy, there is no printer, the printer is quiet — and the mark of the code in the top bar takes the user to the page where it can be put right.
+- **A command that did not go out is said on the screen**: when the instance of Bambuddy refuses a command — or does not know it, or does not answer — the screen says which command it was and why it did not go out, and it keeps saying it until a command goes out. A button that changes when nothing happened is a lie, and the device does not tell it.
+- **The light of the chamber is honest in every source**: the bulb shows the state the **printer** reported, not the state the button would like. When the status comes from the API of Bambuddy, the light of the printer is not switched by the press of the finger: the command goes out, the printer does what it is asked, and the bulb follows the report of the printer.
+- **The address of Bambuddy and its key go together**: the two are read as one piece, so a reader can never get the address of one instance and the key of another one.
+- **The printer of the device is the printer the serial names**: the list of the printers of the account of Bambuddy is read through a filter that keeps the number and the serial of every printer and nothing else — the answer of the instance carries every field of every printer, and the room of the chip does not hold that. A serial that the account does not hold finds nothing: the device does not quietly watch another printer.
+- **A change of the place of the status starts the device again**: the source of the status and the address of the instance want a connection of their own, and a connection that is made while the device is running asks for its room from a memory that is in pieces. The device therefore starts itself again when the place of the status changes, and the page says what it is doing. Everything else is taken by the device that is running, without a restart.
 - **The page of the setup is a page of the device, not a page of a server**: it is served by the device itself, over HTTPS, with a certificate the device made for itself. Nothing is sent to any cloud account unless an account is filled in.
+- **The printer keeps talking while the page is open**: the lock of the room of the chip and the lock of the connection to the printer are two locks, and the printer is read while the page of the setup holds the room of the chip for the handshake of the browser. A printer that is not read closes its window, and a page that is on its way then finds no room for its own messages.
+- **The page comes whole**: the page of the setup is written to the browser in pieces of one segment each, and it is never cut in the middle: eight fetches out of eight brought the whole page of 27 166 bytes, with the printer connected and without a crash.
+- **The device says the truth about the certificate of the user**: the file of the certificate is read back after it is written, and a certificate that cannot be read is not a certificate. The device says so in the log and in the page of the setup instead of going on without it silently.
 - **No SD card**: Everything the screen needs lives in its own memory. The passwords of the screen live in the NVS of the chip, not in the files of the screen.
 - **Switch Between Printers**: With a single xtouch screen, you can seamlessly switch between different printers. The access code for linked printers is saved for future use, making it convenient to switch printer connections.
 - **Customizable Settings**: Access a wide range of LCD and printer-related settings.
@@ -440,6 +448,36 @@ is not printing.
 built with and never changes them, while the log of the device says that the
 source answered. The status arrives; the screen is not told.
 
+## The commands that did not go out
+
+The commands of the screen are always written in the language of the printer,
+and they always go to the printer's own MQTT. When the **status** comes from
+the API of Bambuddy, the commands are translated into the addresses of that
+API — the loading of a filament, the taking out of a filament, the speed of
+the print, the light of the chamber, the holding and the going on of the
+print, and the objects of the plate that are to be skipped.
+
+A command that the API does not know, or that the API refuses, is **said on
+the screen**:
+
+```
+THE COMMAND FAILED: the light of the chamber: THE INSTANCE DOES NOT ACCEPT THE KEY.
+```
+
+The words name the command, because a refusal that does not name the command
+is a refusal the user cannot do anything about. The screen keeps saying it
+until a command goes out.
+
+The filament of a slot is written with the address that the API knows:
+
+```
+/api/v1/printers/1/slots/0/2/configure?tray_info_idx=GFL99&tray_type=PLA
+```
+
+The spool **outside** the printer is not a slot of an AMS, and the API has no
+place for it: the command is refused, and the user is told that it is
+refused.
+
 ## The memory of the screen
 
 The screen of the device and the memory of the chip share the same DRAM. The
@@ -467,8 +505,18 @@ Two more rules keep the device alive:
 
 The two connections of TLS (the printer and the browser of the page) are the
 other big piece of memory. The library of TLS of the core is built again with
-a smaller content length, so a connection asks for 8 525 bytes per buffer
-instead of 16 717. The plan is in [docs/TLS-MEMORY.md](docs/TLS-MEMORY.md).
+a smaller content length, so a connection asks for 5 453 bytes per buffer of
+the inward room and 2 381 bytes per buffer of the outward room instead of
+16 717. The plan is in [docs/TLS-MEMORY.md](docs/TLS-MEMORY.md).
+
+The network of the chip takes its pieces out of the same memory, and it asks
+for a piece of **1536 bytes** for every message it sends, whatever the size
+of the message is. The pieces of the network therefore have a room of their
+own, in the slow memory of the clock of the chip, and the room of TLS is
+49 152 bytes — a room that is carved out of the **biggest piece** of the chip
+**before** the radio is asked for the network, because the radio is what
+breaks the memory of the chip in pieces. The whole story, with the
+measurements, is in [docs/TLS-MEMORY.md](docs/TLS-MEMORY.md).
 
 ## Troubleshooting
 

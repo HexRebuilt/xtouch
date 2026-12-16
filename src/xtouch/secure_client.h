@@ -26,9 +26,20 @@
 #include <mbedtls/x509.h>
 #include <string.h>
 
+#if defined(ARDUINO)
+#include <lwip/sockets.h>
+#endif
+
+#if defined(ARDUINO)
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#endif
+
 #include "debug.h"
 #include "clock_of_day.h"
 #include "tls_frag.h"
+#include "tls_read_trace.h"
+#include "tls_room.hpp"
 
 // The trace of the connections of TLS.
 //
@@ -81,6 +92,24 @@ class XtouchSecureClient : public WiFiClientSecure
 public:
     using WiFiClientSecure::connect;
 
+    // Makes the lock of the room of the connection.
+    //
+    // The room of a connection of TLS is one piece of memory that the core
+    // of the chip empties when the connection is closed. Two tasks that close
+    // the same connection at the same time empty it twice: the second close
+    // gives back the pieces that the first close gave back, and the memory of
+    // the chip is broken in a way that nothing can explain afterwards.
+    //
+    // The lock is made here, before the scheduler of the system starts: the
+    // memory of the chip is in one piece there, and the lock itself wants a
+    // piece of it.
+    XtouchSecureClient()
+    {
+#if defined(ARDUINO)
+        xtouchMutex = xSemaphoreCreateRecursiveMutex();
+#endif
+    }
+
     // The name that the certificate of the thing must have.
     //
     // The name is a first try: the name of the certificate of the thing is
@@ -102,7 +131,7 @@ public:
     // Asks the other side to cut the pieces of the records in smaller ones.
     //
     // The report of a printer is one piece of about nine kilobytes, and the
-    // room of the chip for one piece of TLS is eight: the ask is the way
+    // room of the chip for one piece of TLS is five: the ask is the way
     // out, and only the connection of the printer asks for it. See
     // tls_frag.h for the story of the ask.
     void setSmallPieces(bool on)
@@ -116,6 +145,32 @@ public:
             XTOUCH_TLS_TRACE("the room %p asks for the small pieces: %d",
                               (void *)&sslclient->ssl_conf, (int)on);
         }
+    }
+
+    // The name of the connection in the log of the device.
+    //
+    // The device has two secure connections that are worth naming: the one
+    // with the printer and the one with the instance of BambuBuddy. When a
+    // record of TLS is refused, the log says which connection it was.
+    void setRoomName(const char *name)
+    {
+        xtouchRoomName = name;
+
+        if (sslclient != NULL)
+        {
+            xtouch_tls_name_the_room(&sslclient->ssl_ctx, name);
+        }
+    }
+
+    int connect(IPAddress ip, uint16_t port) override
+    {
+        takeTheLock();
+
+        int answer = WiFiClientSecure::connect(ip, port);
+
+        giveTheLock();
+
+        return answer;
     }
 
     // Makes the connection.
@@ -137,10 +192,41 @@ public:
     // connection that counts.
     int connect(const char *host, uint16_t port) override
     {
+        // The room of the connection belongs to one task at a time.
+        //
+        // The core of the chip empties the room of the connection when the
+        // connection is closed, and two tasks that close the same connection
+        // at the same time empty it twice: the pieces that the first close
+        // gave back are given back a second time, and the memory of the chip
+        // is broken in a way that nothing can explain afterwards.
+        takeTheLock();
+
+        int answer = connectLocked(host, port);
+
+        giveTheLock();
+
+        return answer;
+    }
+
+    // Makes the connection with the room of the connection held.
+    int connectLocked(const char *host, uint16_t port)
+    {
         xtouchRefused = false;
         xtouchRoomOk = false;
+        xtouchNameNotFound = false;
 
         XTOUCH_TLS_TRACE("the connection to %s:%d is asked for", host, (int)port);
+
+        // The room of the connection is made ready again before the question.
+        //
+        // The core of the chip empties the room of a connection whose reading
+        // failed, and it does not make it again: the question would then walk
+        // an empty room, and the device stops with a panic that says nothing
+        // about the reason. The room is therefore made ready here, every
+        // time, and the socket of the old question is closed with it.
+        xtouchStopReason = "the room of the connection is made ready again";
+        stop();
+        xtouchStopReason = "the room of the connection is emptied";
 
 #ifdef XTOUCH_DEBUG_TLS
         if (sslclient != NULL)
@@ -166,6 +252,16 @@ public:
             learnName(host, port);
         }
 
+#if defined(XTOUCH_DEBUG_NET)
+        if (sslclient != NULL)
+        {
+            Serial.printf("[XTouch][Net] the times of the connection: the handshake %lu, the socket %lu, the ask %d\n",
+                          (unsigned long)sslclient->handshake_timeout,
+                          (unsigned long)sslclient->socket_timeout,
+                          (int)_timeout);
+        }
+#endif
+
         // The name that the certificate of the thing must have.
         //
         // The name that was learned the last time is the best one: the thing
@@ -173,29 +269,27 @@ public:
         // (the serial of the printer) is the second best.
         const char *name = xtouchLearnedName[0] != '\0' ? xtouchLearnedName : xtouchVerifyName;
 
-        if (name[0] != '\0')
+        if (name[0] == '\0')
         {
-            if (connectNamed(host, port, name))
-            {
-                xtouchRoomOk = true;
-                listenToTheRoom();
-                sayTheRoom(host, port);
-
-                return 1;
-            }
+            // The thing is a place of the internet: the name of the server is
+            // the name that its certificate carries.
+            //
+            // The name of the server is found here, and not by the core of
+            // the chip: the core says nothing when the name is not found, and
+            // the number of the last failure of the library of TLS is still
+            // in the connection. The device would tell the user that the
+            // certificate wanted its data to be aligned, when the truth is
+            // that the name of the server was not found.
+            name = host;
         }
-        else
-        {
-            // The connection is made the way the core of the chip does it:
-            // the certificate is asked for the name of the address.
-            if (WiFiClientSecure::connect(host, port))
-            {
-                xtouchRoomOk = true;
-                listenToTheRoom();
-                sayTheRoom(host, port);
 
-                return 1;
-            }
+        if (connectNamed(host, port, name))
+        {
+            xtouchRoomOk = true;
+            listenToTheRoom();
+            sayTheRoom(host, port);
+
+            return 1;
         }
 
         // Only a certificate that could not be trusted is worth another
@@ -267,6 +361,17 @@ public:
         return xtouchRefused;
     }
 
+    // True when the name of the server was not found.
+    //
+    // The core of the chip does not say so: it returns without a word, and
+    // the number of the last failure of the library of TLS is still in the
+    // connection. The caller asks this question here instead of reading a
+    // number that is about something else.
+    bool nameNotFound() const
+    {
+        return xtouchNameNotFound;
+    }
+
     // The number of bytes that are ready to be read.
     //
     // The trace says when the room of the connection is not ready: a room
@@ -281,6 +386,37 @@ public:
     // here, and the write below refuses to go into it.
     int available() override
     {
+        takeTheLock();
+
+        int ready = availableLocked();
+
+        giveTheLock();
+
+        return ready;
+    }
+
+    // The number of bytes that are ready to be read, with the room of the
+    // connection held.
+    int availableLocked()
+    {
+        // Nothing is read from a room that is not ready.
+        //
+        // The room of the connection is empty until the handshake is over,
+        // and the core of the chip empties the room of a connection whose
+        // reading fails. A room that is read while it is empty is a room that
+        // the core empties under the handshake of the task of the try, and
+        // the device stops with a panic that says nothing about the reason
+        // (the room of the connection is emptied and the handshake walks an
+        // empty room as if it were full).
+        //
+        // The question "is there something to read" is therefore not asked of
+        // the core of the chip when the room is not ready: the answer is
+        // "nothing", and the room is left alone.
+        if (!roomIsReadyForReading())
+        {
+            return 0;
+        }
+
 #ifdef XTOUCH_DEBUG_TLS
         if (sslclient != NULL && _connected &&
             (sslclient->ssl_ctx.conf == NULL || sslclient->ssl_ctx.f_recv == NULL ||
@@ -294,12 +430,23 @@ public:
 #endif
         int ready = WiFiClientSecure::available();
 
+        xtouchStopReason = "the room of the connection is emptied";
+
         if (ready < 0)
         {
             // The room is broken: the core of the chip has emptied it.
             xtouchRoomOk = false;
 
             XTOUCH_TLS_TRACE("the room of the connection is broken: %d", ready);
+
+#ifdef XTOUCH_TLS_ROOM_TRACE
+            {
+                char what[96];
+                snprintf(what, sizeof(what), "the room of the connection is broken: %d", ready);
+
+                xtouch_tls_room_say(what);
+            }
+#endif
         }
 
         return ready;
@@ -316,6 +463,18 @@ public:
     // is told that nothing went out, and it makes the connection again.
     size_t write(const uint8_t *buffer, size_t size) override
     {
+        takeTheLock();
+
+        size_t written = writeLocked(buffer, size);
+
+        giveTheLock();
+
+        return written;
+    }
+
+    // Writes to the connection with the room of the connection held.
+    size_t writeLocked(const uint8_t *buffer, size_t size)
+    {
         if (!roomIsReady())
         {
             XTOUCH_TLS_TRACE("the write of %d bytes is refused: the room is not ready", (int)size);
@@ -323,7 +482,23 @@ public:
             return 0;
         }
 
+#ifdef XTOUCH_TLS_ROOM_TRACE
+        uint32_t start = millis();
+#endif
+
         size_t written = WiFiClientSecure::write(buffer, size);
+
+#ifdef XTOUCH_TLS_ROOM_TRACE
+        {
+            char what[96];
+            snprintf(what, sizeof(what), "the writing of %u bytes took %u ms and wrote %u",
+                     (unsigned)size, (unsigned)(millis() - start), (unsigned)written);
+
+            xtouch_tls_room_say(what);
+        }
+#endif
+
+        xtouchStopReason = "the room of the connection is emptied";
 
         if (written == 0 && size > 0)
         {
@@ -338,10 +513,39 @@ public:
 
     void stop() override
     {
+        // The room of the connection belongs to one task at a time.
+        //
+        // The core of the chip empties the room of the connection when the
+        // connection is closed, and two tasks that close the same connection
+        // at the same time empty it twice: the pieces that the first close
+        // gave back are given back a second time, and the memory of the chip
+        // is broken in a way that nothing can explain afterwards.
+        takeTheLock();
+
+        stopLocked();
+
+        giveTheLock();
+    }
+
+    // Closes the connection with the room of the connection held.
+    void stopLocked()
+    {
         // Before the room is emptied: the reason of the failure is read
         // here. The room of the connection is empty after this, and the
         // reason is gone with it.
         rememberWhy();
+
+#ifdef XTOUCH_TLS_ROOM_TRACE
+        // Why the room is emptied.
+        //
+        // The core of the chip empties the room of the connection in three
+        // places: when the connection is closed on purpose, when the reading
+        // of the room fails, and when the writing of the room fails. The
+        // word says which one it was, because the difference between them is
+        // the difference between a printer that is not there and a printer
+        // that is there and cannot be heard of.
+        xtouch_tls_room_say(xtouchStopReason);
+#endif
 
         // The room is not ready any more: nothing may be written into it
         // until the next connection.
@@ -358,7 +562,19 @@ public:
         }
 #endif
 
+#ifdef XTOUCH_TLS_ROOM_TRACE
+        xtouch_tls_room_say("before the room of the connection is emptied");
+#endif
+
         WiFiClientSecure::stop();
+
+#ifdef XTOUCH_TLS_ROOM_TRACE
+        // The memory of the chip is said out loud on both sides of the close:
+        // the room of the connection is about twenty kilobytes, and the memory
+        // of the chip has to give them back in one piece for the next
+        // connection to be made.
+        xtouch_tls_room_say("the room of the connection is emptied");
+#endif
 
         if (sslclient == NULL)
         {
@@ -379,6 +595,33 @@ public:
     }
 
 private:
+    // Takes the room of the connection.
+    //
+    // The lock is a lock that the same task may take again: the core of the
+    // chip asks the connection whether there is something to read, and closes
+    // the connection itself when the answer is bad. The close asks for the
+    // lock that the reading is holding.
+    void takeTheLock()
+    {
+#if defined(ARDUINO)
+        if (xtouchMutex != NULL)
+        {
+            xSemaphoreTakeRecursive(xtouchMutex, portMAX_DELAY);
+        }
+#endif
+    }
+
+    // Gives the room of the connection back.
+    void giveTheLock()
+    {
+#if defined(ARDUINO)
+        if (xtouchMutex != NULL)
+        {
+            xSemaphoreGiveRecursive(xtouchMutex);
+        }
+#endif
+    }
+
     // How long the question for the name of the certificate waits.
     //
     // The name is a word and not a proof: a thing that does not answer must
@@ -411,8 +654,88 @@ private:
         return true;
     }
 
-    // The ears of the room of the connection.
+    // True when the room of the connection can be read.
     //
+    // The room is read only when the handshake is over and the room is whole:
+    // a room that is empty is emptied again by the core of the chip when the
+    // reading fails, and the handshake of the other task walks the empty room
+    // as if it were full.
+    bool roomIsReadyForReading() const
+    {
+        if (!xtouchRoomOk || sslclient == NULL)
+        {
+            return false;
+        }
+
+        if (sslclient->ssl_ctx.state != MBEDTLS_SSL_HANDSHAKE_OVER)
+        {
+            return false;
+        }
+
+        if (sslclient->ssl_ctx.conf == NULL || sslclient->ssl_ctx.f_recv == NULL)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    // Asks the network not to gather the pieces of a message.
+    //
+    // The network of the chip gathers the pieces when it sends them: it asks
+    // the memory of the chip for a piece of the size of a whole piece of the
+    // network (1436 bytes), even when the message is a short one. The memory
+    // of the chip is in small pieces when the printer is connected - the
+    // radio and the second connection have taken the big pieces - and a piece
+    // of 1436 bytes does not fit in it.
+    //
+    // The network then says that it is not ready, the library of TLS keeps
+    // the record of the message, and the core of the chip asks again and
+    // again until the time of the socket runs out: the connection with the
+    // printer dies, and the device is left with a printer that is not there.
+    //
+    // The network is asked not to gather the pieces: it then asks the memory
+    // of the chip for a piece of the size of what is sent, and a piece of
+    // sixty-five bytes fits in the memory of the chip.
+    void askTheNetworkNotToGather()
+    {
+#if defined(ARDUINO)
+        if (sslclient == NULL || sslclient->socket < 0)
+        {
+            return;
+        }
+
+        int one = 1;
+
+        int answer = setsockopt(sslclient->socket, IPPROTO_TCP, TCP_NODELAY,
+                                (const void *)&one, sizeof(one));
+
+#ifdef XTOUCH_TLS_ROOM_TRACE
+        {
+            // The answer of the network is asked for again: the question has
+            // to be heard of by the piece of the network that sends, and not
+            // only by the one that keeps the socket.
+            int back = -1;
+            socklen_t backLength = sizeof(back);
+
+            int read = getsockopt(sslclient->socket, IPPROTO_TCP, TCP_NODELAY,
+                                  (void *)&back, &backLength);
+
+            char what[128];
+            snprintf(what, sizeof(what),
+                     "the network of the socket %d is asked not to gather the pieces: %d, "
+                     "the answer is %d (the question was %d/%d)",
+                     (int)sslclient->socket, answer, back,
+                     (int)IPPROTO_TCP, (int)TCP_NODELAY);
+
+            xtouch_tls_room_say(what);
+            (void)read;
+        }
+#endif
+#endif
+    }
+
+    // The ears of the room of the connection.    //
     // The library of the secure side says that a record is not good and not
     // which part of it is not good: the only thing it says more is the
     // trace of its own messages. The trace is asked for here, after the
@@ -527,10 +850,45 @@ private:
 
         if (!WiFi.hostByName(host, address))
         {
+            // The name of the server was not found.
+            //
+            // The core of the chip says nothing about it: it returns without
+            // a number, and the number of the last failure of the library of
+            // TLS is still in the connection. The device would tell the user
+            // that the certificate wanted its data to be aligned, when the
+            // truth is that the name of the server was not found.
+            xtouchNameNotFound = true;
+
             return 0;
         }
 
-        return connect(address, port, name, _CA_cert, _cert, _private_key);
+        int answer = connect(address, port, name, _CA_cert, _cert, _private_key);
+
+        if (answer)
+        {
+            // The network is asked not to gather the pieces of a message.
+            //
+            // The network of the chip gathers the pieces when it sends them:
+            // it asks the memory of the chip for a piece of the size of a
+            // whole piece of the network (1436 bytes), even when the message
+            // is a short one. The memory of the chip is in small pieces when
+            // the printer is connected - the radio and the second connection
+            // have taken the big pieces - and a piece of 1436 bytes does not
+            // fit in it.
+            //
+            // The network then says that it is not ready, the library of TLS
+            // keeps the record of the message, and the core of the chip asks
+            // again and again until the time of the socket runs out: the
+            // connection with the printer dies, and the device is left with a
+            // printer that is not there.
+            //
+            // The network is asked not to gather the pieces: it then asks the
+            // memory of the chip for a piece of the size of what is sent, and
+            // a piece of sixty-five bytes fits in the memory of the chip.
+            askTheNetworkNotToGather();
+        }
+
+        return answer;
     }
 
     // Asks the thing what it is called.
@@ -610,6 +968,16 @@ private:
         {
             setCACert(ca);
         }
+
+#if defined(XTOUCH_DEBUG_NET)
+        if (sslclient != NULL)
+        {
+            Serial.printf("[XTouch][Net] the times after the question for the name: the handshake %lu, the socket %lu, the ask %d\n",
+                          (unsigned long)sslclient->handshake_timeout,
+                          (unsigned long)sslclient->socket_timeout,
+                          (int)_timeout);
+        }
+#endif
 
         XTOUCH_TLS_TRACE("the name of %s:%d is \"%s\"", host, (int)port, xtouchLearnedName);
 
@@ -729,8 +1097,37 @@ private:
     // records in smaller ones.
     bool xtouchSmallPieces = false;
 
+    // True when the name of the server was not found.
+    //
+    // The core of the chip asks the name of the server and, when the answer
+    // of the network does not come, it returns without saying why: the
+    // number of the last failure of the library of TLS is still in the
+    // connection, and the device says that old number. The device once told
+    // the user that the certificate of the server wanted its data to be
+    // aligned, when the truth was that the name of the server was not found.
+    bool xtouchNameNotFound = false;
+
     // True when the room of the connection can be written into.
     bool xtouchRoomOk = false;
+
+    // The name of the connection in the log of the device.
+    const char *xtouchRoomName = NULL;
+
+    // Why the room of the connection is emptied.
+    //
+    // The core of the chip empties the room in three places, and the word
+    // says which one it was. It is only used by the trace of the build that
+    // looks.
+    const char *xtouchStopReason = "the room of the connection is emptied";
+
+#if defined(ARDUINO)
+    // The lock of the room of the connection.
+    //
+    // It is a lock of one task that may be taken again by the task that has
+    // it. It is made when the connection is made, before the scheduler of the
+    // system starts.
+    SemaphoreHandle_t xtouchMutex = NULL;
+#endif
 };
 
 extern XtouchSecureClient xtouch_wiFiClientSecure;

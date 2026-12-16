@@ -119,12 +119,40 @@ extern "C" int xtouch_tls_put_small_pieces(void *room)
         return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
     }
 
-    // The pieces of four kilobytes fit in the room of eight kilobytes of the
-    // chip, with the room of the answer of the MQTT in it.
+    // The pieces of two kilobytes.
+    //
+    // The ask is the size of the records that the other side is allowed to
+    // send. The other side has to honour it, or the records come in pieces
+    // that are too big for the room of the connection. The broker of the
+    // printer does honour it: with the ask of two kilobytes it cuts its
+    // reports of nine kilobytes into pieces of 2 072 bytes, and without the
+    // ask it sends them whole (9 528 bytes), which do not fit in the room.
+    //
+    // The ask has to answer to two rules, and both of them were measured on
+    // the chip and on the broker:
+    //
+    // 1. The ask cannot be bigger than the smaller of the inward and the
+    //    outward length of the room (ssl_internal.h, the definition of
+    //    MBEDTLS_TLS_EXT_ADV_CONTENT_LEN). The library refuses a bigger ask,
+    //    and it refuses it in silence: the ask is not on the wire, the
+    //    broker sends its records whole, and the room refuses them with
+    //    -28 928. The outward length is 2 048 bytes here, so the ask of two
+    //    kilobytes is the biggest that can be asked for.
+    //
+    // 2. The ask has to be BIGGER than the biggest message of the handshake
+    //    of the other side. This is not a matter of taste: the library of the
+    //    chip cannot read a message of the handshake that is split over two
+    //    records ("TLS handshake fragmentation not supported", the error
+    //    -28 800), and the other side splits the message when it is bigger
+    //    than the ask. The certificate of the broker of the printer is 1 608
+    //    bytes of the handshake, so an ask of a kilobyte splits it in two
+    //    and the handshake dies with it.
+    //
+    // The two rules leave one value: two kilobytes.
     int ret = mbedtls_ssl_conf_max_frag_len((mbedtls_ssl_config *)room,
-                                             MBEDTLS_SSL_MAX_FRAG_LEN_4096);
+                                             MBEDTLS_SSL_MAX_FRAG_LEN_2048);
 
-    XTOUCH_FRAG_TRACE("the ask of the pieces of 4096 in the room %p: %d, the room says %d",
+    XTOUCH_FRAG_TRACE("the ask of the pieces of 2048 in the room %p: %d, the room says %d",
                       room, ret, (int)((mbedtls_ssl_config *)room)->mfl_code);
 
     return ret;

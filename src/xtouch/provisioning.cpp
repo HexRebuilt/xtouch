@@ -50,6 +50,7 @@
 #include "xtouch/paths.h"
 #include "xtouch/secrets.h"
 #include "xtouch/secure_client.h"
+#include "xtouch/tls_room.hpp"
 #include "xtouch/debug.h"
 
 // The non-volatile storage of the provisioning material lives in its own
@@ -153,6 +154,49 @@ static StackType_t provisionTaskStack[XTOUCH_PROVISION_STACK / sizeof(StackType_
 // away does not wait for ever.
 #define XTOUCH_PROVISION_SOCKET_TIMEOUT 3
 
+// The size of one piece of the page that goes to the browser.
+//
+// The piece is the size of one segment of the network, and no more.
+//
+// The network of the device does not ask the memory of the chip for a room of
+// the size of the piece that goes out: it asks for a room of the size of a
+// whole segment (1536 bytes) whatever the size of the piece is, because the
+// core of the chip is built to send one piece per packet
+// (LWIP_NETIF_TX_SINGLE_PBUF). A small piece therefore costs exactly as much
+// memory as a whole one and carries less: a page of twenty-seven kilobytes
+// written in pieces of five hundred bytes asks the memory of the chip for
+// fifty-three rooms of 1536 bytes, and the biggest piece of the memory of the
+// chip is cut into bits by them. Then even the small hello of a printer
+// cannot be sent, because a segment of 1536 bytes does not fit in the memory
+// any more.
+//
+// A piece of 1000 bytes is one record of TLS (the outward length of the room
+// of the secure side is a kilobyte, see include/mbedtls/esp_config.h) and one
+// segment of the network: 1000 bytes plus the 29 bytes of the record of TLS
+// on it is 1029 bytes, which is less than the 1436 bytes of a segment. The
+// page asks the memory of the chip for about twenty-eight rooms of 1536
+// bytes and no more, and the room of the pieces of the network holds them.
+#define XTOUCH_PROVISION_WRITE_PIECE 1000
+
+// How long the portal waits for the socket of the browser to take the bytes.
+//
+// The socket of the browser holds the bytes until the browser says that it
+// has them, and the network of the device keeps very few of them waiting
+// for that word. The socket is asked whether it can take the bytes, and the
+// answer comes as soon as the browser has the ones that are still on their
+// way.
+//
+// The wait is short: the portal serves one visitor at a time, and a browser
+// that does not read must not hold the portal for ever.
+#define XTOUCH_PROVISION_SEND_WAIT 20
+
+// How many times the portal asks the socket of the browser for the bytes.
+//
+// The socket is asked again and again, and the answer comes as soon as the
+// browser has the pieces that are still on their way. The tries are few, so
+// that the portal does not hold the screen for a browser that went away.
+#define XTOUCH_PROVISION_SEND_TRIES 6
+
 // How long the portal waits for the room of the chip.
 //
 // The try at the printer keeps the room while it makes its handshake. A
@@ -235,6 +279,15 @@ static volatile int provisionSaveAction = XTOUCH_PROVISION_SAVE_NONE;
 // wants two pieces of sixteen kilobytes in one piece each, and the memory
 // of the chip does not have them while the page of the setup is open.
 static volatile bool provisionServing = false;
+
+// True while the portal holds the room of the chip.
+//
+// The portal takes the room of the chip when a browser comes, so that the
+// questions of the device to the internet wait for the browser to be gone.
+// The room is given back as soon as the secure connection is made: the page
+// needs nothing more from the memory of the chip, and the printer has to keep
+// talking while the page is on its way.
+static volatile bool provisionRoomHeld = false;
 
 // The filament the portal chose for a slot.
 //
@@ -682,7 +735,18 @@ static bool provision_write_bytes_within(XTouchTlsSession *session, const unsign
             return false;
         }
 
-        int step = xtouch_tls_write(session, data + written, len - written);
+        // The page goes out in pieces of a size that the memory of the chip
+        // can hold. A piece that is big asks the network of the device for a
+        // room of its own size, and the memory of the chip is often in small
+        // pieces when the printer is talking.
+        size_t ask = len - written;
+
+        if (ask > XTOUCH_PROVISION_WRITE_PIECE)
+        {
+            ask = XTOUCH_PROVISION_WRITE_PIECE;
+        }
+
+        int step = xtouch_tls_write(session, data + written, ask);
 
 #ifdef XTOUCH_PROVISION_TRACE
         ConsoleError.printf("[TRACE] the write of the portal: at %u ms, %d bytes asked, the step is %d\n",
@@ -779,19 +843,12 @@ static void provision_stream_screen(XTouchTlsSession *session)
     alive = alive && provision_write_bytes_within(session, message, sizeof(message),
                                                    XTOUCH_PROVISION_STREAM_TIMEOUT);
 
-    // The screen is drawn again, so the browser gets the whole screen and not
-    // only the pieces that come after it. The screen is drawn by the task of
-    // the user interface, so the portal can only ask.
-    xtouch_mirror_want_capture();
-
     // The stream waits for the first piece of that drawing, but not for ever:
     // a screen that does not come is a screen of nothing, and the stream is
     // better than no stream.
     uint32_t firstDeadline = millis() + 3000;
 
-    uint32_t drops = xtouch_mirror_drops();
     uint32_t lastPing = millis();
-    uint32_t lastCapture = millis();
 
     bool sentSomething = false;
 
@@ -823,27 +880,6 @@ static void provision_stream_screen(XTouchTlsSession *session)
             // The radio of the device has one pipe and the connection of the
             // printer has to get through it as well.
             vTaskDelay(XTOUCH_PROVISION_SCREEN_PAUSE / portTICK_PERIOD_MS);
-            continue;
-        }
-
-        // A piece that did not fit leaves a hole in the picture of the
-        // browser, so the screen is drawn again. The question is asked now
-        // and then, and not for every piece that was dropped, so the screen
-        // is not drawn again and again for nothing.
-        //
-        // The picture of the browser is **not** emptied: the pieces that come
-        // again are painted over the holes, and the picture grows whole
-        // instead of starting over again and again.
-        uint32_t now = xtouch_mirror_drops();
-
-        if (now != drops && (int32_t)(millis() - lastCapture) >= 1000)
-        {
-            drops = now;
-            lastCapture = millis();
-
-            xtouch_mirror_want_capture();
-
-            lastPing = millis();
             continue;
         }
 
@@ -905,36 +941,12 @@ static void provision_current_fields(XTouchFormFields &fields)
         xtouch_form_read_config(document, fields);
     }
 
-    // The printer of the device.
-    xtouch_form_copy(fields.host, sizeof(fields.host), xTouchConfig.xTouchHost);
-    xtouch_form_copy(fields.accessCode, sizeof(fields.accessCode), xTouchConfig.xTouchAccessCode);
-    xtouch_form_copy(fields.serial, sizeof(fields.serial), xTouchConfig.xTouchSerialNumber);
-    xtouch_form_copy(fields.model, sizeof(fields.model), xTouchConfig.xTouchPrinterModel);
-    xtouch_form_copy(fields.otaUrl, sizeof(fields.otaUrl), xTouchConfig.xTouchOtaUrl);
-
-    // The account of the cloud.
-    xtouch_form_copy(fields.cloudRegion, sizeof(fields.cloudRegion), xTouchConfig.xTouchCloudRegion);
-    xtouch_form_copy(fields.cloudEmail, sizeof(fields.cloudEmail), xTouchConfig.xTouchCloudEmail);
-
-    // The source of the status and everything it needs.
-    xtouch_form_copy(fields.dataSource, sizeof(fields.dataSource),
-                      xtouch_form_source_name(xTouchConfig.xTouchDataSource));
-    xtouch_form_copy(fields.bambuddyUrl, sizeof(fields.bambuddyUrl), xTouchConfig.xTouchBambuddyUrl);
-    xtouch_form_copy(fields.brokerHost, sizeof(fields.brokerHost), xTouchConfig.xTouchBrokerHost);
-    snprintf(fields.brokerPort, sizeof(fields.brokerPort), "%d", xTouchConfig.xTouchBrokerPort);
-    xtouch_form_copy(fields.brokerUser, sizeof(fields.brokerUser), xTouchConfig.xTouchBrokerUser);
-    xtouch_form_copy(fields.topicPrefix, sizeof(fields.topicPrefix), xTouchConfig.xTouchTopicPrefix);
-    xtouch_form_copy(fields.remoteSerial, sizeof(fields.remoteSerial), xTouchConfig.xTouchRemoteSerial);
-    xtouch_form_copy(fields.statusTopic, sizeof(fields.statusTopic), xTouchConfig.xTouchStatusTopic);
-
-    // The secrets are not in the page: they are in the store of the secrets,
-    // and the field of the page is empty. An empty field keeps the secret
-    // the device knows: the field is empty because the secret is not shown,
-    // and not because the user wants to forget it.
-    fields.password[0] = '\0';
-    fields.cloudPassword[0] = '\0';
-    fields.bambuddyKey[0] = '\0';
-    fields.brokerPassword[0] = '\0';
+    // The page shows the device that is running.
+    //
+    // The device runs on the settings that are in its memory, and the page is
+    // built from them and not from the files: a page that shows an old file
+    // is a page that lies.
+    xtouch_form_from_config(fields, xTouchConfig);
 }
 
 // Writes the configuration the firmware reads at boot. The part of the
@@ -1420,6 +1432,34 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
 // Sends the pieces of the page that wait in the buffer.
 static bool provision_page_flush(XTouchProvisionContext *provision);
 
+// Gives the room of the chip back to the printer.
+//
+// The room of the chip belongs to the printer and to the questions of the
+// device to the internet. The portal takes it for the handshake of a browser,
+// because the handshake is the moment when the library of TLS asks for its
+// pieces and the memory of the chip is in small pieces then.
+//
+// The room is given back as soon as the connection is made. The page of the
+// portal needs nothing more from the memory of the chip: its socket is the
+// only thing it uses from now on.
+//
+// The printer has to keep talking while the page is on its way. The reports
+// of the printer are the information about the filaments, and the radio of
+// the device needs its pieces free as well: the network of the device copies
+// every message it receives into a piece of its own, and a piece that does
+// not fit is a message that is lost. A portal that holds the room for the
+// whole visit makes the printer silent and the radio blind.
+static void provision_room_give(void)
+{
+    if (!provisionRoomHeld)
+    {
+        return;
+    }
+
+    provisionRoomHeld = false;
+    xtouch_client_lock_give();
+}
+
 // Serves one browser with the secure connection that is already made.
 static void provision_serve_browser(XTouchProvisionContext *context, WiFiClient &client)
 {
@@ -1448,11 +1488,14 @@ static void provision_serve_browser(XTouchProvisionContext *context, WiFiClient 
 
     while ((int32_t)(millis() - deadline) < 0)
     {
+        uint32_t before = millis();
+
         result = xtouch_tls_handshake(&context->session);
 
 #ifdef XTOUCH_PROVISION_TRACE
-        ConsoleError.printf("[TRACE] the handshake of the browser: %d, %d bytes to read\n",
-                            result, (int)context->session.ssl.in_left);
+        ConsoleError.printf("[TRACE] the handshake of the browser: %d, %d bytes to read, %u ms\n",
+                            result, (int)context->session.ssl.in_left,
+                            (unsigned)(millis() - before));
 #endif
 
         if (result == 0)
@@ -1473,11 +1516,27 @@ static void provision_serve_browser(XTouchProvisionContext *context, WiFiClient 
     if (result != 0)
     {
         ConsoleError.println(F("[XTouch][Provision] The secure connection was not made in time"));
+        xtouch_tls_room_report("the browser");
         xtouch_tls_disconnect(&context->session);
         return;
     }
 
     ConsoleInfo.println(F("[XTouch][Provision] The browser is there"));
+
+    // The room of the chip goes back to the printer.
+    //
+    // The secure connection is made, and the page needs nothing more from the
+    // memory of the chip. The printer takes the room back and keeps talking:
+    // the reports of the printer are the information about the filaments, and
+    // they must not wait for the page to be on its way.
+    provision_room_give();
+
+    // What the room of the chip did during the handshake of the browser.
+    //
+    // The handshake is the moment when the library of TLS asks for its pieces,
+    // and the memory of the chip is in bits then. The room of the chip is
+    // there for that, and this is the number that says whether it was enough.
+    xtouch_tls_room_report("the browser");
 
 #ifdef XTOUCH_PROVISION_TRACE
     // How much of the stack of the task was left after the handshake.
@@ -1515,7 +1574,24 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
     // phone may take a whole breath, and the page would take a quarter of a
     // minute to arrive. The pieces are gathered in a buffer of their own, so
     // they are not small — but the socket may as well send them at once.
+    //
+    // There is a second reason, and it is the important one: when the socket
+    // waits, the network of the device asks the memory of the chip for a room
+    // of the size of a whole packet, and the memory of the chip is often in
+    // small pieces when the printer is talking. A piece that does not fit in
+    // the memory is not sent at all, and the portal never answers.
     client.setNoDelay(true);
+
+#ifdef XTOUCH_PROVISION_TRACE
+    {
+        int nodelay = -1;
+        socklen_t nodelayLength = sizeof(nodelay);
+
+        getsockopt(client.fd(), IPPROTO_TCP, TCP_NODELAY, &nodelay, &nodelayLength);
+        ConsoleError.printf("[TRACE] the socket of the browser: %d, nodelay is %d\n",
+                            client.fd(), nodelay);
+    }
+#endif
 
     // The printer keeps its connection while the page is open.
     //
@@ -2591,6 +2667,23 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
             // again takes the answer of the page away with it.
             bool networkChanged = false;
 
+            // Did the place of the status change?
+            //
+            // The status comes from a connection of its own, and a connection
+            // that is made while the device is running asks for its room from
+            // a memory that is in pieces. The device starts itself again when
+            // the source of the status or the address of the instance
+            // changes: the connection is made at the start of the device,
+            // when the memory of the chip is still whole.
+            //
+            // The old place is the one the device is running with — the
+            // memory of the chip, not a file that may be old.
+            bool placeChanged = xtouch_settings_status_place_changed(
+                xtouch_form_source_name(xTouchConfig.xTouchDataSource),
+                xTouchConfig.xTouchBambuddyUrl,
+                fields.dataSource,
+                fields.bambuddyUrl);
+
             if (!provision_save_config(fields, &networkChanged) || !provision_save_settings(fields))
             {
                 char page[2048];
@@ -2628,7 +2721,11 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
                 }
 
                 char page[2048];
-                size_t pageLen = xtouch_portal_done(page, sizeof(page), provisionSsid, networkChanged);
+                size_t pageLen = xtouch_portal_done(page, sizeof(page), provisionSsid,
+                                                    networkChanged || placeChanged,
+                                                    networkChanged
+                                                        ? "to join the new network"
+                                                        : "to make the connection with the new source of the status");
                 provision_write_response(&context->session, 200, "text/html; charset=utf-8",
                                          page, pageLen);
 
@@ -2636,8 +2733,9 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
                 // the device at the end of the request: the answer of the page
                 // must be out and the connection with the browser must be
                 // closed before the device does anything about it.
-                provisionSaveAction = networkChanged ? XTOUCH_PROVISION_SAVE_RESTART
-                                                     : XTOUCH_PROVISION_SAVE_APPLY;
+                provisionSaveAction = (networkChanged || placeChanged)
+                                          ? XTOUCH_PROVISION_SAVE_RESTART
+                                          : XTOUCH_PROVISION_SAVE_APPLY;
 
                 // The device forgets that it stopped, if it stopped: the user has
                 // been to the page of the setup and has set the device right. The
@@ -2740,47 +2838,79 @@ static bool provision_client_gone(WiFiClient *client)
 }
 
 // Reads from the socket of the browser.
+//
+// The socket itself is read, and not the room of the client of the network.
+//
+// The room of the client wants a piece of the memory of the chip for its own
+// buffer of fourteen hundred bytes, and the memory of the chip is in small
+// pieces when the printer is talking. The piece does not fit, the room says
+// that it has failed, and the room of the client then closes the socket
+// itself: the browser sees a connection that is broken and gives up, and the
+// device says that the browser went away.
+//
+// The socket answers with the bytes that are there, and says that there are
+// none when the browser has not said anything yet.
 static int provision_client_read(void *context, unsigned char *buffer, size_t length)
 {
     WiFiClient *client = (WiFiClient *)context;
+    int socket = client->fd();
 
-    if (client->available() == 0)
+    if (socket < 0)
     {
-        if (provision_client_gone(client))
-        {
-            ConsoleError.println(F("[XTouch][Provision] The browser went away before the page was open"));
-            return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
-        }
-
-        return MBEDTLS_ERR_SSL_WANT_READ;
+        return MBEDTLS_ERR_NET_RECV_FAILED;
     }
 
-    int got = client->read(buffer, length);
+    int got = recv(socket, buffer, length, MSG_DONTWAIT);
 
-    if (got < 0)
+#ifdef XTOUCH_PROVISION_TRACE
+    ConsoleError.printf("[TRACE] the read of the browser: %d bytes were asked, %d came, errno is %d\n",
+                        (int)length, got, errno);
+#endif
+
+    if (got > 0)
     {
-        ConsoleError.println(F("[XTouch][Provision] The browser could not be read"));
-        return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+        return got;
     }
 
-    return got;
+    if (got == 0)
+    {
+        // The browser closed the connection: the answer of the device has
+        // nowhere to go.
+        ConsoleError.println(F("[XTouch][Provision] The browser closed the connection"));
+        return MBEDTLS_ERR_NET_RECV_FAILED;
+    }
+
+    if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+    {
+        ConsoleError.printf("[XTouch][Provision] The browser could not be read: %d\n", errno);
+        return MBEDTLS_ERR_NET_RECV_FAILED;
+    }
+
+    if (provision_client_gone(client))
+    {
+        ConsoleError.println(F("[XTouch][Provision] The browser went away before the page was open"));
+        return MBEDTLS_ERR_NET_RECV_FAILED;
+    }
+
+    return MBEDTLS_ERR_SSL_WANT_READ;
 }
 
 // Writes to the socket of the browser.
 //
-// The write does not wait for the browser.
+// The write waits for the socket to be able to take the bytes.
 //
-// The framework of the network writes in blocks and waits for the socket when
-// it is full — and it waits for ten whole seconds. A browser that stops
-// reading for a moment would hold the whole portal, and the browser that
-// comes next would find the door closed. The socket is asked instead whether
-// it can take the bytes now: the answer "not now" goes back to the framework
-// of the safe layer, which comes back later.
+// The network of the device holds a few bytes only until the browser says
+// that it has them, and the word comes when the bytes are really gone. A
+// write that does not wait is refused most of the time — the network of the
+// device keeps only a handful of bytes waiting for the word of the browser —
+// and the page of the portal never gets out. The socket is asked instead: it
+// answers when it can take the bytes, and the answer comes as soon as the
+// browser has the ones that are still on their way.
 //
-// The socket of the network of the device is asked with the write that does
-// not wait, and not with a question about the sets of the descriptors: the
-// sets of the descriptors of the network and the sets of the system are not
-// the same thing, and a socket that is ready is not seen by the wrong one.
+// The piece of the page is made smaller when the memory of the chip is too
+// small for it. The network of the device asks the memory for a room of the
+// size of the piece, and the memory of the chip is often in small pieces
+// when the printer is talking: a piece that does not fit is not sent at all.
 static int provision_client_write(void *context, const unsigned char *buffer, size_t length)
 {
     WiFiClient *client = (WiFiClient *)context;
@@ -2791,25 +2921,88 @@ static int provision_client_write(void *context, const unsigned char *buffer, si
         return MBEDTLS_ERR_NET_SEND_FAILED;
     }
 
-    int sent = send(socket, buffer, length, MSG_DONTWAIT | MSG_NOSIGNAL);
+    // The piece goes out in the size that is asked for first.
+    //
+    // The piece is never made smaller: the network of the device copies every
+    // piece into a room of the size of a whole segment (1536 bytes), whatever
+    // the size of the piece is. A smaller piece costs the same memory as a
+    // whole one and carries less, so the page goes out slower and the memory
+    // of the chip is used more. When the socket says that it is full, the
+    // only thing that helps is to wait for it to have room again.
+    for (int try_ = 0; try_ < XTOUCH_PROVISION_SEND_TRIES; try_++)
+    {
+        // The piece is asked for.
+        //
+        // The write does not wait for the socket first: the socket says that
+        // it can take the bytes and then says that it cannot, and the answer
+        // of the socket is about the room of the socket, not about the size
+        // of the piece.
+        int sent = send(socket, buffer, length, MSG_DONTWAIT | MSG_NOSIGNAL);
 
 #ifdef XTOUCH_PROVISION_TRACE
-    ConsoleError.printf("[TRACE] the write to the browser: at %u ms, socket %d, %d bytes, sent %d, errno %d\n",
-                        (unsigned)millis(), socket, (int)length, sent, sent < 0 ? errno : 0);
+        ConsoleError.printf("[TRACE] the write to the browser: at %u ms, socket %d, %d bytes asked, %d sent\n",
+                            (unsigned)millis(), socket, (int)length, sent);
 #endif
 
-    if (sent < 0)
-    {
-        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+        if (sent >= 0)
         {
-            // The socket is full for the moment.
-            return MBEDTLS_ERR_SSL_WANT_WRITE;
+            return sent;
         }
 
-        return MBEDTLS_ERR_NET_SEND_FAILED;
+        // The reason of the failure is not the one of the system: the network
+        // of the device keeps its own, and it is asked about it.
+        int reason = 0;
+        socklen_t reasonLength = sizeof(reason);
+
+        getsockopt(socket, SOL_SOCKET, SO_ERROR, &reason, &reasonLength);
+
+        // Whether the socket waits for the answer of the other end before it
+        // lets the next piece out.
+        int nodelay = -1;
+        socklen_t nodelayLength = sizeof(nodelay);
+
+        getsockopt(socket, IPPROTO_TCP, TCP_NODELAY, &nodelay, &nodelayLength);
+
+#ifdef XTOUCH_PROVISION_TRACE
+        ConsoleError.printf("[TRACE] the write to the browser: refused, the reason is %d, errno is %d, nodelay is %d, the piece is %d, the memory of the chip: %d bytes in one piece\n",
+                            reason, errno, nodelay, (int)length,
+                            (int)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+#endif
+
+        if (reason != 0 && reason != EAGAIN && reason != EWOULDBLOCK && reason != EINTR)
+        {
+            // The connection is broken: the browser is gone.
+            return MBEDTLS_ERR_NET_SEND_FAILED;
+        }
+
+        // The room of the socket is full. The socket is asked whether it can
+        // take the bytes now, and the answer comes as soon as the browser has
+        // the ones that are still on their way.
+        //
+        // The sets of the descriptors of the network are the ones of the
+        // socket of the browser: the socket of the network of the device and
+        // the socket of the system are the same socket here.
+        fd_set writable;
+        FD_ZERO(&writable);
+        FD_SET(socket, &writable);
+
+        struct timeval wait;
+        wait.tv_sec = 0;
+        wait.tv_usec = (XTOUCH_PROVISION_SEND_WAIT * 1000);
+
+        int ready = select(socket + 1, nullptr, &writable, nullptr, &wait);
+
+        if (ready < 0)
+        {
+            // The socket of the browser is broken.
+            return MBEDTLS_ERR_NET_SEND_FAILED;
+        }
     }
 
-    return sent;
+    // The socket did not take the bytes in the time that was given to it. The
+    // library of TLS is told to come back later; the bytes stay in its room
+    // and go out on the next try.
+    return MBEDTLS_ERR_SSL_WANT_WRITE;
 }
 
 // Works out the network the device is on.
@@ -2917,6 +3110,21 @@ bool xtouch_provision_prepare(void)
 
     xtouch_heap_trace("before the secure side of the portal");
 
+    // The secure side of the portal is taken from the room of TLS, and not
+    // from the memory of the chip.
+    //
+    // The room of TLS is for everything that asks the library of TLS for a
+    // piece in one piece: the printer that comes back, the browser that comes
+    // to the page, and the secure side of the page itself.
+    //
+    // The pieces of the secure side of the page were measured in the memory of
+    // the chip as well, and the memory of the chip went from 63476 bytes in
+    // one piece to 1396 bytes in one piece: the network of the chip copies
+    // every message it sends into a piece of 1536 bytes, and a piece of
+    // memory of the chip that is too small is a report of the printer that
+    // never comes.
+    xtouch_tls_room_always_serves();
+
     // The server side of the portal: the certificate of the device, its key,
     // the random and the settings of TLS.
     //
@@ -2942,18 +3150,13 @@ bool xtouch_provision_prepare(void)
 
     xtouch_heap_trace("after the text of the certificate goes back");
 
-    // The room of the connection is taken here, while the memory of the chip
-    // is still in one piece.
+    // The room of the connection of the browser is taken now, while the
+    // memory of the chip is still in one piece.
     //
-    // The two pieces of sixteen kilobytes of the handshake are wanted in one
-    // piece each, and the network of the user breaks the memory of the chip
-    // into bits. A connection of TLS cannot be made out of bits, so the room
-    // is taken here, at the start of the device, and every browser uses it
-    // again after that.
-    //
-    // The printer comes and goes with the room of its own: when a browser
-    // comes, the printer gives its thirty-two kilobytes up for the time of
-    // the page, and it takes them again when the browser is gone.
+    // The two pieces of 5453 bytes of the handshake are wanted in one piece
+    // each. They are made here, and they are kept for as long as the portal
+    // lives: the memory of the chip is never in one piece again, and the next
+    // browser would not find the pieces it needs.
     int opened = xtouch_tls_open(&context->session);
 
     if (opened != 0)
@@ -3083,6 +3286,21 @@ static void provision_task(void *parameter)
     }
 
     server->begin();
+
+    // The socket of the browser does not wait for the answer of the other end
+    // before it lets the next piece out.
+    //
+    // The network of the device holds a piece back until the browser says
+    // that it has it, and the wait of the browser may take a whole breath.
+    // The pieces are gathered in a buffer of their own, so they are not small
+    // — but the socket may as well send them at once.
+    //
+    // There is a second reason, and it is the important one: the network of
+    // the device asks the memory of the chip for a room of the size of a
+    // whole packet when it holds a piece back, and the memory of the chip is
+    // often in small pieces when the printer is talking. A piece that does not
+    // fit in the memory is not sent at all, and the portal never answers.
+    server->setNoDelay(true);
 
     xtouch_heap_trace("the server of the portal listens");
 
@@ -3248,6 +3466,11 @@ static void provision_task(void *parameter)
             continue;
         }
 
+        // The room of the chip is the room of the browser now. It is given
+        // back as soon as the secure connection is made, so that the printer
+        // keeps talking while the page is on its way.
+        provisionRoomHeld = true;
+
         provision_serve(context, client);
 
         // The socket is emptied before it is closed.
@@ -3255,11 +3478,18 @@ static void provision_task(void *parameter)
         // A socket that is closed with something in it sends a reset to
         // the browser, and the browser sees an error instead of the page
         // it asked for.
+        //
+        // The socket is emptied with the socket itself and not with the room
+        // of the client of the network: the room of the client wants a piece
+        // of the memory of the chip for its own buffer, and the memory of the
+        // chip is in small pieces when the printer is talking.
         uint8_t scratch[64];
 
-        while (client.available() > 0)
+        while (true)
         {
-            if (client.read(scratch, sizeof(scratch)) <= 0)
+            int got = recv(client.fd(), scratch, sizeof(scratch), MSG_DONTWAIT);
+
+            if (got <= 0)
             {
                 break;
             }
@@ -3267,7 +3497,7 @@ static void provision_task(void *parameter)
 
         client.stop();
 
-        xtouch_client_lock_give();
+        provision_room_give();
 
         xtouch_heap_trace("the browser is gone");
 

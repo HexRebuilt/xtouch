@@ -85,25 +85,32 @@ extern "C" {
 
 // The number of pieces the room holds.
 //
-// Two pieces are enough: the device draws the next piece while the portal
-// sends the one before. The room is asked for when a browser comes, so the
-// memory of the chip is free for the printer the rest of the time.
-#define XTOUCH_MIRROR_SLOTS 2
-
-// How long the screen waits for room in the room of the pieces.
+// One piece is enough: the screen is copied to the browser in bands, and a
+// band is drawn only when the room is free. The room is asked for when a
+// browser comes, so the memory of the chip is free for the printer the rest
+// of the time.
 //
-// The screen is not held up for long by a browser that does not read: a piece
-// that does not fit is dropped, and the portal asks for the screen to be
-// drawn again when that happens.
-#define XTOUCH_MIRROR_WAIT 150
+// The room of one piece is four kilobytes, and the memory of the chip is
+// needed in one piece by the handshake of TLS: every kilobyte that the room
+// of the browser holds is a kilobyte that the handshake of the printer may
+// not find.
+#define XTOUCH_MIRROR_SLOTS 1
 
-// How long the portal may take nothing before the screen stops waiting for
-// it.
+// The lines of the screen that the framework of the screen draws in one go.
 //
-// A browser that is slow, or a network that has gone quiet for a moment, must
-// not hold the screen of the device. When the portal takes nothing for this
-// long, the screen gives the piece up at once and goes on drawing itself.
-#define XTOUCH_MIRROR_LATE 250
+// The buffer of the drawing holds this many lines of the screen, so one
+// piece of the screen is this high. The picture of the browser is made of
+// pieces like this one.
+#define XTOUCH_MIRROR_BAND_LINES 6
+
+// The number of bands the screen is made of.
+//
+// The screen of the device is copied to the browser band by band, and not in
+// one go: the framework of the screen draws the whole screen in one burst of
+// forty pieces, and the browser cannot read a burst at the speed it comes.
+// The screen waits for the browser between the bands instead, so the screen
+// of the device is never held up by a browser that does not read.
+#define XTOUCH_MIRROR_BANDS (XTOUCH_MIRROR_SCREEN_HEIGHT / XTOUCH_MIRROR_BAND_LINES)
 
 // The room of one piece: the head and the colours of its pixels.
 #define XTOUCH_MIRROR_SLOT_BYTES (XTOUCH_MIRROR_HEAD + XTOUCH_MIRROR_TILE_BYTES)
@@ -126,18 +133,38 @@ bool xtouch_mirror_watching(void);
 // long by a browser that does not read.
 bool xtouch_mirror_has_room(void);
 
+// The band of the screen that is to be drawn now: the line where it starts.
+//
+// The screen is copied to the browser band by band. A band is one piece of
+// the screen: the framework of the screen draws six lines at a time.
+//
+// Returns -1 when the band cannot be drawn now. That happens when the room
+// of the pieces is not free: the browser has not taken the piece of the
+// band before, and the screen waits for it. The screen of the device is
+// never held up by a browser that does not read.
+int xtouch_mirror_next_band(void);
+
+// Says that the band was drawn.
+//
+// A band whose piece did not go into the room is drawn again later: the
+// picture of the browser must not have a hole in it.
+void xtouch_mirror_band_drawn(void);
+
 // The copy of a piece of the screen into the room.
 //
 // The piece is the one the framework of the screen has drawn: where it is on
 // the screen and the colours of its pixels.
+//
+// Only the piece of the band that is being drawn is wanted. The pieces that
+// the device draws for itself are not copied: the picture of the browser
+// comes from the bands, and the bands cover the whole screen.
 //
 // The colours are put into the room in runs when that is shorter than the
 // colours themselves, so the radio of the device has less to carry. The
 // browser is told which of the two it is by the flags of the piece.
 //
 // Returns false when the piece does not fit, and the piece is counted as
-// dropped. The portal asks for the screen to be drawn again when that
-// happens, so the browser gets a whole picture in the end.
+// dropped. A band whose piece did not go into the room is drawn again.
 bool xtouch_mirror_push(int x, int y, int width, int height, const uint16_t *pixels);
 
 // Takes the next piece out of the room.
@@ -172,25 +199,6 @@ uint32_t xtouch_mirror_drops(void);
 // taking the pieces, and the screen must not wait for it. The screen of the
 // device is more important than the picture in the browser.
 uint32_t xtouch_mirror_taken(void);
-
-// Asks the screen to be drawn again, so the browser gets the whole screen.
-//
-// The screen is drawn by the task of the user interface and not by the task of
-// the portal, so the portal can only ask. The task of the user interface
-// answers with xtouch_mirror_capture_done.
-void xtouch_mirror_want_capture(void);
-
-// True when the screen has to be drawn again.
-bool xtouch_mirror_capture_wanted(void);
-
-// Says that the screen has been drawn again.
-void xtouch_mirror_capture_done(void);
-
-// True when the screen has been drawn again after the last request.
-//
-// The portal waits for it before it sends the first piece, so the browser
-// does not see a screen that is half drawn.
-bool xtouch_mirror_captured(void);
 
 #ifdef __cplusplus
 }

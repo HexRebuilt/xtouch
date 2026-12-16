@@ -16,6 +16,7 @@
 #include <mbedtls/x509_crt.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/bignum.h>
+#include <mbedtls/error.h>
 
 #include "debug.h"
 #include "heap.h"
@@ -31,6 +32,28 @@ extern "C" int __wrap_mbedtls_ssl_handshake(mbedtls_ssl_context *ssl)
     int ret = __real_mbedtls_ssl_handshake(ssl);
 
     xtouch_heap_trace("after the handshake");
+
+#if defined(XTOUCH_DEBUG_NET)
+    // The trace of the handshake: every piece of the handshake says what it
+    // answered, so that a handshake that goes round in circles is seen.
+    ConsoleError.printf("[XTouch][Net] the handshake of TLS answered: %d\n", ret);
+#endif
+
+    // The answer of the handshake is said out loud when it is a refusal.
+    //
+    // The library of the chip says that the handshake failed and not what
+    // failed: the device cannot tell the user whether the printer is not there
+    // or whether its certificate was refused, and the two want different
+    // things from the user.
+    if (ret != 0 && ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE)
+    {
+        char text[96] = "";
+
+        mbedtls_strerror(ret, text, sizeof(text));
+
+        ConsoleError.printf("[XTouch][Net] the handshake of TLS did not finish: %d (%s)\n",
+                            ret, text);
+    }
 
     // The flags of the verification are said out loud when the handshake
     // fails.

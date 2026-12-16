@@ -74,7 +74,7 @@ static inline bool xtouch_datasource_fill_filter(JsonDocument &filter)
     // The fields of a slot that the device reads.
     const char *slotKeys[] = {
         "id", "remain", "k", "tray_type", "tray_color", "tray_info_idx",
-        "nozzle_temp_min", "nozzle_temp_max", "exists",
+        "tray_sub_brands", "nozzle_temp_min", "nozzle_temp_max", "exists",
     };
 
     for (size_t i = 0; i < sizeof(slotKeys) / sizeof(slotKeys[0]); i++)

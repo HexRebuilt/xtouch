@@ -70,7 +70,34 @@ def build_the_library():
         raise SystemExit("[xtouch mbedtls] the secure side could not be built")
 
 
-if not os.path.exists(ARCHIVE):
+def the_archive_is_older_than_the_settings():
+    """True when the archive was built before the settings of the device.
+
+    The archive is the secure side of the device, built with the settings of
+    the device (include/mbedtls/esp_config.h). When the settings change, the
+    archive has to be built again, or the program and the archive disagree on
+    how long a record of TLS is, and the two of them ask for rooms of memory
+    of different sizes.
+    """
+    if not os.path.exists(ARCHIVE):
+        return True
+
+    built = os.path.getmtime(ARCHIVE)
+
+    settings = [
+        os.path.join(ROOT, "include", "mbedtls", "esp_config.h"),
+        os.path.join(ROOT, "tools", "mbedtls", "include", "mbedtls", "software_cipher.h"),
+        os.path.join(ROOT, "tools", "mbedtls", "build.sh"),
+    ]
+
+    for path in settings:
+        if os.path.exists(path) and os.path.getmtime(path) > built:
+            return True
+
+    return False
+
+
+if the_archive_is_older_than_the_settings():
     build_the_library()
 
 if not os.path.exists(ARCHIVE):

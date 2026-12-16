@@ -334,6 +334,54 @@ inline int xtouch_form_source_number(const char *name)
     return XTOUCH_DATASOURCE_PRINTER;
 }
 
+// Puts the settings that the device is running with into the fields of the
+// form.
+//
+// The page of the setup shows the device that is running and not the files of
+// the settings: the device runs on the settings that are in its memory, and a
+// page that shows an old file is a page that lies. The user pressed SAVE, and
+// the page wrote the source that was shown over the source that was working —
+// and the status of the printer stopped coming without anybody touching the
+// printer.
+//
+// The secrets are not in the page: they are in the store of the secrets, and
+// the field of the page is empty. An empty field keeps the secret the device
+// knows: the field is empty because the secret is not shown, and not because
+// the user wants to forget the secret.
+inline void xtouch_form_from_config(XTouchFormFields &fields, const XTouchConfig &config)
+{
+    // The printer of the device.
+    xtouch_form_copy(fields.host, sizeof(fields.host), config.xTouchHost);
+    xtouch_form_copy(fields.accessCode, sizeof(fields.accessCode), config.xTouchAccessCode);
+    xtouch_form_copy(fields.serial, sizeof(fields.serial), config.xTouchSerialNumber);
+    xtouch_form_copy(fields.model, sizeof(fields.model), config.xTouchPrinterModel);
+    xtouch_form_copy(fields.otaUrl, sizeof(fields.otaUrl), config.xTouchOtaUrl);
+
+    // The account of the cloud.
+    xtouch_form_copy(fields.cloudRegion, sizeof(fields.cloudRegion), config.xTouchCloudRegion);
+    xtouch_form_copy(fields.cloudEmail, sizeof(fields.cloudEmail), config.xTouchCloudEmail);
+
+    // The source of the status and everything it needs.
+    xtouch_form_copy(fields.dataSource, sizeof(fields.dataSource),
+                      xtouch_form_source_name(config.xTouchDataSource));
+    xtouch_form_copy(fields.bambuddyUrl, sizeof(fields.bambuddyUrl), config.xTouchBambuddyUrl);
+    xtouch_form_copy(fields.brokerHost, sizeof(fields.brokerHost), config.xTouchBrokerHost);
+    snprintf(fields.brokerPort, sizeof(fields.brokerPort), "%d", config.xTouchBrokerPort);
+    xtouch_form_copy(fields.brokerUser, sizeof(fields.brokerUser), config.xTouchBrokerUser);
+    xtouch_form_copy(fields.topicPrefix, sizeof(fields.topicPrefix), config.xTouchTopicPrefix);
+    xtouch_form_copy(fields.remoteSerial, sizeof(fields.remoteSerial), config.xTouchRemoteSerial);
+    xtouch_form_copy(fields.statusTopic, sizeof(fields.statusTopic), config.xTouchStatusTopic);
+
+    // The secrets are not in the page: they are in the store of the secrets,
+    // and the field of the page is empty. An empty field keeps the secret
+    // the device knows: the field is empty because the secret is not shown,
+    // and not because the user wants to forget the secret.
+    fields.password[0] = '\0';
+    fields.cloudPassword[0] = '\0';
+    fields.bambuddyKey[0] = '\0';
+    fields.brokerPassword[0] = '\0';
+}
+
 // Reads the settings of the source of the status into the fields.
 //
 // The settings live in their own file, next to the settings of the device,
@@ -364,7 +412,24 @@ inline void xtouch_form_read_settings(const DynamicJsonDocument &doc, XTouchForm
 // up again does not forget the source it was using.
 inline void xtouch_form_build_settings(XTouchFormFields &fields, DynamicJsonDocument &doc)
 {
-    doc[XTOUCH_FORM_DATA_SOURCE] = xtouch_form_source_number(fields.dataSource);
+    // The source of the status is kept when the field is empty.
+    //
+    // The page shows the source that the device is using now, and a browser
+    // sends the radio that is chosen. A browser that sends nothing — a page
+    // that was made by an older version of the page, a program that asks the
+    // page of the device, a form that was sent without its radio — must not
+    // turn the device into another source: an empty field is what the device
+    // knows.
+    //
+    // The source that was written here without this rule was the printer
+    // itself, because a name that is not known is the printer: a browser that
+    // sent no radio at all turned a device that was reading the status of
+    // BambuBuddy into a device that talks to the printer, and the status of
+    // the printer stopped coming without anybody asking for it.
+    if (fields.dataSource[0] != '\0')
+    {
+        doc[XTOUCH_FORM_DATA_SOURCE] = xtouch_form_source_number(fields.dataSource);
+    }
 
     if (fields.bambuddyUrl[0] != '\0')
     {

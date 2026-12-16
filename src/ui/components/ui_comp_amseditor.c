@@ -1,6 +1,7 @@
 #include "../ui.h"
 #include "../ui_screen.h"
 #include "ui_comp_amseditor.h"
+#include "xtouch/ams_inventory.hpp"
 #include "xtouch/materials.h"
 #include "xtouch/materials_catalogue.h"
 #include "xtouch/datasource.h"
@@ -1626,7 +1627,7 @@ static void ui_amsEditor_buildSlot(lv_obj_t *parent)
     lv_obj_t *titleLabel = ui_amsEditor_createLabel(parent, title, UI_AMS_TEXT);
 
     // Current material
-    lv_obj_t *card = ui_amsEditor_createCard(parent, 300, 74);
+    lv_obj_t *card = ui_amsEditor_createCard(parent, 300, 92);
 
     if (card == NULL)
     {
@@ -1642,7 +1643,7 @@ static void ui_amsEditor_buildSlot(lv_obj_t *parent)
         return;
     }
 
-    lv_obj_t *details = ui_amsEditor_createRow(card, 240, 62, &ui_amsStyleColumn);
+    lv_obj_t *details = ui_amsEditor_createRow(card, 240, 80, &ui_amsStyleColumn);
 
     if (details == NULL)
     {
@@ -1651,31 +1652,72 @@ static void ui_amsEditor_buildSlot(lv_obj_t *parent)
 
     lv_obj_set_style_pad_all(details, 2, LV_PART_MAIN);
 
+    bool occupancyKnown = tray != NULL &&
+                          xtouch_ams_field_known(tray, XTOUCH_AMS_FIELD_EXISTS);
+    bool occupied = tray != NULL && tray->exist;
     const char *type = (tray != NULL && tray->tray_type[0] != '\0') ? tray->tray_type : "EMPTY";
+    if (tray != NULL && tray->tray_type[0] == '\0' &&
+        (!occupancyKnown || occupied))
+    {
+        type = "TYPE UNKNOWN";
+    }
     const char *id = (tray != NULL && tray->tray_info_idx[0] != '\0') ? tray->tray_info_idx : "-";
+    const char *colourText = (tray != NULL && tray->tray_color[0] != '\0') ? tray->tray_color : "COLOR UNKNOWN";
     lv_obj_t *typeLabel = ui_amsEditor_createLabel(details, type, UI_AMS_TEXT);
 
-    char info[48];
-    if (tray != NULL && tray->nozzle_temp_max > 0)
-    {
-        snprintf(info, sizeof(info), "%s   %d-%d C", id, tray->nozzle_temp_min, tray->nozzle_temp_max);
-    }
-    else
-    {
-        snprintf(info, sizeof(info), "%s", id);
-    }
-    lv_obj_t *infoLabel = ui_amsEditor_createLabel(details, info, UI_AMS_MUTED);
+    const char *profile = (tray != NULL) ? xtouch_ams_profile_name(tray) : NULL;
+    char profileText[XTOUCH_AMS_TRAY_SUB_BRANDS_MAX + 16];
+    ui_amsEditor_fitText(profile != NULL ? profile : "UNKNOWN PROFILE",
+                         profileText, sizeof(profileText), 236, &lv_font_montserrat_14);
+    lv_obj_t *profileLabel = ui_amsEditor_createLabel(details, profileText, UI_AMS_MUTED);
 
-    char remainText[24];
-    if (tray != NULL && tray->exist && tray->remain > 0)
+    char identity[64];
+    snprintf(identity, sizeof(identity), "%s   %s", id, colourText);
+    char identityText[64];
+    ui_amsEditor_fitText(identity, identityText, sizeof(identityText), 236, &lv_font_montserrat_14);
+    lv_obj_t *identityLabel = ui_amsEditor_createLabel(details, identityText, UI_AMS_MUTED);
+
+    char occupancy[32];
+    if (tray == NULL)
     {
-        snprintf(remainText, sizeof(remainText), "REMAINING %d%%", tray->remain);
+        snprintf(occupancy, sizeof(occupancy), "OCCUPANCY ?");
+    }
+    else if (!occupied)
+    {
+        if (xtouch_ams_field_known(tray, XTOUCH_AMS_FIELD_EXISTS))
+        {
+            snprintf(occupancy, sizeof(occupancy), "NO SPOOL");
+        }
+        else
+        {
+            snprintf(occupancy, sizeof(occupancy), "OCCUPANCY ?");
+        }
     }
     else
     {
-        snprintf(remainText, sizeof(remainText), "NO SPOOL DETECTED");
+        snprintf(occupancy, sizeof(occupancy), "SPOOL PRESENT");
     }
-    lv_obj_t *remainLabel = ui_amsEditor_createLabel(details, remainText, UI_AMS_MUTED);
+
+    char state[64];
+    if (tray != NULL && tray->nozzle_temp_min > 0 && tray->nozzle_temp_max > 0)
+    {
+        snprintf(state, sizeof(state), "%d-%d C   %s",
+                 tray->nozzle_temp_min, tray->nozzle_temp_max, occupancy);
+    }
+    else
+    {
+        snprintf(state, sizeof(state), "TEMP UNKNOWN   %s", occupancy);
+    }
+    char stateText[64];
+    ui_amsEditor_fitText(state, stateText, sizeof(stateText), 236, &lv_font_montserrat_14);
+    lv_obj_t *stateLabel = ui_amsEditor_createLabel(details, stateText, UI_AMS_MUTED);
+
+    if (occupied && tray->remain > 0)
+    {
+        char remaining[24];
+        snprintf(remaining, sizeof(remaining), "REMAINING %d%%", tray->remain);
+        lv_obj_t *remainingLabel = ui_amsEditor_createLabel(details, remaining, UI_AMS_MUTED);
+    }
 
     // Actions
     //

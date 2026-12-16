@@ -17,10 +17,17 @@
 class XtouchAutoGrowBufferStream : public Stream
 {
 private:
-   uint16_t _len;        // Current length of data in the buffer
-   uint16_t buffer_size; // Size of the buffer
-   char* _buffer;        // Buffer pointer
-   bool _overflowed;     // True when a piece of the message did not fit
+   // The length of the message and the size of the buffer are kept in the
+   // whole numbers of the machine.
+   //
+   // They were kept in sixteen bits, and a sum that went over them made the
+   // buffer smaller than it was: the buffer was then made smaller while the
+   // message was still being written, and the message was written past the
+   // end of it. The device stopped with "LoadStoreError" when that happened.
+   size_t _len;        // Current length of data in the buffer
+   size_t buffer_size; // Size of the buffer
+   char* _buffer;      // Buffer pointer
+   bool _overflowed;   // True when a piece of the message did not fit
 
 public:
    // Constructor
@@ -34,10 +41,10 @@ public:
    operator const char *() const { return (const char*)NULL; }
 
    // Get the current length of data in the buffer
-   const uint16_t current_length() const { return _len; }
+   const size_t current_length() const { return _len; }
 
    // Get the room the buffer has
-   const uint16_t capacity() const { return buffer_size; }
+   const size_t capacity() const { return buffer_size; }
 
    // True when a piece of the message did not fit in the buffer.
    //

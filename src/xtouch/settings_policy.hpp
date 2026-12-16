@@ -14,6 +14,8 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include "provision_fields.h"
+
 // Did the network of the device change?
 //
 // A device that changes its network has to join the new one, and the only
@@ -61,6 +63,65 @@ static inline bool xtouch_settings_network_changed(const char *oldSsid,
         {
             return true;
         }
+    }
+
+    return false;
+}
+
+// Did the place of the status change?
+//
+// The status of the printer comes from a connection of its own: the
+// connection with the instance of Bambuddy, the connection with the printer
+// itself, or the connection with a broker of messages. A change of the
+// source, or of the address of the instance, wants a connection that is not
+// there yet.
+//
+// A connection that is made while the device is running asks for its room
+// from a memory that is in pieces: the handshake of TLS wants twenty
+// kilobytes in one piece, and the memory of the chip does not have them
+// after the page of the setup has been served. The device therefore starts
+// itself again when the place of the status changes: the connection is made
+// at the start of the device, when the memory of the chip is still whole,
+// and the source of the status is the one that is wanted.
+//
+// An empty field keeps what the device knows. The field of the source is
+// empty when the browser did not send it — and a browser that sends a page
+// without its radio must not turn the device into another source: the
+// device went on with the source it had.
+static inline bool xtouch_settings_status_place_changed(const char *oldSource,
+                                                         const char *oldUrl,
+                                                         const char *newSource,
+                                                         const char *newUrl)
+{
+    const char *source = (newSource != NULL && newSource[0] != '\0')
+                             ? newSource
+                             : ((oldSource != NULL) ? oldSource : "");
+
+    const char *url = (newUrl != NULL && newUrl[0] != '\0')
+                          ? newUrl
+                          : ((oldUrl != NULL) ? oldUrl : "");
+
+    // The device does not know where the status comes from: it starts again
+    // and finds out.
+    if (source[0] == '\0' || oldSource == NULL || oldSource[0] == '\0')
+    {
+        return true;
+    }
+
+    // Another source is another place, and another connection.
+    if (strcmp(source, oldSource) != 0)
+    {
+        return true;
+    }
+
+    // The address of the instance matters only when the instance is the place
+    // of the status.
+    if (strcmp(source, XTOUCH_SOURCE_BAMBUDDY_MQTT) == 0 ||
+        strcmp(source, XTOUCH_SOURCE_BAMBUDDY_REST) == 0)
+    {
+        const char *before = (oldUrl != NULL) ? oldUrl : "";
+
+        return strcmp(url, before) != 0;
     }
 
     return false;

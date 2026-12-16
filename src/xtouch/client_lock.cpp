@@ -13,6 +13,15 @@
 
 static SemaphoreHandle_t xtouchClientLock = NULL;
 
+// The lock of the connection with the printer.
+//
+// The lock of the room of the chip keeps the handshakes of TLS out of each
+// other's way, and the lock of the connection keeps the two tasks that use
+// the connection out of each other's way. The two of them are not the same
+// lock: the reading of the messages of the printer does not want the room of
+// the chip, and it must go on while the page of the setup holds the room.
+static SemaphoreHandle_t xtouchPrinterClientLock = NULL;
+
 // The functions that put the connection with the printer on hold.
 //
 // The lock itself does not know the printer: the connection with the printer
@@ -45,6 +54,59 @@ void xtouch_client_lock_make(void)
         {
             Serial.println(F("[XTouch][Lock] The lock of the connection could not be made"));
         }
+    }
+
+    if (xtouchPrinterClientLock == NULL)
+    {
+        xtouchPrinterClientLock = xSemaphoreCreateRecursiveMutex();
+
+        if (xtouchPrinterClientLock == NULL)
+        {
+            Serial.println(F("[XTouch][Lock] The lock of the printer could not be made"));
+        }
+    }
+}
+
+// Takes the lock of the connection with the printer without waiting.
+//
+// Returns true when the lock was taken.
+bool xtouch_printer_client_lock_try(void)
+{
+    if (xtouchPrinterClientLock == NULL)
+    {
+        return true;
+    }
+
+    return xSemaphoreTakeRecursive(xtouchPrinterClientLock, 0) == pdTRUE;
+}
+
+// Takes the lock of the connection with the printer and waits for it, but not
+// longer than the time given.
+//
+// Returns true when the lock was taken.
+bool xtouch_printer_client_lock_wait_for(uint32_t milliseconds)
+{
+    if (xtouchPrinterClientLock == NULL)
+    {
+        return true;
+    }
+
+    TickType_t ticks = milliseconds / portTICK_PERIOD_MS;
+
+    if (ticks == 0)
+    {
+        ticks = 1;
+    }
+
+    return xSemaphoreTakeRecursive(xtouchPrinterClientLock, ticks) == pdTRUE;
+}
+
+// Gives the lock of the connection with the printer back.
+void xtouch_printer_client_lock_give(void)
+{
+    if (xtouchPrinterClientLock != NULL)
+    {
+        xSemaphoreGiveRecursive(xtouchPrinterClientLock);
     }
 }
 

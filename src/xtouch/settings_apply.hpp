@@ -39,22 +39,20 @@ static void xtouch_settings_apply_now(void)
     // The connection with the printer is made again with the new address.
     xtouch_mqtt_apply_settings();
 
-    // The connection with the instance of BambuBuddy is opened while the
-    // memory of the chip is as whole as it is going to be.
+    // The connection with the instance of BambuBuddy is NOT touched.
     //
-    // The handshake of TLS wants its room in one piece, and the arithmetic of
-    // the key of four thousand and ninety-six bits of the certificate of the
-    // instance wants four pieces of a kilobyte in one piece each. The device
-    // that has just served a page of the setup has its memory in pieces, and
-    // a handshake made then fails with a certificate that is "not trusted"
-    // when the truth is that the chip had no room left.
+    // The device takes these settings only when the place of the status did
+    // not change: the source of the status and the address of the instance
+    // are the same as they were. The connection that is open is therefore the
+    // right one, and it is kept: a connection that is made while the device
+    // is running asks for its room from a memory that is in pieces, and the
+    // handshake of TLS wants twenty kilobytes in one piece. That is why the
+    // device starts itself again when the place of the status changes — the
+    // connection is made at the start of the device, when the memory of the
+    // chip is still whole.
     //
-    // The connection that is opened here is kept, and the questions that
-    // follow use it.
-    if (xtouch_datasource_uses_bambuddy_rest())
-    {
-        xtouch_http_warm_up(xTouchConfig.xTouchBambuddyUrl, XTOUCH_CERTIFICATE_BAMBUDDY);
-    }
+    // The task of the API of BambuBuddy asks again by itself: it reads the
+    // address and the key of the instance every time it asks.
 
     // The source of the status is asked again with the new address.
     xtouch_datasource_apply_settings();

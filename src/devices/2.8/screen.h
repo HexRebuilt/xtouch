@@ -191,58 +191,52 @@ void xtouch_screen_dispFlush(lv_disp_drv_t *disp, const lv_area_t *area, lv_colo
     // The copy is made after the piece went to the panel, so the panel is
     // never held up by the browser that is watching.
     //
-    // The copy waits for room in the room of the pieces, so the device is not
-    // held up for long by a browser that does not read. A piece that does not
-    // fit is dropped, and the portal asks for the screen to be drawn again
-    // when that happens.
-    if (xtouch_mirror_watching())
-    {
-        // The screen does not wait for a portal that has stopped taking the
-        // pieces.
-        //
-        // A browser that is slow — or a network that has gone quiet for a
-        // moment — must not hold the screen of the device. The number of the
-        // pieces the portal has taken says whether it is still there: when
-        // the number does not move, the piece is given up at once.
-        static uint32_t mirrorTaken = 0;
-        static uint32_t mirrorTakenAt = 0;
-
-        uint32_t taken = xtouch_mirror_taken();
-
-        if (taken != mirrorTaken)
-        {
-            mirrorTaken = taken;
-            mirrorTakenAt = millis();
-        }
-
-        bool late = (int32_t)(millis() - mirrorTakenAt) > XTOUCH_MIRROR_LATE;
-
-        uint32_t deadline = millis() + (late ? 0 : XTOUCH_MIRROR_WAIT);
-
-        while (!xtouch_mirror_has_room() && (int32_t)(millis() - deadline) < 0)
-        {
-            delay(1);
-        }
-
-        bool pushed = xtouch_mirror_push((int)area->x1, (int)area->y1, (int)w, (int)h,
-                                         (const uint16_t *)&color_p->full);
-
-#ifdef XTOUCH_PROVISION_TRACE
-        static uint32_t mirrorPieces = 0;
-
-        mirrorPieces++;
-
-        if ((mirrorPieces % 10) == 0 || !pushed)
-        {
-            ConsoleError.printf("[TRACE] the screen: %u pieces, the piece at (%d,%d) %dx%d went in: %d, dropped: %u\n",
-                                (unsigned)mirrorPieces, (int)area->x1, (int)area->y1,
-                                (int)w, (int)h, pushed ? 1 : 0,
-                                (unsigned)xtouch_mirror_drops());
-        }
-#endif
-    }
+    // The room of the pieces takes only the piece of the band that is being
+    // drawn for the browser. The pieces that the device draws for itself are
+    // not copied, and the device never waits for the browser: the screen of
+    // the device is more important than the picture in the browser.
+    xtouch_mirror_push((int)area->x1, (int)area->y1, (int)w, (int)h,
+                       (const uint16_t *)&color_p->full);
 
     lv_disp_flush_ready(disp);
+}
+
+// Draws a band of the screen, so the browser of the portal sees it.
+//
+// The band is one piece of the screen: six lines of it. The framework of the
+// screen is asked to draw that band and nothing else, so the device waits
+// for the browser between the bands and not in the middle of a picture.
+//
+// The screen is drawn here and not in the task of the portal: the framework
+// of the screen belongs to the task of the user alone.
+void xtouch_screen_draw_band(int band)
+{
+    if (band < 0)
+    {
+        return;
+    }
+
+    lv_area_t area;
+
+    area.x1 = 0;
+    area.x2 = XTOUCH_MIRROR_SCREEN_WIDTH - 1;
+    area.y1 = band;
+    area.y2 = band + XTOUCH_MIRROR_BAND_LINES - 1;
+
+    if (area.y2 > XTOUCH_MIRROR_SCREEN_HEIGHT - 1)
+    {
+        area.y2 = XTOUCH_MIRROR_SCREEN_HEIGHT - 1;
+    }
+
+    lv_obj_invalidate_area(lv_scr_act(), &area);
+
+    // The panels that lie over the screen live on the layer on top, and they
+    // have to be copied to the browser as well.
+    lv_obj_invalidate_area(lv_layer_top(), &area);
+
+    // The screen is drawn now and not later: the piece of the band has to be
+    // in the room of the pieces before the browser is asked for it.
+    lv_refr_now(lv_disp_get_default());
 }
 
 void xtouch_screen_touchRead(lv_indev_drv_t *indev_driver, lv_indev_data_t *data)

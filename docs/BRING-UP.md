@@ -390,6 +390,13 @@ The printer takes the certificate of the user.
 
 and the line of the page says `The printer took it.`
 
+**The certificate is read back.** The file of the certificate is read after it
+is written, and a file that cannot be read is not a certificate: the device
+says so and goes on without it. A certificate that cannot be written over a
+broken file of the chip is cut away and written again. The page never says
+that the device has a certificate of the user when the file of the device
+cannot be read.
+
 ### 1.1.5 The test of a section
 
 Every section of the page has a button **TRY THIS SECTION**. The button asks
@@ -459,6 +466,51 @@ the state the button would like: the printer is the only one that knows. The
 bulb is red when the printer is away, because the command cannot go out.
 
 See [§8.2](#82-the-light-of-the-chamber).
+
+### 1.1.6 The rules of the save
+
+The button of the save sends the whole form, and the device has to decide what
+it does with it. There are three rules, and the two of them that decide are in
+`src/xtouch/settings_policy.hpp` — a rule that is away from the network can be
+tried on the host.
+
+**An empty field keeps what the device knows.** The page shows the device that
+is running, so a field that is empty is a field the device has already
+answered. This is the rule of the source of the status in particular:
+
+> A browser that sends no radio at all — a page that was made by an older
+> version of the page, a program that asks the page of the device, a form that
+> was sent without its radio — must not turn the device into another source.
+
+The source that was written here without this rule was the printer itself,
+because a name that is not known is the printer. A browser that sent no radio
+turned a device that was reading the status of BambuBuddy into a device that
+talks to the printer, and the status of the printer stopped coming without
+anybody asking for it. The rule is in
+`src/xtouch/provision_form.hpp` (`xtouch_form_build_settings()`).
+
+**A change of the place of the status makes the device restart.** The *place*
+of the status is the source of the status and the address of the instance of
+BambuBuddy. When either of them changes, the connection to the instance has to
+be made again — and the chip has room for **one** secure connection at a time
+(see [TLS-MEMORY.md](TLS-MEMORY.md)), and the second handshake after the heap
+of the chip has been broken up does not come out well. So the device **restarts**
+instead of changing the connection while it is running:
+
+```
+The settings were stored, restarting
+```
+
+Every other change is applied at once, and the device goes on: the network, the
+fields of the printer, the filaments, the place of the updates. The restart is
+only for the place of the status.
+
+**A fetch never writes the settings.** The page asks the device for the list of
+the spools, for the objects of the plate, for the list of the printers. Those
+questions carry the address of the instance and its key, so that a user can
+look at another instance without changing the device — and **nothing that
+comes back from a question is written into the settings**. The settings are
+written by the save of the page and by nothing else.
 
 ### 1.2 The device is already on the network of the user
 
@@ -641,6 +693,34 @@ network is written in the log:
 When the password is wrong, the device tries again with the same password and
 gives up after the third try; the network is then set up again in the portal.
 
+**The connection with the printer.** The device asks the broker of the printer
+over TLS and the answer of the broker is `20 02 00 00`:
+
+```
+[XTouch][MQTT] Connecting
+[XTouch][MQTT] ---- CONNECTED ----
+[XTouch][TLS room] the printer: 25800 of 49152 bytes out, 62 pieces, the peak 32599, 0 refused
+```
+
+The two numbers of the room are the two numbers that matter when the printer
+is silent: **25 800 bytes out of 49 152** is the normal state of a connected
+printer, and **0 refused** says that the room had room for everything. A
+number of **refused** pieces that is not zero means that the pieces went to
+the memory of the chip, and the memory of the chip is then in pieces — and
+the network of the chip wants a piece of 1536 bytes for every message it
+sends, whatever the size of the message is.
+
+A printer that is connected and that says nothing is a printer that is not
+there:
+
+```
+[XTouch][MQTT] The printer is quiet: the connection is made again
+```
+
+The device makes the connection again, once, and does not tear it down again
+and again. If the line comes many times in a row, the room of the chip is the
+thing to look at (see [docs/TLS-MEMORY.md](TLS-MEMORY.md)).
+
 **When it does not work.**
 
 - "No such network": the name of the network is not the name of the network.
@@ -653,6 +733,45 @@ gives up after the third try; the network is then set up again in the portal.
   not the address of the printer, or the printer is on another network.
 - The screen of the home shows the printer but nothing changes: the code of
   the printer is wrong. The device asks the printer over MQTT with the code.
+- The printer is connected but the reports stop after a few seconds: the
+  memory of the chip is in pieces and the network of the chip cannot make the
+  piece of 1536 bytes that every message of the network wants. The room of
+  the chip is the thing to look at, and the answer of the room is in the log
+  of every connection.
+
+### 2.1 The filaments of the AMS
+
+The device reads the slots of the AMS from the printer itself, and the page
+of the setup says what is in them:
+
+```sh
+curl -sk https://<the address of the device>/ams/list
+```
+
+```json
+{"level":"slots","unit":0,"slot":0,"choices":[
+  {"value":"0:0","label":"AMS 1, slot 1","signal":"Gray PLA | OCCUPIED | 919191FF | GFL99 | 190-240 C","colour":"#919191"},
+  {"value":"0:1","label":"AMS 1, slot 2","signal":"White PLA | OCCUPIED | FEFFFFFF | GFA00 | 190-240 C","colour":"#FEFFFF"},
+  {"value":"0:2","label":"AMS 1, slot 3","signal":"Black PETG | OCCUPIED | 000000FF | GFG00 | 230-270 C","colour":"#000000"},
+  {"value":"0:3","label":"AMS 1, slot 4","signal":"White ASA | OCCUPIED | FFFFFFFF | GFB01 | 240-280 C","colour":"#FFFFFF"},
+  {"value":"-1:0","label":"The external spool","signal":"occupancy unknown | TPU | 000000FF | GFU01 | 200-240 C","colour":"#000000"}]}
+```
+
+Every slot has the **kind** of the material (PLA, PETG, ASA, TPU), the
+**brand** and the profile (`GFL99`, `GFA00`, `GFG00`, `GFB01`, `GFU01`), the
+**colour** in the two forms that the printer uses (the six digits of the
+colour and the eight digits with the alpha), the **temperatures** of the
+nozzle and the **occupancy**.
+
+The colour is a **fact of the printer**, and not a colour that the page
+guesses: the page draws it with the colour that the printer reported.
+
+The external spool is not a slot of an AMS: it is the spool that is not in the
+device, and its occupancy is not known when the printer does not say it.
+
+The kind of the material and the colour of a slot can be set from the device
+and from the page; the external spool cannot take one (the instance does not
+know a slot that is not there, and the device says so instead of guessing).
 
 ---
 
@@ -777,6 +896,33 @@ The words of BambuBuddy are in capitals, and the rule does not lower them.
 **The numbers are whole degrees.** The screen shows whole degrees, and the
 model holds fractions: the nozzle of a printer that is at 9.09 degrees is
 shown as 9. This is the way the printer's own MQTT has always shown it.
+
+### 4.2 The list of the printers of the account
+
+The device asks the instance for the list of the printers of the account, and
+it does it **through a filter**: the answer of the instance carries every field
+of every printer of the account — thirty fields and more for each one — and the
+room of the chip does not hold that. The filter keeps the number and the serial
+of every printer and nothing else.
+
+The reader is in `src/xtouch/printers_list.hpp`, and it is tried on the host by
+`test/native/printers_list_test.cpp`, which reads the answer that the instance
+really gave.
+
+**The printer of the device.** The serial that the source names comes first,
+and the serial of the printer the device was set up with is the second one.
+A serial that the account does not hold finds **nothing**: the printer of the
+device is not in the account, and the status of another printer is not the
+status of the device. When neither serial is known, the first printer of the
+account is the printer of the device.
+
+The rule is the same in the device and in the test of the section `status`, so
+that the page and the device always look at the same printer:
+
+```
+BambuBuddy holds 1 printer.
+BambuBuddy answered with the status of the printer: the status can come from it.
+```
 
 ---
 
@@ -1027,8 +1173,40 @@ build is made with `XTOUCH_HEAP_TRACE`:
 
 The two connections of TLS (the printer and the browser of the page) are the
 other big piece of memory. The library of TLS of the core is built again with
-a smaller content length, so a connection asks for 8 525 bytes per buffer
-instead of 16 717. The plan is in [TLS-MEMORY.md](TLS-MEMORY.md).
+a smaller content length, so a connection asks for 5 453 bytes per buffer of
+the inward room and 2 381 bytes per buffer of the outward room instead of
+16 717. The plan is in [TLS-MEMORY.md](TLS-MEMORY.md).
+
+### 8.1.1 The memory of the chip, and the network of the chip
+
+The memory of the chip is the memory of the screen and the memory of the two
+connections of TLS at the same time, and the network of the chip takes its
+pieces out of it too. The numbers of a boot that works:
+
+| what | bytes |
+|---|---|
+| the memory of the chip at the start of the program | 217 740 free, **112 628 in one piece** |
+| the room of TLS (taken before the radio) | 49 152 |
+| what is left after the room | 168 596 free, **63 476 in one piece** |
+| after the radio | about 52 000 free, 2 400–13 000 in one piece |
+| the connection of the printer | 25 800 out of the room of TLS |
+| the browser of the page | 24 765–24 882 out of the room of TLS, given back when it is gone |
+
+The number that is watched is the **biggest piece**: the network of the chip
+copies **every** message it sends into a piece of **1536 bytes**, whatever the
+size of the message is (`LWIP_NETIF_TX_SINGLE_PBUF` of ESP-IDF), and a piece
+of the memory of the chip that is too small is a message that does not go out.
+The rule that follows from it is:
+
+> **The biggest piece of the memory of the chip stays above 1600 bytes.** Below
+> that, the printer's reports stop and the page of the setup does not open.
+
+The room of the pieces of the network (6 400 bytes in the slow memory of the
+clock) and the room of TLS keep that number above the wall. **No room is
+carved out of the memory of the chip after the radio is up**: a room of 16 384
+bytes carved out of the heap after the radio left the chip with 11 764 bytes
+in one piece, the radio associated with the network and no packet went out —
+the printer could not be reached at all and the page of the setup was closed.
 
 ---
 
@@ -1094,6 +1272,7 @@ update itself; the other one (`xtouch28-full`) is flashed over USB.
 | The device is on the wrong printer | Choose the printer in the portal, or fill the code of the printer in by hand. |
 | The status does not come | Check the source of the status and its fields in the editor of the AMS (the row `STS`) or in the third step of the portal. |
 | The firmware has to go back | Flash the build that was on the device before over USB. The settings and the secrets of the device stay in the flash. |
+| The name of the server was not found | The address in the settings is not a name that the network of the user can answer. The device says so by name, and not with the error of the last thing it did. Check the spelling of the address of the instance in the section `filament`. |
 
 ### 10.1 The screen of the problem
 
@@ -1148,3 +1327,6 @@ device:
 | The test | What it tries |
 |---|---|
 | `test/native/materials_source_test.cpp` | That a fetch of the spools uses the right address and the right key, and that it writes nothing |
+| `test/native/settings_policy_test.cpp` | That a change of the network makes the device restart, that a change of the place of the status makes it restart, and that anything else is applied at once |
+| `test/native/printers_list_test.cpp` | That the list of the printers of the account is read through the filter, that the rooms are big enough, and that the printer of the device is found in the list |
+| `test/native/provision_test.cpp` | That an empty field of the form keeps what the device knows — the source of the status in particular |

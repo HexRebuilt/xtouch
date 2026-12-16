@@ -1879,7 +1879,8 @@ static bool xtouch_portal_page_to(bool (*write)(void *context, const char *data,
 // A page that says "the device restarts" when the device does not restart
 // teaches the user that the page of the setup is broken: the device stays
 // there, the browser stays there, and nobody knows what to do.
-static size_t xtouch_portal_done(char *out, size_t outLen, const char *deviceName, bool willRestart)
+static size_t xtouch_portal_done(char *out, size_t outLen, const char *deviceName, bool willRestart,
+                                 const char *why = NULL)
 {
     if (out == NULL || outLen == 0)
     {
@@ -1895,10 +1896,14 @@ static size_t xtouch_portal_done(char *out, size_t outLen, const char *deviceNam
 
     if (willRestart)
     {
+        // The reason of the start is said: the user waits for the device to
+        // come back, and he wants to know what it is doing in the meantime.
+        const char *reason = (why != NULL && why[0] != '\0') ? why : "to join the new network";
+
         snprintf(what, sizeof(what),
-                 "<p>The device %s starts itself again in a few seconds to join the new network.</p>\n"
+                 "<p>The device %s starts itself again in a few seconds %s.</p>\n"
                  "<p>The page can be closed. The screen of the device shows when it is connected.</p>\n",
-                 name);
+                 name, reason);
     }
     else
     {

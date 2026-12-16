@@ -129,6 +129,24 @@ g++ -std=c++14 -O1 -Wall \
 
 "$OUT/provision_portal_test"
 
+# The cipher of the records of TLS.
+#
+# The device sent the body of its record of TLS in the clear, so the broker of
+# the printer refused the connection. The cause was the cipher of the hardware
+# of the chip. The test says that the cipher of the software is right for a
+# body of 60 bytes, which is the length of the MQTT CONNECT of the device,
+# and that the configuration of the project does not take the cipher of the
+# hardware.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$MBEDTLS/include" \
+    -DXTOUCH_REPO_ROOT="\"$ROOT\"" \
+    "$ROOT/test/native/cipher_test.cpp" \
+    -o "$OUT/cipher_test" \
+    "$MBEDTLS/library/libmbedcrypto.a"
+
+"$OUT/cipher_test"
+
 # The arithmetic of the time of the day.
 #
 # The device has to know the time of the day: a chip whose clock says the
@@ -192,6 +210,25 @@ g++ -std=c++14 -O1 -Wall \
 
 cd "$ROOT"
 "$OUT/provision_tls_test"
+
+# The room of the small pieces of mbedTLS.
+#
+# The test needs the library with the hook of the memory: the library has to
+# ask the room of the chip for its pieces, the way it does on the device.
+MBEDTLS_PLATFORM=$("$ROOT/test/host/mbedtls-platform.sh")
+
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$MBEDTLS_PLATFORM/include" \
+    -DMBEDTLS_PLATFORM_MEMORY \
+    "$ROOT/test/native/tls_room_test.cpp" \
+    "$ROOT/src/xtouch/tls_room.cpp" \
+    -L"$MBEDTLS_PLATFORM/library" \
+    -lmbedtls -lmbedx509 -lmbedcrypto \
+    -o "$OUT/tls_room_test"
+
+cd "$ROOT"
+"$OUT/tls_room_test"
 
 # OpenSSL has the last word on the certificate: a certificate that OpenSSL
 # cannot read is a certificate no browser will read either.
@@ -288,6 +325,38 @@ g++ -std=c++14 -O1 -Wall \
 
 "$OUT/datasource_filter_test"
 
+# The address of the instance of BambuBuddy and its key. The two are taken
+# as one piece: a reader that took them at two different moments could get
+# the address of one instance and the key of another one.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    "$ROOT/test/native/instance_pair_test.cpp" \
+    -o "$OUT/instance_pair_test"
+
+"$OUT/instance_pair_test"
+
+# The words of a refusal of the instance. A number is nothing that a user can
+# do anything about.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    "$ROOT/test/native/refusal_words_test.cpp" \
+    -o "$OUT/refusal_words_test"
+
+"$OUT/refusal_words_test"
+
+# The list of the printers of the account of BambuBuddy. The answer carries
+# every field of every printer of the account, and only the number and the
+# serial of the printer may stay in the reader.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$ARDUINO_JSON" \
+    -DARDUINOJSON_ENABLE_STD_STRING=0 \
+    -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 \
+    "$ROOT/test/native/printers_list_test.cpp" \
+    -o "$OUT/printers_list_test"
+
+"$OUT/printers_list_test"
+
 # The ask of the small pieces of TLS. The test reads the room of the library
 # after the ask, so the ask is not only counted: the room is filled here, and
 # the test reads what the library was told.
@@ -301,6 +370,17 @@ g++ -std=c++14 -O1 -Wall \
     -o "$OUT/tls_frag_test"
 
 "$OUT/tls_frag_test"
+
+# The packet of MQTT goes out in one piece.
+#
+# The library of MQTT writes a packet in three pieces, and the bridge of
+# BambuBuddy closes the connection when the packet comes in pieces.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    "$ROOT/test/native/outgoing_buffer_test.cpp" \
+    -o "$OUT/outgoing_buffer_test"
+
+"$OUT/outgoing_buffer_test"
 
 # The rule of the network of the device: the device takes the settings that
 # the page stored, and it starts itself again only when the network changed.
@@ -331,6 +411,32 @@ g++ -std=c++14 -O1 -Wall \
     -o "$OUT/materials_source_test"
 
 "$OUT/materials_source_test"
+
+# The information of the filaments: what the printer says about its spools
+# and what the instance of BambuBuddy says about them. The two answers are
+# put together, and the newer one only fills what the older one does not say.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$ARDUINO_JSON" \
+    -DARDUINOJSON_ENABLE_STD_STRING=0 \
+    -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 \
+    "$ROOT/test/native/ams_inventory_test.cpp" \
+    -o "$OUT/ams_inventory_test"
+
+"$OUT/ams_inventory_test"
+
+# The room of the pieces of the network.
+#
+# The network of the chip copies every message it sends into a piece of
+# memory of 1536 bytes, and the memory of the chip is in bits when the printer
+# is connected. The room of the network keeps the pieces of the network out of
+# the memory of the chip.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    "$ROOT/test/native/net_room_test.cpp" \
+    -o "$OUT/net_room_test"
+
+"$OUT/net_room_test"
 
 # The list of the updates is written by a script of the build, so it has a
 # test of its own.

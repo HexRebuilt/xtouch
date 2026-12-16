@@ -2,6 +2,7 @@
 #include "materials_catalogue.h"
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // The material library store.
@@ -12,7 +13,14 @@
 // is not copied here: there are hundreds of them and the memory of the
 // device is small.
 
-static XTouchMaterial xtouch_material_store[XTOUCH_MATERIAL_MAX];
+// The store is in the memory of the chip, not in the memory of the program.
+//
+// The memory of the program is full: the link of the firmware does not fit
+// any more, and the store of the materials is the biggest thing the device
+// holds that is not the screen, the printer or the page of the setup. The
+// memory of the chip has room for it: the store is asked for once, when the
+// program starts, and it is never given back.
+static XTouchMaterial *xtouch_material_store = NULL;
 static int xtouch_material_count = 0;
 
 // The generic material of the kind that was asked for last. It is copied out
@@ -34,7 +42,14 @@ static void xtouch_materials_copy(char *destination, size_t size, const char *so
 void xtouch_materials_init(void)
 {
     xtouch_material_count = 0;
-    memset(xtouch_material_store, 0, sizeof(xtouch_material_store));
+
+    if (xtouch_material_store != NULL)
+    {
+        memset(xtouch_material_store, 0, XTOUCH_MATERIAL_MAX * sizeof(XTouchMaterial));
+        return;
+    }
+
+    xtouch_material_store = (XTouchMaterial *)calloc(XTOUCH_MATERIAL_MAX, sizeof(XTouchMaterial));
 }
 
 int xtouch_materials_count(void)
@@ -44,7 +59,7 @@ int xtouch_materials_count(void)
 
 const XTouchMaterial *xtouch_materials_get(int index)
 {
-    if (index < 0 || index >= xtouch_material_count)
+    if (index < 0 || index >= xtouch_material_count || xtouch_material_store == NULL)
     {
         return NULL;
     }
@@ -53,7 +68,7 @@ const XTouchMaterial *xtouch_materials_get(int index)
 
 int xtouch_materials_find_index_by_id(const char *id)
 {
-    if (id == NULL || id[0] == '\0')
+    if (id == NULL || id[0] == '\0' || xtouch_material_store == NULL)
     {
         return -1;
     }
@@ -139,7 +154,7 @@ int xtouch_materials_add(const char *id, const char *type, const char *name, con
     int index = xtouch_materials_find_index_by_id(id);
     if (index < 0)
     {
-        if (xtouch_material_count >= XTOUCH_MATERIAL_MAX)
+        if (xtouch_material_store == NULL || xtouch_material_count >= XTOUCH_MATERIAL_MAX)
         {
             return -1;
         }
@@ -182,6 +197,11 @@ void xtouch_materials_clear_remote(void)
 {
     // The materials the user typed in on the device are his own: they stay.
     // The spools of the account are replaced by the fresh list of the source.
+    if (xtouch_material_store == NULL)
+    {
+        return;
+    }
+
     int write = 0;
     for (int read = 0; read < xtouch_material_count; read++)
     {

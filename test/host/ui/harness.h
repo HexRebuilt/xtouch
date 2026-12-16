@@ -97,6 +97,11 @@ extern "C" {
     void ui_provision_update(void);
     bool ui_provision_is_open(void);
 
+    // Says on the screen that something is wrong, and takes the words of the
+    // problem away again.
+    void ui_provision_problem(const char *title, const char *message);
+    void ui_provision_problem_clear(void);
+
     // The room the code of the network needs for the given text.
     size_t ui_provision_code_room(size_t payloadLen);
 
@@ -171,6 +176,8 @@ extern "C" {
     // The panels of the top layer of the device.
     lv_obj_t *ui_confirmPanel_create(lv_obj_t *parent);
     lv_obj_t *ui_hmsPanel_create(lv_obj_t *parent);
+    extern lv_obj_t *ui_confirmComponent;
+    extern lv_obj_t *ui_hmsComponent;
 
     // The font of the marks of the device. The test looks at the marks, so
     // it has to know which of them the font really has.

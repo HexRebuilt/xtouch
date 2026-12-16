@@ -148,7 +148,7 @@ static void test_printer_payload(void)
               "humidity": 4,
               "temp": 25.0,
               "tray": [
-                {"id": 0, "tray_type": "PLA", "tray_color": "FF0000FF", "tray_info_idx": "GFL99", "remain": 80},
+                {"id": 0, "tray_type": "PLA", "tray_color": "FF0000FF", "tray_info_idx": "GFL99", "tray_id_name": "PLA Basic", "remain": 80},
                 {"id": 1, "tray_type": "PETG", "tray_color": "00FF00FF", "tray_info_idx": "GFG99", "remain": 40},
                 {"id": 2, "tray_type": "", "tray_color": "", "tray_info_idx": "", "remain": 0},
                 {"id": 3, "tray_type": "ABS", "tray_color": "FFFFFFFF", "tray_info_idx": "GFB99", "remain": 15}
@@ -192,6 +192,8 @@ static void test_printer_payload(void)
 
     checkString(unit->trays[0].tray_type, "PLA", "the material of slot 0");
     checkString(unit->trays[0].tray_info_idx, "GFL99", "the filament id of slot 0");
+    checkString(unit->trays[0].tray_sub_brands, "PLA Basic",
+                "the brand/profile of slot 0");
     checkInt(unit->trays[0].remain, 80, "the remaining filament of slot 0");
     checkString(unit->trays[1].tray_type, "PETG", "the material of slot 1");
     checkInt(unit->trays[3].remain, 15, "the remaining filament of slot 3");
@@ -363,21 +365,22 @@ static void test_bambuddy_rest_payload(void)
       "speed_level": 2,
       "cooling_fan_speed": 100,
       "tray_now": 2,
+      "tray_exist_bits": "f",
       "ams": [
         {
           "id": 0,
           "humidity": 4,
           "temp": 25.0,
           "tray": [
-            {"id": 0, "tray_type": "PLA", "tray_color": "FF0000FF", "tray_info_idx": "GFL99", "remain": 80, "exists": true},
-            {"id": 1, "tray_type": "PETG", "tray_color": "00FF00FF", "tray_info_idx": "GFG99", "remain": 40, "exists": true},
-            {"id": 2, "tray_type": "", "tray_color": "", "tray_info_idx": "", "remain": 0, "exists": false},
-            {"id": 3, "tray_type": "ABS", "tray_color": "FFFFFFFF", "tray_info_idx": "GFB99", "remain": 15, "exists": false}
+            {"id": 0, "tray_type": "PLA", "tray_color": "919191FF", "tray_info_idx": "GFL99", "tray_sub_brands": "Bambu PLA Basic", "nozzle_temp_min": 190, "nozzle_temp_max": 240, "remain": 80, "exists": true},
+            {"id": 1, "tray_type": "PETG", "tray_color": "00FF00", "tray_info_idx": "GFG99", "tray_sub_brands": "PETG HF", "nozzle_temp_min": 230, "nozzle_temp_max": 250, "remain": 40, "exists": true},
+            {"id": 2, "tray_type": "ABS", "tray_color": "A0A0A0", "tray_info_idx": "GFB99", "tray_sub_brands": "ABS Basic", "nozzle_temp_min": 230, "nozzle_temp_max": 270, "remain": 15, "exists": false},
+            {"id": 3, "tray_type": "", "tray_color": "", "tray_info_idx": "", "tray_sub_brands": "", "remain": 0, "exists": false}
           ]
         }
       ],
       "vt_tray": [
-        {"id": 254, "tray_type": "TPU", "tray_color": "FF00FFFF", "remain": 60, "exists": true}
+        {"id": 254, "tray_type": "TPU", "tray_color": "FF00FFFF", "tray_info_idx": "GFU99", "tray_sub_brands": "TPU", "nozzle_temp_min": 200, "nozzle_temp_max": 240, "remain": 60, "exists": true}
       ]
     })JSON";
 
@@ -394,19 +397,420 @@ static void test_bambuddy_rest_payload(void)
     checkInt(bambuStatus.ams_unit_count, 1, "one unit");
     checkInt(bambuStatus.ams_units[0].id, 0, "the id of the unit");
     checkString(bambuStatus.ams_units[0].trays[0].tray_type, "PLA", "the material of slot 0");
-    checkString(bambuStatus.ams_units[0].trays[0].tray_info_idx, "GFL99", "the filament id of slot 0");
-    checkInt(bambuStatus.ams_units[0].trays[0].remain, 80, "the filament that is left in slot 0");
+    checkString(bambuStatus.ams_units[0].trays[0].tray_color, "919191FF",
+                "the colour of slot 0");
+    checkString(bambuStatus.ams_units[0].trays[0].tray_info_idx, "GFL99",
+                "the filament id of slot 0");
+    checkString(bambuStatus.ams_units[0].trays[0].tray_sub_brands, "Bambu PLA Basic",
+                "the brand/profile of slot 0");
+    checkInt(bambuStatus.ams_units[0].trays[0].nozzle_temp_min, 190,
+             "the lowest temperature of slot 0");
+    checkInt(bambuStatus.ams_units[0].trays[0].nozzle_temp_max, 240,
+             "the highest temperature of slot 0");
+    checkInt(bambuStatus.ams_units[0].trays[0].remain, 80,
+             "the filament that is left in slot 0");
 
-    // The answer of the instance is the authority: slot 3 carries the
-    // settings of a material, but no spool is in it.
+    // Both forms of the colour are kept as the source gave them.
+    checkString(bambuStatus.ams_units[0].trays[1].tray_color, "00FF00",
+                "the six-digit colour of slot 1");
+
+    // The per-slot answer of the instance is the authority, even when the
+    // global mask says that every slot holds a spool.
     check(bambuStatus.ams_units[0].trays[0].exist, "slot 0 holds a spool");
     check(bambuStatus.ams_units[0].trays[1].exist, "slot 1 holds a spool");
     check(!bambuStatus.ams_units[0].trays[2].exist, "slot 2 is empty");
     check(!bambuStatus.ams_units[0].trays[3].exist, "slot 3 has no spool in it");
+    checkString(bambuStatus.ams_units[0].trays[2].tray_type, "ABS",
+                "slot 2 keeps the material it is configured for");
 
     checkInt(bambuStatus.vt_tray_count, 1, "one external spool");
     check(bambuStatus.vt_tray[0].exist, "the external spool holds a spool");
     checkString(bambuStatus.vt_tray[0].tray_type, "TPU", "the material of the external spool");
+    checkString(bambuStatus.vt_tray[0].tray_sub_brands, "TPU",
+                "the brand/profile of the external spool");
+}
+
+// ---------------------------------------------------------------------------
+// REST keeps the details that an incomplete MQTT answer cannot deliver
+
+static void test_rest_inventory_is_preferred(void)
+{
+    printf("REST details over incomplete MQTT\n");
+
+    memset(&bambuStatus, 0, sizeof(bambuStatus));
+
+    const char *restPayload = R"JSON(
+    {
+      "ams": [
+        {
+          "id": 0,
+          "tray": [
+            {"id": 0, "tray_type": "PLA", "tray_color": "919191FF",
+             "tray_info_idx": "GFL99", "tray_sub_brands": "Bambu PLA Basic",
+             "nozzle_temp_min": 190, "nozzle_temp_max": 240,
+             "remain": 80, "exists": true}
+          ]
+        }
+      ]
+    })JSON";
+
+    DynamicJsonDocument rest(2048);
+    check(deserializeJson(rest, restPayload) == DeserializationError::Ok,
+          "the REST answer is read");
+    xtouch_ams_parse_status_payload(rest.as<JsonVariant>());
+
+    const char *mqttPayload = R"JSON(
+    {
+      "ams": [
+        {
+          "id": 0,
+          "tray": [
+            {"id": 0, "tray_type": "PLA", "tray_color": "FF0000FF",
+             "remain": 80}
+          ]
+        }
+      ]
+    })JSON";
+
+    DynamicJsonDocument mqtt(2048);
+    check(deserializeJson(mqtt, mqttPayload) == DeserializationError::Ok,
+          "the incomplete MQTT answer is read");
+    xtouch_ams_parse_status_payload(mqtt.as<JsonVariant>());
+
+    XTouchAmsTray *tray = &bambuStatus.ams_units[0].trays[0];
+    checkString(tray->tray_color, "FF0000FF", "MQTT keeps the colour it delivered");
+    checkString(tray->tray_sub_brands, "Bambu PLA Basic",
+                "REST keeps the brand/profile MQTT omitted");
+    checkString(tray->tray_info_idx, "GFL99", "REST keeps the filament id MQTT omitted");
+    checkInt(tray->nozzle_temp_min, 190, "REST keeps the minimum temperature MQTT omitted");
+    checkInt(tray->nozzle_temp_max, 240, "REST keeps the maximum temperature MQTT omitted");
+    check(tray->exist, "REST keeps the occupancy MQTT omitted");
+    // A newer MQTT answer that says the slot is empty keeps its occupancy.
+    // The older REST answer must not put a spool back into the slot.
+    const char *emptyPayload = R"JSON(
+    {
+      "ams": [
+        {
+          "id": 0,
+          "tray": [
+            {"id": 0, "tray_type": "", "tray_color": "",
+             "remain": 0, "exists": false}
+          ]
+        }
+      ]
+    })JSON";
+
+    DynamicJsonDocument empty(2048);
+    check(deserializeJson(empty, emptyPayload) == DeserializationError::Ok,
+          "the empty MQTT answer is read");
+    xtouch_ams_parse_status_payload(empty.as<JsonVariant>());
+
+    tray = &bambuStatus.ams_units[0].trays[0];
+    check(!tray->exist, "the newer MQTT occupancy is not hidden by REST");
+    checkString(tray->tray_type, "",
+                "an empty kind reported by MQTT is not hidden by REST");
+    checkString(tray->tray_color, "",
+                "an empty colour reported by MQTT is not hidden by REST");
+    checkString(tray->tray_sub_brands, "Bambu PLA Basic",
+                "REST still fills the brand/profile MQTT omitted");
+
+    // An MQTT answer that carries every field is complete and replaces the
+    // older REST details.
+    const char *completePayload = R"JSON(
+    {
+      "ams": [
+        {
+          "id": 0,
+          "tray": [
+            {"id": 0, "tray_type": "PLA", "tray_color": "00FF00FF",
+             "tray_info_idx": "GFL95", "tray_sub_brands": "PLA High Speed",
+             "nozzle_temp_min": 200, "nozzle_temp_max": 230,
+             "remain": 70, "exists": true}
+          ]
+        }
+      ]
+    })JSON";
+
+    DynamicJsonDocument complete(2048);
+    check(deserializeJson(complete, completePayload) == DeserializationError::Ok,
+          "the complete MQTT answer is read");
+    xtouch_ams_parse_status_payload(complete.as<JsonVariant>());
+
+    tray = &bambuStatus.ams_units[0].trays[0];
+    checkString(tray->tray_info_idx, "GFL95", "a complete MQTT answer replaces the filament id");
+    checkString(tray->tray_sub_brands, "PLA High Speed",
+                "a complete MQTT answer replaces the brand/profile");
+    checkInt(tray->nozzle_temp_min, 200,
+             "a complete MQTT answer replaces the minimum temperature");
+    checkInt(tray->nozzle_temp_max, 230,
+             "a complete MQTT answer replaces the maximum temperature");
+}
+
+// ---------------------------------------------------------------------------
+// A later REST answer replaces the details that MQTT could not deliver
+
+static void test_rest_replaces_incomplete_mqtt(void)
+{
+    printf("REST after incomplete MQTT\n");
+
+    memset(&bambuStatus, 0, sizeof(bambuStatus));
+
+    const char *mqttPayload = R"JSON(
+    {
+      "ams": [
+        {
+          "id": 0,
+          "tray": [
+            {"id": 0, "tray_type": "PLA", "tray_color": "FF0000FF",
+             "remain": 80}
+          ]
+        }
+      ]
+    })JSON";
+
+    DynamicJsonDocument mqtt(2048);
+    check(deserializeJson(mqtt, mqttPayload) == DeserializationError::Ok,
+          "the incomplete MQTT answer is read");
+    xtouch_ams_parse_status_payload(mqtt.as<JsonVariant>());
+
+    const char *restPayload = R"JSON(
+    {
+      "ams": [
+        {
+          "id": 0,
+          "tray": [
+            {"id": 0, "tray_type": "PLA", "tray_color": "919191FF",
+             "tray_info_idx": "GFL99", "tray_sub_brands": "Bambu PLA Basic",
+             "nozzle_temp_min": 190, "nozzle_temp_max": 240,
+             "remain": 80, "exists": true}
+          ]
+        }
+      ]
+    })JSON";
+
+    DynamicJsonDocument rest(2048);
+    check(deserializeJson(rest, restPayload) == DeserializationError::Ok,
+          "the REST answer is read");
+    xtouch_ams_parse_status_payload(rest.as<JsonVariant>());
+
+    XTouchAmsTray *tray = &bambuStatus.ams_units[0].trays[0];
+    checkString(tray->tray_color, "919191FF", "REST keeps its exact colour");
+    checkString(tray->tray_info_idx, "GFL99", "REST keeps the filament id");
+    checkString(tray->tray_sub_brands, "Bambu PLA Basic",
+                "REST keeps the brand/profile");
+    checkInt(tray->nozzle_temp_min, 190, "REST keeps the minimum temperature");
+    checkInt(tray->nozzle_temp_max, 240, "REST keeps the maximum temperature");
+    check(tray->exist, "REST keeps the occupancy");
+}
+
+// ---------------------------------------------------------------------------
+// The printer's status and the status of BambuBuddy do not mix
+
+static void test_inventory_families_do_not_mix(void)
+{
+    printf("separate inventory families\n");
+
+    memset(&bambuStatus, 0, sizeof(bambuStatus));
+
+    const char *bambuPayload = R"JSON(
+    {
+      "ams": [
+        {
+          "id": 0,
+          "tray": [
+            {"id": 0, "tray_type": "PLA", "tray_color": "919191FF",
+             "tray_info_idx": "GFL99", "tray_sub_brands": "Bambu PLA Basic",
+             "nozzle_temp_min": 190, "nozzle_temp_max": 240, "exists": true}
+          ]
+        }
+      ]
+    })JSON";
+
+    DynamicJsonDocument bambu(2048);
+    check(deserializeJson(bambu, bambuPayload) == DeserializationError::Ok,
+          "the BambuBuddy answer is read");
+    xtouch_ams_parse_status_payload(bambu.as<JsonVariant>());
+
+    const char *printerPayload = R"JSON(
+    {
+      "print": {
+        "ams": {
+          "ams": [
+            {"id": 0, "tray": [
+              {"id": 0, "tray_type": "PLA", "tray_color": "FF0000FF"}
+            ]}
+          ]
+        }
+      },
+      "ams": {"tray_exist_bits": "1"}
+    })JSON";
+
+    DynamicJsonDocument printer(2048);
+    check(deserializeJson(printer, printerPayload) == DeserializationError::Ok,
+          "the printer's answer is read");
+    xtouch_ams_parse_status_payload(printer.as<JsonVariant>());
+
+    XTouchAmsTray *tray = &bambuStatus.ams_units[0].trays[0];
+    checkString(tray->tray_sub_brands, "",
+                "BambuBuddy details do not leak into the printer's status");
+    checkInt(tray->nozzle_temp_min, 0,
+             "BambuBuddy temperatures do not leak into the printer's status");
+
+    const char *incompleteBambuPayload = R"JSON(
+    {
+      "ams": [
+        {
+          "id": 0,
+          "tray": [
+            {"id": 0, "tray_type": "PLA", "tray_color": "FF0000FF"}
+          ]
+        }
+      ]
+    })JSON";
+
+    DynamicJsonDocument incompleteBambu(2048);
+    check(deserializeJson(incompleteBambu, incompleteBambuPayload) ==
+              DeserializationError::Ok,
+          "the incomplete BambuBuddy answer is read");
+    xtouch_ams_parse_status_payload(incompleteBambu.as<JsonVariant>());
+
+    tray = &bambuStatus.ams_units[0].trays[0];
+    checkString(tray->tray_sub_brands, "",
+                "printer details do not leak into the BambuBuddy status");
+    checkInt(tray->nozzle_temp_min, 0,
+             "printer temperatures do not leak into the BambuBuddy status");
+}
+
+// ---------------------------------------------------------------------------
+// Details belong to the unit and the slot that reported them
+
+static void test_inventory_identity_is_checked(void)
+{
+    printf("inventory identity checks\n");
+
+    memset(&bambuStatus, 0, sizeof(bambuStatus));
+
+    const char *firstUnitPayload = R"JSON(
+    {
+      "ams": [
+        {
+          "id": 0,
+          "tray": [
+            {"id": 0, "tray_type": "PLA", "tray_color": "919191FF",
+             "tray_info_idx": "GFL99", "tray_sub_brands": "Bambu PLA Basic",
+             "nozzle_temp_min": 190, "nozzle_temp_max": 240, "exists": true}
+          ]
+        }
+      ]
+    })JSON";
+
+    DynamicJsonDocument firstUnit(2048);
+    check(deserializeJson(firstUnit, firstUnitPayload) == DeserializationError::Ok,
+          "the first unit is read");
+    xtouch_ams_parse_status_payload(firstUnit.as<JsonVariant>());
+
+    const char *otherUnitPayload = R"JSON(
+    {
+      "ams": [
+        {
+          "id": 1,
+          "tray": [
+            {"id": 0, "tray_type": "PLA", "tray_color": "FF0000FF"}
+          ]
+        }
+      ]
+    })JSON";
+
+    DynamicJsonDocument otherUnit(2048);
+    check(deserializeJson(otherUnit, otherUnitPayload) == DeserializationError::Ok,
+          "the other unit is read");
+    xtouch_ams_parse_status_payload(otherUnit.as<JsonVariant>());
+
+    XTouchAmsTray *tray = &bambuStatus.ams_units[0].trays[0];
+    checkInt(bambuStatus.ams_units[0].id, 1, "the id of the new unit");
+    checkString(tray->tray_sub_brands, "",
+                "the details of another unit do not leak into the new unit");
+    checkInt(tray->nozzle_temp_min, 0,
+             "the temperatures of another unit do not leak into the new unit");
+}
+
+// ---------------------------------------------------------------------------
+// A slot left out by a newer answer keeps the older details
+
+static void test_omitted_bambu_slot_is_kept(void)
+{
+    printf("an omitted BambuBuddy slot\n");
+
+    memset(&bambuStatus, 0, sizeof(bambuStatus));
+
+    const char *restPayload = R"JSON(
+    {
+      "ams": [
+        {
+          "id": 0,
+          "tray": [
+            {"id": 0, "tray_type": "PLA", "tray_color": "919191FF",
+             "tray_info_idx": "GFL99", "tray_sub_brands": "Bambu PLA Basic",
+             "nozzle_temp_min": 190, "nozzle_temp_max": 240, "exists": true},
+            {"id": 2, "tray_type": "ABS", "tray_color": "A0A0A0",
+             "tray_info_idx": "GFB99", "tray_sub_brands": "ABS Basic",
+             "nozzle_temp_min": 230, "nozzle_temp_max": 270, "exists": true}
+          ]
+        }
+      ]
+    })JSON";
+
+    DynamicJsonDocument rest(2048);
+    check(deserializeJson(rest, restPayload) == DeserializationError::Ok,
+          "the REST answer is read");
+    xtouch_ams_parse_status_payload(rest.as<JsonVariant>());
+
+    const char *mqttPayload = R"JSON(
+    {
+      "ams": [
+        {
+          "id": 0,
+          "tray": [
+            {"id": 0, "tray_type": "PLA", "tray_color": "FF0000FF"}
+          ]
+        }
+      ]
+    })JSON";
+
+    DynamicJsonDocument mqtt(2048);
+    check(deserializeJson(mqtt, mqttPayload) == DeserializationError::Ok,
+          "the MQTT answer with a missing slot is read");
+    xtouch_ams_parse_status_payload(mqtt.as<JsonVariant>());
+
+    XTouchAmsTray *tray = &bambuStatus.ams_units[0].trays[2];
+    checkString(tray->tray_sub_brands, "ABS Basic",
+                "the omitted slot keeps its brand/profile");
+    checkInt(tray->nozzle_temp_min, 230,
+             "the omitted slot keeps its minimum temperature");
+    check(tray->exist, "the omitted slot keeps its occupancy");
+
+    const char *emptySlotPayload = R"JSON(
+    {
+      "ams": [
+        {
+          "id": 0,
+          "tray": [
+            {"id": 2, "tray_type": "ABS", "tray_color": "A0A0A0",
+             "exists": false}
+          ]
+        }
+      ]
+    })JSON";
+
+    DynamicJsonDocument emptySlot(2048);
+    check(deserializeJson(emptySlot, emptySlotPayload) == DeserializationError::Ok,
+          "the answer with an empty slot is read");
+    xtouch_ams_parse_status_payload(emptySlot.as<JsonVariant>());
+
+    tray = &bambuStatus.ams_units[0].trays[2];
+    check(!tray->exist, "the explicit empty answer wins over the older one");
+    check(xtouch_ams_field_known(tray, XTOUCH_AMS_FIELD_EXISTS),
+          "the explicit occupancy is known");
 }
 
 // ---------------------------------------------------------------------------
@@ -516,6 +920,11 @@ int main(void)
     test_printer_payload();
     test_bambuddy_payload();
     test_bambuddy_rest_payload();
+    test_rest_inventory_is_preferred();
+    test_rest_replaces_incomplete_mqtt();
+    test_inventory_families_do_not_mix();
+    test_inventory_identity_is_checked();
+    test_omitted_bambu_slot_is_kept();
     test_two_units();
     test_sparse_trays();
     test_filament_setting_command();

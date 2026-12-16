@@ -436,6 +436,113 @@ and an answer of 0 — the answer of a printer that took the device — was the
 answer of a device that had not tried yet. All of that is fixed, and the
 wording is in the page itself.
 
+### B23 — An empty field does not turn the device into another source — **done**
+
+The page of the setup showed the source of the status as a list of radio
+buttons, and the save wrote the source of the radio that was chosen — **even
+when no radio was chosen at all**. An empty source is the printer, because a
+name that is not known is the printer.
+
+So a browser that sent no radio — a page made by an older version of the page,
+a program that asks the page of the device, a form that was sent without its
+radio — turned a device that was reading the status of BambuBuddy into a
+device that talks to the printer. The MQTT of the printer took the room of the
+chip for its handshake, the page could not be written ("the page could not be
+written"), the name of the instance could not be found, and the connection of
+the instance died.
+
+An empty field now keeps what the device knows. The rule is in
+`src/xtouch/provision_form.hpp` and it is tried on the host by
+`test/native/provision_test.cpp`.
+
+### B24 — A change of the place of the status makes the device restart — **done**
+
+The device holds **one** secure connection at a time (see
+[docs/TLS-MEMORY.md](TLS-MEMORY.md)), and the second handshake after the heap
+of the chip has been broken up does not come out well. A change of the source
+of the status or of the address of the instance has to make a new connection,
+so the device **restarts** instead of changing the connection while it is
+running. Every other change is applied at once, and the device goes on.
+
+The rule is in `src/xtouch/settings_policy.hpp` and it is tried on the host by
+`test/native/settings_policy_test.cpp`.
+
+### B25 — The list of the printers of the account fits in the room — **done**
+
+The test of the section `status` read the list of the printers of the account
+into a room of two kilobytes, and the answer of the instance is seven hundred
+bytes **for one printer** — thirty fields and more for each one. The room was
+too small, the answer came back with "no room", and the test said "BambuBuddy
+answered with no printer": the page said that the status could not come from
+the instance, while the device was reading it every minute.
+
+The list is read through a filter that keeps the number and the serial of every
+printer and nothing else. The reader is in `src/xtouch/printers_list.hpp`, it
+is used by the device and by the test, and it is tried on the host by
+`test/native/printers_list_test.cpp` — with the answer that the instance
+really gave.
+
+### B26 — The printer talks and the page comes whole — **done**
+
+Two things were broken at the same time, and both of them looked like the
+fault of the library of TLS.
+
+**The printer went quiet after a few seconds.** The device was connected, the
+broker answered, and the reports stopped. The cause was not the TLS and not
+the MQTT: the network of the chip copies **every** message it sends into a
+piece of **1536 bytes**, whatever the size of the message is
+(`LWIP_NETIF_TX_SINGLE_PBUF` of ESP-IDF), and the memory of the chip was in
+pieces — the biggest piece fell to 356 bytes at the very moment the data of
+the broker began to arrive. The room of the pieces of the network (the slow
+memory of the clock of the chip) and the room of TLS keep that number above
+the wall.
+
+The size of the room of TLS was the other half of it: a room of 53 248 bytes
+is carved out of the **biggest piece** of the chip, and the radio of the chip
+then breaks the leftover differently (20 468 bytes in one piece instead of
+42 996). The room is **49 152** bytes now, and the printer reads nineteen
+messages a second for as long as it is asked to.
+
+**The page of the setup came half way.** The page holds the lock of the room of
+the chip for the whole handshake of the browser, the printer is not read
+during that time, and a printer that is not read closes its window: the
+window of the device went down to 0, 16, 27 and 281 bytes and the broker
+stopped sending. There are **two** locks now: the lock of the room of the
+chip and the lock of the connection to the printer. The printer keeps talking
+while the page holds the room.
+
+The page comes whole now: **eight fetches out of eight**, every one of them
+of the 27 166 bytes of the page, with the printer connected and no crash.
+
+The whole story is in [docs/TLS-MEMORY.md](TLS-MEMORY.md), with the
+measurements and with the theories that were measured and are **not** the
+reason.
+
+### B27 — The device says the truth about the certificate of the user — **done**
+
+The device has been seen with a certificate of the user in the folder and a
+certificate of the user that **cannot be read**: the folder of the device says
+that the file is there, and the file cannot be opened. The device said "the
+device has a certificate of the user" and went on without checking the
+printer.
+
+The file is read back after it is written, a file that cannot be written over
+a broken file is cut away and written again, and a certificate that cannot be
+read is **not** a certificate: the device says so in the log and in the page
+of the setup.
+
+### B28 — The message of the MQTT does not write past the end of its buffer — **done**
+
+The buffer of the message of the MQTT grew in **sixteen bits**, and the sum of
+the size of the buffer and of half of itself went over them: the buffer was
+made **smaller** while the message was still being written, and the message
+was written past the end of it. The device stopped with `Guru Meditation
+Error: Core 1 panic'ed (LoadStoreError)`.
+
+The length and the size are kept in the whole numbers of the machine now, and
+a message that does not fit in 65 535 bytes is thrown away instead of being
+read in half.
+
 ---
 
 ## B4 — The sign-in to OrcaCloud in the page of the setup

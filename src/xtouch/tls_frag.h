@@ -4,14 +4,27 @@
 // The ask of the small pieces of TLS.
 //
 // The report of a printer is one piece of about nine kilobytes. The room of
-// the chip for one piece of TLS is eight kilobytes, so the report does not
+// the chip for one piece of TLS is five kilobytes, so the report does not
 // fit in it: the library of TLS says that the record is not good, the
 // connection dies with it, and the device tries again every ten seconds for
 // ever without ever reading a single word of the printer.
 //
 // The protocol of TLS has the answer. The client may ask the other side to
-// cut the records in smaller pieces, and a printer - and the bridge of
-// BambuBuddy that stands in its place - does cut them when the client asks.
+// cut the records in smaller pieces, and the broker of the printer does cut
+// them when the client asks (proved with a probe against the broker itself:
+// with the ask of two kilobytes it cuts its reports into pieces of 2 072
+// bytes, and without the ask it sends them whole - 9 528 bytes).
+//
+// The ask of two kilobytes answers to two rules, and both of them were
+// measured on the chip and on the broker:
+//
+// - the ask cannot be bigger than the smaller of the inward and the outward
+//   length of the room, or the library refuses it in silence (the ask is
+//   then not on the wire, and the broker sends its records whole);
+// - the ask has to be bigger than the biggest message of the handshake of
+//   the other side, or the library cannot read the handshake (the error is
+//   -28 800). The certificate of the broker is 1 608 bytes.
+//
 // The ask is put on the connection of the printer only: the places of the
 // internet do not answer the ask, and the ask is of no use to them.
 //

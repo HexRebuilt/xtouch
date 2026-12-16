@@ -73,8 +73,21 @@ int main()
           "the room of the library does not ask by itself");
 
     check(xtouch_tls_put_small_pieces(&printer) == 0, "the ask is put in the room");
-    check(printer.mfl_code == MBEDTLS_SSL_MAX_FRAG_LEN_4096,
-          "the room of the library asks for the pieces of 4096");
+
+    // The ask is of two kilobytes, and the two rules that make it so are
+    // these:
+    //
+    // - the ask cannot be bigger than the smaller of the inward and the
+    //   outward length of the room, and the outward length is 2048 bytes
+    //   here: the library refuses a bigger ask, and it refuses it in
+    //   silence, and the records of the broker then do not fit in the room.
+    //
+    // - the ask has to be bigger than the biggest message of the handshake of
+    //   the other side, and the certificate of the broker of the printer is
+    //   1608 bytes: an ask of a kilobyte splits that certificate in two, and
+    //   the library cannot read a handshake that is split over two records.
+    check(printer.mfl_code == MBEDTLS_SSL_MAX_FRAG_LEN_2048,
+          "the room of the library asks for the pieces of 2048");
 
     // The room of the places of the internet is left alone.
     check(mbedtls_ssl_config_defaults(&other, MBEDTLS_SSL_IS_CLIENT,

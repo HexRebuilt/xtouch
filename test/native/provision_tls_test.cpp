@@ -174,12 +174,12 @@ static void serveOne(XTouchTlsSession *session, int client)
     // stays for the next browser.
     xtouch_tls_disconnect(session);
 
-    // The room of the connection stays as well.
+    // The room of the connection goes back as well.
     //
-    // The device takes that room at the start, while the memory of the chip
-    // is still in one piece, and every browser after that uses it again. A
-    // portal that gave the room back could not open its page again, because
-    // the memory of the chip is in bits by then.
+    // The device gives that room back every time a browser goes away: the
+    // printer needs the room of the chip more than the page of the setup
+    // does, and a printer that comes back has to find its two pieces of
+    // eight kilobytes in one piece each.
     FILE *state = fopen("test/native/out-tls-state.txt", "a");
 
     if (state != NULL)
@@ -377,13 +377,13 @@ int main(void)
     check(WIFEXITED(serverStatus) && WEXITSTATUS(serverStatus) == 0,
           "the server answered both browsers without an error");
 
-    // The room of the connection stays when the browser is gone, and the
+    // The room of the connection goes back when the browser is gone, and the
     // server side of the portal stays: the next browser is served without
-    // the long wait of the key and without asking the chip for room that is
-    // not there any more.
+    // the long wait of the key, and the printer finds the room of the chip
+    // when it comes back.
     const char *state = readFile("test/native/out-tls-state.txt");
-    check(state != NULL && strstr(state, "serverReady=1 contextReady=1") != NULL,
-          "the room of the connection stays and the server side stays");
+    check(state != NULL && strstr(state, "serverReady=1 contextReady=0") != NULL,
+          "the room of the connection goes back and the server side stays");
 
     // OpenSSL has to accept the certificate of the device.
     const char *clientLog = readFile("test/native/out-sclient.txt");

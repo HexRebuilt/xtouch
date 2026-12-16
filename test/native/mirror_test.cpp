@@ -3,9 +3,12 @@
 //
 // The device draws its screen in pieces. Every piece has to carry the place
 // of it on the screen and the colours of its pixels, and the browser has to
-// be able to put the pieces together. A piece that does not fit in the room
-// of the pieces has to be counted, so the portal knows that the picture of
-// the browser has a hole in it.
+// be able to put the pieces together.
+//
+// The screen is copied to the browser band by band: the framework of the
+// screen draws the whole screen in one burst, and the browser cannot read a
+// burst at the speed it comes. A band is one piece of the screen, and a band
+// is drawn only when the room of the pieces is free.
 //
 // Build and run:
 //   ./test/native/run.sh
@@ -41,50 +44,67 @@ static uint16_t head_value(const uint8_t *message, int offset)
     return (uint16_t)(message[offset] | (message[offset + 1] << 8));
 }
 
+// A piece that covers the band that is being drawn.
+//
+// The piece is six lines high, like the bands of the screen.
+static void make_a_band(uint16_t *piece, int band, int width)
+{
+    int y0 = band * XTOUCH_MIRROR_BAND_LINES;
+
+    for (int y = 0; y < XTOUCH_MIRROR_BAND_LINES; y++)
+    {
+        for (int x = 0; x < width; x++)
+        {
+            piece[y * width + x] = colour(x + 11, y0 + y + 7);
+        }
+    }
+}
+
 // A piece of the screen lands in the room with the place of it and the
 // colours of its pixels.
 static void test_a_piece_of_the_screen(void)
 {
-    uint16_t piece[10 * 4];
-
-    for (int y = 0; y < 4; y++)
-    {
-        for (int x = 0; x < 10; x++)
-        {
-            piece[y * 10 + x] = colour(x + 11, y + 7);
-        }
-    }
+    uint16_t piece[XTOUCH_MIRROR_BAND_LINES * 10];
 
     check(xtouch_mirror_begin(), "the room of the pieces is made");
     check(xtouch_mirror_watching(), "the screen is watched");
     check(xtouch_mirror_has_room(), "there is room for a piece");
 
-    check(xtouch_mirror_push(11, 7, 10, 4, piece), "the piece goes into the room");
+    int band = xtouch_mirror_next_band();
+
+    check(band == 0, "the first band of the screen is the one that is drawn");
+
+    make_a_band(piece, band, 10);
+
+    check(xtouch_mirror_push(11, band, 10, XTOUCH_MIRROR_BAND_LINES, piece),
+          "the piece goes into the room");
 
     size_t length = 0;
     const uint8_t *message = xtouch_mirror_take(&length);
 
     check(message != NULL, "the piece comes out of the room");
-    check(length == XTOUCH_MIRROR_HEAD + 10 * 4 * 2, "the piece is as long as it should be");
+    check(length == XTOUCH_MIRROR_HEAD + 10 * XTOUCH_MIRROR_BAND_LINES * 2,
+          "the piece is as long as it should be");
     check(message[0] == XTOUCH_MIRROR_PIECE, "the message says that it is a piece");
     check((message[1] & XTOUCH_MIRROR_RUNS) == 0,
           "the piece of many colours carries the colours themselves");
     check(head_value(message, 2) == 11, "the piece says where it is on the screen");
-    check(head_value(message, 4) == 7, "the piece says where it is on the screen");
+    check(head_value(message, 4) == band, "the piece says where it is on the screen");
     check(head_value(message, 6) == 10, "the piece says how wide it is");
-    check(head_value(message, 8) == 4, "the piece says how high it is");
-    check(head_value(message, 10) == 10 * 4 * 2, "the piece says how many bytes of colours it has");
+    check(head_value(message, 8) == XTOUCH_MIRROR_BAND_LINES, "the piece says how high it is");
+    check(head_value(message, 10) == 10 * XTOUCH_MIRROR_BAND_LINES * 2,
+          "the piece says how many bytes of colours it has");
     check(xtouch_mirror_taken() == 1, "the room says that one piece was taken");
 
     const uint16_t *colours = (const uint16_t *)(message + XTOUCH_MIRROR_HEAD);
 
     bool right = true;
 
-    for (int y = 0; y < 4 && right; y++)
+    for (int y = 0; y < XTOUCH_MIRROR_BAND_LINES && right; y++)
     {
         for (int x = 0; x < 10; x++)
         {
-            if (colours[y * 10 + x] != colour(x + 11, y + 7))
+            if (colours[y * 10 + x] != colour(x + 11, band * XTOUCH_MIRROR_BAND_LINES + y + 7))
             {
                 right = false;
                 break;
@@ -116,7 +136,9 @@ static void test_a_flat_piece_of_the_screen(void)
 
     check(xtouch_mirror_begin(), "the room of the pieces is made");
 
-    check(xtouch_mirror_push(0, 0, 20, 10, piece), "the piece goes into the room");
+    int band = xtouch_mirror_next_band();
+
+    check(xtouch_mirror_push(0, band, 20, 10, piece), "the piece goes into the room");
 
     size_t length = 0;
     const uint8_t *message = xtouch_mirror_take(&length);
@@ -151,7 +173,9 @@ static void test_a_long_run(void)
 
     check(xtouch_mirror_begin(), "the room of the pieces is made");
 
-    check(xtouch_mirror_push(0, 0, 300, 1, piece), "the piece goes into the room");
+    int band = xtouch_mirror_next_band();
+
+    check(xtouch_mirror_push(0, band, 300, 1, piece), "the piece goes into the room");
 
     size_t length = 0;
     const uint8_t *message = xtouch_mirror_take(&length);
@@ -172,7 +196,8 @@ static void test_a_long_run(void)
 }
 
 // The room of the pieces is small: a piece that does not fit is dropped and
-// counted, so the portal can ask for the screen to be drawn again.
+// counted, so the band is drawn again and the picture of the browser has no
+// hole in it.
 static void test_a_piece_that_does_not_fit(void)
 {
     uint16_t piece[XTOUCH_MIRROR_TILE_PIXELS + 1];
@@ -181,40 +206,134 @@ static void test_a_piece_that_does_not_fit(void)
 
     check(xtouch_mirror_taken() == 0, "nothing was taken yet");
 
-    check(!xtouch_mirror_push(0, 0, XTOUCH_MIRROR_TILE_PIXELS + 1, 1, piece),
+    int band = xtouch_mirror_next_band();
+
+    check(!xtouch_mirror_push(0, band, XTOUCH_MIRROR_TILE_PIXELS + 1, 1, piece),
           "a piece that is too big does not go into the room");
     check(xtouch_mirror_drops() == 1, "the piece that did not fit is counted");
 
-    // The room holds only a few pieces: the pieces that come after it wait
-    // for room.
-    uint16_t small[4];
+    // The band is drawn again, because its piece did not go into the room.
+    xtouch_mirror_band_drawn();
+
+    check(xtouch_mirror_next_band() == band, "the band is drawn again");
+
+    // A piece that fits goes into the room.
+    uint16_t small[XTOUCH_MIRROR_BAND_LINES * 2];
 
     memset(small, 0, sizeof(small));
 
-    for (int i = 0; i < XTOUCH_MIRROR_SLOTS; i++)
-    {
-        check(xtouch_mirror_push(0, 0, 2, 2, small), "a piece goes into the room");
-    }
+    check(xtouch_mirror_push(0, band, 2, XTOUCH_MIRROR_BAND_LINES, small),
+          "a piece goes into the room");
 
+    xtouch_mirror_band_drawn();
+
+    // The room is full now: the band cannot be drawn until the browser has
+    // taken the piece of the band before.
     check(!xtouch_mirror_has_room(), "the room is full");
-    check(!xtouch_mirror_push(0, 0, 2, 2, small), "a piece that does not fit is dropped");
-    check(xtouch_mirror_drops() == 2, "the piece that did not fit is counted");
+    check(xtouch_mirror_next_band() == -1, "the band waits for the room to be free");
 
-    // The pieces come out one by one, and the room is free again.
-    for (int i = 0; i < XTOUCH_MIRROR_SLOTS; i++)
+    size_t length = 0;
+    const uint8_t *message = xtouch_mirror_take(&length);
+
+    check(message != NULL, "the piece comes out of the room");
+    check(length == XTOUCH_MIRROR_HEAD + XTOUCH_MIRROR_RUN_BYTES,
+          "the flat piece is only one run long");
+
+    xtouch_mirror_give_back(message);
+
+    check(xtouch_mirror_has_room(), "the room is free again");
+    check(xtouch_mirror_taken() == 1, "the room says how many pieces were taken");
+
+    // The band after the one that went into the room is the next one.
+    check(xtouch_mirror_next_band() == band + XTOUCH_MIRROR_BAND_LINES,
+          "the band after the one that went into the room is the next one");
+
+    xtouch_mirror_end();
+}
+
+// The screen is copied band by band, and the bands go from the top of the
+// screen to the bottom and then start again from the top.
+static void test_the_bands_of_the_screen(void)
+{
+    uint16_t piece[XTOUCH_MIRROR_BAND_LINES * 4];
+
+    check(xtouch_mirror_begin(), "the room of the pieces is made");
+
+    int band = xtouch_mirror_next_band();
+
+    check(band == 0, "the first band is the top of the screen");
+
+    for (int round = 0; round < XTOUCH_MIRROR_BANDS; round++)
     {
+        check(band == round * XTOUCH_MIRROR_BAND_LINES, "the bands go one after the other");
+
+        make_a_band(piece, band / XTOUCH_MIRROR_BAND_LINES, 4);
+
+        check(xtouch_mirror_push(0, band, 4, XTOUCH_MIRROR_BAND_LINES, piece),
+              "the piece of the band goes into the room");
+
         size_t length = 0;
         const uint8_t *message = xtouch_mirror_take(&length);
 
-        check(message != NULL, "a piece comes out of the room");
-        check(length == XTOUCH_MIRROR_HEAD + XTOUCH_MIRROR_RUN_BYTES,
-              "the flat piece is only one run long");
+        check(message != NULL, "the piece of the band comes out of the room");
+        check(head_value(message, 4) == band, "the piece is the band that was drawn");
 
         xtouch_mirror_give_back(message);
+
+        xtouch_mirror_band_drawn();
+
+        band = xtouch_mirror_next_band();
     }
 
-    check(xtouch_mirror_has_room(), "the room is free again");
-    check(xtouch_mirror_taken() == XTOUCH_MIRROR_SLOTS, "the room says how many pieces were taken");
+    check(band == 0, "the picture starts again from the top of the screen");
+
+    xtouch_mirror_end();
+}
+
+// The pieces that the device draws for itself are not copied: the picture of
+// the browser comes from the bands.
+static void test_the_pieces_of_the_device_itself(void)
+{
+    uint16_t piece[4];
+
+    memset(piece, 0, sizeof(piece));
+
+    check(xtouch_mirror_begin(), "the room of the pieces is made");
+
+    // No band is being drawn: the device draws its screen for itself.
+    check(xtouch_mirror_push(0, 0, 2, 2, piece), "the piece of the device goes nowhere");
+    check(xtouch_mirror_taken() == 0, "the room is empty");
+    check(xtouch_mirror_drops() == 0, "the piece of the device is not a drop");
+
+    size_t length = 0;
+    check(xtouch_mirror_take(&length) == NULL, "there is no piece to take");
+
+    xtouch_mirror_end();
+}
+
+// A piece that is not the band is not copied: the band is drawn again and
+// the picture of the browser has no hole in it.
+static void test_a_piece_that_is_not_the_band(void)
+{
+    uint16_t piece[XTOUCH_MIRROR_BAND_LINES * 4];
+
+    check(xtouch_mirror_begin(), "the room of the pieces is made");
+
+    int band = xtouch_mirror_next_band();
+
+    check(band == 0, "the first band is the top of the screen");
+
+    // The piece is from another part of the screen: the framework of the
+    // screen drew more than the band.
+    make_a_band(piece, 1, 4);
+
+    check(xtouch_mirror_push(0, band + XTOUCH_MIRROR_BAND_LINES, 4,
+                              XTOUCH_MIRROR_BAND_LINES, piece),
+          "the piece of another part of the screen goes nowhere");
+
+    xtouch_mirror_band_drawn();
+
+    check(xtouch_mirror_next_band() == band, "the band is drawn again");
 
     xtouch_mirror_end();
 }
@@ -230,6 +349,7 @@ static void test_without_a_room(void)
 
     check(!xtouch_mirror_watching(), "there is no room");
     check(xtouch_mirror_push(0, 0, 2, 2, piece), "the screen goes on drawing itself without a room");
+    check(xtouch_mirror_next_band() == -1, "there is no band to draw without a room");
 
     size_t length = 0;
     check(xtouch_mirror_take(&length) == NULL, "there is no piece to take");
@@ -255,22 +375,6 @@ static void test_the_messages_without_pixels(void)
     }
 }
 
-// The request to draw the screen again is answered by the task of the user
-// interface.
-static void test_the_request_to_draw_the_screen(void)
-{
-    xtouch_mirror_capture_done();
-    check(xtouch_mirror_captured(), "the screen says it has been drawn");
-
-    xtouch_mirror_want_capture();
-    check(xtouch_mirror_capture_wanted(), "the portal asks for a new picture");
-    check(!xtouch_mirror_captured(), "the picture of before is not the new one");
-
-    xtouch_mirror_capture_done();
-    check(!xtouch_mirror_capture_wanted(), "the screen does not have to be drawn again");
-    check(xtouch_mirror_captured(), "the screen says it has been drawn");
-}
-
 int main(void)
 {
     printf("the screen of the device\n");
@@ -279,9 +383,11 @@ int main(void)
     test_a_flat_piece_of_the_screen();
     test_a_long_run();
     test_a_piece_that_does_not_fit();
+    test_the_bands_of_the_screen();
+    test_the_pieces_of_the_device_itself();
+    test_a_piece_that_is_not_the_band();
     test_without_a_room();
     test_the_messages_without_pixels();
-    test_the_request_to_draw_the_screen();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

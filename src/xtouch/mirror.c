@@ -46,11 +46,21 @@ static volatile uint32_t mirrorTaken = 0;
 static volatile bool placeFull[XTOUCH_MIRROR_SLOTS];
 static volatile bool placeBusy[XTOUCH_MIRROR_SLOTS];
 
-// The screen has to be drawn again, so the browser gets the whole screen.
-static volatile bool mirrorCaptureWanted = false;
+// The band of the screen that is to be drawn.
+//
+// The band is one piece of the screen: six lines of it.
+static volatile int mirrorBand = 0;
 
-// The screen has been drawn again.
-static volatile bool mirrorCaptured = false;
+// True while the band is being drawn.
+//
+// The flag is set when the band is asked for and taken away when the band is
+// said to be drawn. The pieces of the screen that the device draws for
+// itself are not copied: only the piece of the band is wanted.
+static volatile bool mirrorBandDrawing = false;
+
+// True when the piece of the band went into the room.
+static volatile bool mirrorPieceWent = false;
+
 
 // Keeps the two tasks of the room apart.
 //
@@ -103,8 +113,9 @@ bool xtouch_mirror_begin(void)
 
     mirrorDropped = 0;
     mirrorTaken = 0;
-    mirrorCaptured = false;
-    mirrorCaptureWanted = false;
+    mirrorBand = 0;
+    mirrorBandDrawing = false;
+    mirrorPieceWent = false;
     mirrorWatching = true;
 
     return true;
@@ -218,6 +229,34 @@ bool xtouch_mirror_push(int x, int y, int width, int height, const uint16_t *pix
         return true;
     }
 
+    // Only the piece of the band that is being drawn is wanted.
+    //
+    // The device draws its screen for itself many times a minute, and those
+    // pieces are not copied: the picture of the browser comes from the bands,
+    // and the bands cover the whole screen.
+    if (!mirrorBandDrawing || mirrorPieceWent)
+    {
+        return true;
+    }
+
+    // The piece has to touch the band.
+    //
+    // The area of the screen that the framework of the screen draws may be
+    // bigger than the band when something else was drawn at the same time,
+    // and the piece may then be a little above or below the band. What
+    // matters is that the piece holds the lines of the band, so the browser
+    // gets the lines that were asked for.
+    //
+    // A piece that does not touch the band at all belongs to another part
+    // of the screen: it goes nowhere, and the band is drawn again later.
+    int bandY = mirrorBand * XTOUCH_MIRROR_BAND_LINES;
+    int bandLast = bandY + XTOUCH_MIRROR_BAND_LINES - 1;
+
+    if ((y + height - 1) < bandY || y > bandLast)
+    {
+        return true;
+    }
+
     size_t count = (size_t)width * (size_t)height;
 
     if (count > XTOUCH_MIRROR_TILE_PIXELS)
@@ -278,7 +317,74 @@ bool xtouch_mirror_push(int x, int y, int width, int height, const uint16_t *pix
 
     mirrorBusy = false;
 
+    // The piece of the band is in the room: the band is done.
+    mirrorPieceWent = true;
+
     return true;
+}
+
+// The band of the screen that is to be drawn now: the line where it starts.
+//
+// The band is one piece of the screen: six lines of it. The bands go one
+// after the other, from the top of the screen to the bottom, and then the
+// picture starts again from the top: the browser sees the screen of the
+// device as it is.
+//
+// Returns -1 when the band cannot be drawn now. That happens when the room
+// of the pieces is not free: the browser has not taken the piece of the band
+// before. The screen of the device goes on being drawn, and the band is
+// drawn later.
+int xtouch_mirror_next_band(void)
+{
+    if (!xtouch_mirror_watching())
+    {
+        return -1;
+    }
+
+    if (mirrorBandDrawing)
+    {
+        // The band before is still being drawn.
+        return -1;
+    }
+
+    if (mirror_free_place() < 0)
+    {
+        // The browser has not taken the piece of the band before.
+        return -1;
+    }
+
+    mirrorBandDrawing = true;
+    mirrorPieceWent = false;
+
+    return mirrorBand * XTOUCH_MIRROR_BAND_LINES;
+}
+
+// Says that the band was drawn.
+//
+// A band whose piece did not go into the room is drawn again later: the
+// picture of the browser must not have a hole in it.
+void xtouch_mirror_band_drawn(void)
+{
+    if (!mirrorBandDrawing)
+    {
+        return;
+    }
+
+    if (mirrorPieceWent)
+    {
+        mirrorBand++;
+
+        if (mirrorBand >= XTOUCH_MIRROR_BANDS)
+        {
+            // The screen is whole. The picture starts again from the top, so
+            // the browser sees the screen of the device and not the screen
+            // as it was.
+            mirrorBand = 0;
+        }
+    }
+
+    mirrorBandDrawing = false;
+    mirrorPieceWent = false;
 }
 
 const uint8_t *xtouch_mirror_take(size_t *length)
@@ -365,26 +471,4 @@ uint32_t xtouch_mirror_drops(void)
 uint32_t xtouch_mirror_taken(void)
 {
     return mirrorTaken;
-}
-
-void xtouch_mirror_want_capture(void)
-{
-    mirrorCaptured = false;
-    mirrorCaptureWanted = true;
-}
-
-bool xtouch_mirror_capture_wanted(void)
-{
-    return mirrorCaptureWanted;
-}
-
-void xtouch_mirror_capture_done(void)
-{
-    mirrorCaptureWanted = false;
-    mirrorCaptured = true;
-}
-
-bool xtouch_mirror_captured(void)
-{
-    return mirrorCaptured;
 }

@@ -37,6 +37,7 @@
 #include "mqtt_state.h"
 #include "paths.h"
 #include "printer_identity.h"
+#include "printers_list.hpp"
 #include "secure_client.h"
 #include "types.h"
 
@@ -418,22 +419,64 @@ static bool xtouch_check_bambuddy_printers(XTouchCheckJob *job, int *printerId)
         *printerId = 0;
     }
 
-    // The list of the printers is read to find the number of the first one.
-    // The list is small, and the number of the printer is all that is wanted.
-    DynamicJsonDocument doc(2048);
+    // The list of the printers is read to find the printer of the device.
+    //
+    // The answer carries every field of every printer of the account, and
+    // the room of the chip does not hold that: the filter keeps the number
+    // and the serial of every printer and nothing else.
+    StaticJsonDocument<XTOUCH_PRINTERS_FILTER_ROOM> filter;
+    StaticJsonDocument<XTOUCH_PRINTERS_LIST_ROOM> reader;
 
-    if (deserializeJson(doc, body) == DeserializationError::Ok)
+    XtouchPrinterEntry list[XTOUCH_PRINTERS_LIST_MAX];
+
+    int count = xtouch_printers_read(reader, filter, body.c_str(), body.length(),
+                                      list, XTOUCH_PRINTERS_LIST_MAX);
+
+    if (count < 0)
     {
-        JsonArray printers = doc.as<JsonArray>();
-
-        if (printers.size() > 0)
-        {
-            if (printerId != NULL)
-            {
-                *printerId = printers[0]["id"] | 0;
-            }
-        }
+        xtouch_check_add(job, false, "BambuBuddy answered with a list of printers that could not be read.");
+        return false;
     }
+
+    if (count == 0)
+    {
+        // The caller says that there is no printer: there is nothing to take
+        // the status from.
+        return true;
+    }
+
+    // The printer of the device is the printer that the serial names.
+    //
+    // The serial of the printer as the source names it comes first, and the
+    // serial of the printer the device was set up with is the second one.
+    // This is the rule of the device itself, so the page and the device
+    // always look at the same printer.
+    const char *wanted = job->fields.remoteSerial[0] != '\0'
+                             ? job->fields.remoteSerial
+                             : job->fields.serial;
+
+    int place = xtouch_printers_find(list, count, wanted);
+
+    if (place < 0)
+    {
+        char line[XTOUCH_CHECK_LINE_MAX];
+
+        snprintf(line, sizeof(line),
+                 "BambuBuddy does not hold the printer of the device (serial %s).", wanted);
+        xtouch_check_add(job, false, line);
+        return false;
+    }
+
+    if (printerId != NULL)
+    {
+        *printerId = list[place].id;
+    }
+
+    char line[XTOUCH_CHECK_LINE_MAX];
+
+    snprintf(line, sizeof(line), "BambuBuddy holds %d printer%s.",
+             count, count == 1 ? "" : "s");
+    xtouch_check_add(job, true, line);
 
     return true;
 }

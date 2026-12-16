@@ -53,6 +53,31 @@
 #define UI_PROVISION_TEXT_X 172
 #define UI_PROVISION_TEXT_MAX 140
 
+// The place of the reason of a problem.
+//
+// The reason is longer than the place of the state of the portal: a command
+// that the instance refuses is told to the user in words that take more than
+// one line. The words are wrapped in the column next to the code, so the
+// user can read all of them.
+//
+// The height is fixed, so a reason that is longer than the room is cut at
+// the end instead of growing over the screen.
+#define UI_PROVISION_WHY_Y 30
+#define UI_PROVISION_WHY_HEIGHT 80
+
+// The place of the reason of a problem when the device has no network of
+// the user.
+//
+// The name of the network and its password are above the reason: the phone
+// has to join the network of the device before it can open the page.
+#define UI_PROVISION_WHY_OFFLINE_Y 104
+
+// What the screen says at the foot of it when there is a problem.
+//
+// The reason itself is in the column next to the code. The line at the foot
+// says what the user has to do about it.
+#define UI_PROVISION_WHY_HINT "SCAN THE CODE AND FIX IT."
+
 // The room the screen needs before it is opened at all.
 //
 // Without this the framework cannot make the objects it needs and the
@@ -446,22 +471,40 @@ void ui_provision_open(bool closable)
     const char *ssid = xtouch_provision_ssid();
     const char *password = xtouch_provision_password();
 
+    char network[64] = "";
+    char url[48] = "";
+
+    xtouch_provision_network(network, sizeof(network));
+    xtouch_provision_url(url, sizeof(url));
+
+    // The name of the network of the device and its password.
+    //
+    // The device knows them at any time: they are made from the number of
+    // the chip. They are only kept when the portal starts, so a device that
+    // is already set up does not have them. The screen of the setup is
+    // shown when something is wrong, and a device that is set up can be
+    // wrong as well: the screen has to come up in that case too.
+    char ownSsid[XTOUCH_AP_SSID_MAX + 1] = "";
+    char ownPassword[XTOUCH_AP_PASSWORD_MAX + 1] = "";
+
     if (ssid == NULL || ssid[0] == '\0')
     {
-        // The device does not know who it is, so there is nothing to show.
-        return;
+        if (!xtouch_provision_identity(ownSsid, sizeof(ownSsid),
+                                        ownPassword, sizeof(ownPassword)))
+        {
+            // The device does not know who it is, so there is nothing to
+            // show.
+            return;
+        }
+
+        ssid = ownSsid;
+        password = ownPassword;
     }
 
     // The device is on the network of the user when it was set up already.
     // The portal is then on the address of the device there, and the phone
     // does not have to join the network of the device first.
     bool onNetwork = xtouch_provision_on_network();
-
-    char network[64] = "";
-    char url[48] = "";
-
-    xtouch_provision_network(network, sizeof(network));
-    xtouch_provision_url(url, sizeof(url));
 
     // The code on the screen. It joins the network of the device when the
     // device has no other network, and it opens the page of the portal when
@@ -549,7 +592,26 @@ void ui_provision_open(bool closable)
         lv_obj_add_event_cb(close, ui_provision_on_close, LV_EVENT_CLICKED, NULL);
     }
 
-    if (onNetwork)
+    // The reason of a problem takes the place of the column next to the
+    // code.
+    //
+    // What went wrong is more important than what the network is called: the
+    // user has to know what went wrong before he can do anything about it.
+    // The code and the address at the foot of the screen stay: they are the
+    // two ways to the page where the problem is put right.
+    bool problem = ui_provisionProblemText[0] != '\0';
+
+    if (problem && !onNetwork)
+    {
+        // The phone has to join the network of the device before it can
+        // open the page, so the name of the network and its password are
+        // above the reason.
+        ui_provision_caption(ui_provisionOverlay, UI_PROVISION_TEXT_X, 30, "NETWORK");
+        ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 48, ssid);
+        ui_provision_caption(ui_provisionOverlay, UI_PROVISION_TEXT_X, 66, "PASSWORD");
+        ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 84, password);
+    }
+    else if (!problem && onNetwork)
     {
         // The device is on the network of the user. The name of that network
         // is shown, but not its password: the password of the network of the
@@ -562,7 +624,7 @@ void ui_provision_open(bool closable)
         ui_provision_caption(ui_provisionOverlay, UI_PROVISION_TEXT_X, 118, "CONFIGURE");
         ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 136, "IN THE BROWSER");
     }
-    else
+    else if (!problem)
     {
         // The device has no network of the user, so it opens one of its own
         // and waits for a phone. The phone has to join that network first,
@@ -573,6 +635,24 @@ void ui_provision_open(bool closable)
         ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 92, password);
         ui_provision_caption(ui_provisionOverlay, UI_PROVISION_TEXT_X, 118, "THEN OPEN");
         ui_provision_value(ui_provisionOverlay, UI_PROVISION_TEXT_X, 136, ui_provision_address(url));
+    }
+
+    if (problem)
+    {
+        int whyY = onNetwork ? UI_PROVISION_WHY_Y : UI_PROVISION_WHY_OFFLINE_Y;
+
+        lv_obj_t *why = lv_label_create(ui_provisionOverlay);
+        lv_label_set_text(why, ui_provisionProblemText);
+        lv_obj_set_style_text_color(why, lv_color_hex(UI_PROVISION_WARNING), LV_PART_MAIN);
+        lv_obj_set_style_text_font(why, &lv_font_montserrat_14, LV_PART_MAIN);
+        lv_obj_set_pos(why, UI_PROVISION_TEXT_X, whyY);
+        lv_obj_set_width(why, UI_PROVISION_TEXT_MAX);
+        lv_obj_set_height(why, UI_PROVISION_WHY_HEIGHT);
+        lv_obj_set_style_text_align(why, LV_TEXT_ALIGN_LEFT, 0);
+
+        // The reason is wrapped: it is longer than one line, and every word
+        // of it has to be read.
+        lv_label_set_long_mode(why, LV_LABEL_LONG_WRAP);
     }
 
     // The address of the portal, with the scheme, so it can be copied.
@@ -672,9 +752,13 @@ void ui_provision_update(void)
 
     // A problem comes before the state of the portal: what is wrong is more
     // important than how the portal is doing.
+    //
+    // The words of the problem are in the column next to the code, where
+    // they can be read in full. The line at the foot of the screen says what
+    // the user has to do about them.
     if (ui_provisionProblemText[0] != '\0')
     {
-        text = ui_provisionProblemText;
+        text = UI_PROVISION_WHY_HINT;
         color = UI_PROVISION_WARNING;
     }
 

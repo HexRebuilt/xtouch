@@ -398,6 +398,21 @@ static void memoryMark(const char *what)
            harness_count(lv_layer_top()));
 }
 
+// Draws the whole screen again.
+//
+// The framework only paints the parts of the screen that have changed, so
+// the picture of the harness can hold the pixels of an older place of a
+// text. The layout is looked at after a complete painting, so what is seen
+// is what the user sees.
+static void redrawEverything(void)
+{
+    lv_obj_invalidate(lv_scr_act());
+    lv_obj_invalidate(lv_layer_top());
+
+    lv_timer_handler();
+    lv_refr_now(lv_disp_get_default());
+}
+
 // Where the text of a label stands inside the box of the label.
 //
 // The text can stand in the middle of its box or at its right end, so the
@@ -426,11 +441,171 @@ static void textPlace(lv_obj_t *object, const lv_area_t *area, lv_coord_t textWi
     *y = area->y1 + padTop;
 }
 
+// Every object of a screen has to stand on the screen.
+//
+// An object that stands outside of the screen is an object the user cannot
+// see, and an object that stands half outside is an object that is cut in
+// half. The objects that are in a box that can be scrolled are the
+// exception: the box shows a part of them, and the rest is reached by
+// scrolling.
+//
+// The number of the objects that were looked at is put in the counter, so
+// the test can say that a screen is not empty.
+static void checkTheObjectsAreOnTheScreen(lv_obj_t *parent, const char *screen, int *count)
+{
+    uint32_t children = lv_obj_get_child_cnt(parent);
+
+    for (uint32_t i = 0; i < children; i++)
+    {
+        lv_obj_t *child = lv_obj_get_child(parent, i);
+
+        // An object that is hidden is not on the screen, and neither is
+        // anything that is inside it.
+        if (lv_obj_has_flag(child, LV_OBJ_FLAG_HIDDEN))
+        {
+            continue;
+        }
+
+        lv_area_t area;
+
+        areaOf(child, &area);
+
+        bool onScreen = area.x1 >= 0 && area.y1 >= 0 &&
+                        area.x2 < 320 && area.y2 < 240;
+
+        char what[220];
+
+        snprintf(what, sizeof(what), "the object of the %s stands on the screen", screen);
+        check(onScreen || canBeScrolledTo(child), what);
+
+        (*count)++;
+
+        checkTheObjectsAreOnTheScreen(child, screen, count);
+    }
+}
+
+// The colour that is behind a text.
+//
+// The text of a screen stands on a card, and the card stands on the
+// background of the screen. The corner of the box of the text is not part of
+// the text — the text has a margin around it — and the colour that is there
+// is the colour the text is seen against.
+//
+// When the text fills its own box, there is no corner that is free of it, and
+// the colour of the screen is the answer.
+static lv_color_t backgroundBehind(lv_obj_t *label, const lv_area_t *textArea,
+                                   lv_color_t fallback)
+{
+    lv_area_t box;
+
+    areaOf(label, &box);
+
+    const lv_coord_t corners[4][2] = {
+        {box.x1, box.y1},
+        {box.x2, box.y1},
+        {box.x1, box.y2},
+        {box.x2, box.y2},
+    };
+
+    for (int i = 0; i < 4; i++)
+    {
+        lv_coord_t x = corners[i][0];
+        lv_coord_t y = corners[i][1];
+
+        // A corner that the text reaches is not the background.
+        if (textArea->x1 <= x && x <= textArea->x2 &&
+            textArea->y1 <= y && y <= textArea->y2)
+        {
+            continue;
+        }
+
+        lv_color_t colour;
+
+        if (harness_pixel(x, y, &colour))
+        {
+            return colour;
+        }
+    }
+
+    return fallback;
+}
+
+// Whether the text is a window into a mark.
+//
+// The mark of the device is drawn in two colours: the whole mark in grey and
+// a part of it in green. The green part is a label that floats on top of the
+// grey one and is narrower than the mark. Its text is wider than its own
+// box on purpose — the box is the window that lets the green part through.
+static bool isAWindowIntoAMark(lv_obj_t *label)
+{
+    lv_obj_t *parent = lv_obj_get_parent(label);
+
+    if (parent == NULL || !lv_obj_check_type(parent, &lv_label_class))
+    {
+        return false;
+    }
+
+    return lv_obj_has_flag(label, LV_OBJ_FLAG_FLOATING);
+}
+
+// The part of the text the user can really see.
+//
+// The framework draws a text in the box of its label without the margin of
+// the label. A text with a negative margin stands outside of its own box on
+// purpose, and the framework draws it there — so the place of the text is
+// the place of the content of the label, and not the place of the label.
+//
+// The part of a box that can be scrolled is cut off by the box, so the
+// visible part of the text is the part that both the content of the label
+// and the boxes above it have in common.
+static void visibleContentOf(lv_obj_t *object, lv_area_t *area)
+{
+    lv_obj_get_content_coords(object, area);
+
+    for (lv_obj_t *parent = lv_obj_get_parent(object); parent != NULL; parent = lv_obj_get_parent(parent))
+    {
+        lv_area_t parentArea;
+
+        areaOf(parent, &parentArea);
+
+        if (area->x1 < parentArea.x1)
+        {
+            area->x1 = parentArea.x1;
+        }
+        if (area->y1 < parentArea.y1)
+        {
+            area->y1 = parentArea.y1;
+        }
+        if (area->x2 > parentArea.x2)
+        {
+            area->x2 = parentArea.x2;
+        }
+        if (area->y2 > parentArea.y2)
+        {
+            area->y2 = parentArea.y2;
+        }
+    }
+}
+
+// Whether the text of the label is cut on purpose.
+//
+// A text that is cut with three dots or that scrolls is cut on purpose: the
+// box of the label is the limit of what the user sees. A text that is
+// wrapped is not cut at all: it stands on more than one line.
+static bool textIsCutOnPurpose(lv_obj_t *label)
+{
+    lv_label_long_mode_t mode = lv_label_get_long_mode(label);
+
+    return mode == LV_LABEL_LONG_DOT ||
+           mode == LV_LABEL_LONG_SCROLL ||
+           mode == LV_LABEL_LONG_SCROLL_CIRCULAR;
+}
+
 // Looks at every text of a screen and says what is wrong with it.
 //
-// Every text has to fit its own box, it has to stand on the screen and it
-// must not lie on top of another text. The name of the screen is part of
-// every message, so a failure says which screen is broken.
+// Every text has to fit the place it is drawn in, it has to stand on the
+// screen and it must not lie on top of another text. The name of the screen
+// is part of every message, so a failure says which screen is broken.
 //
 // The colour of the background is the colour the text stands out from. When
 // it is zero, the check of the paint is left out.
@@ -459,69 +634,76 @@ static void checkTheLayout(lv_obj_t *root, uint32_t background, const char *scre
             continue;
         }
 
+        // The place the text is drawn in.
+        lv_area_t place;
+        lv_obj_get_content_coords(labels[i].object, &place);
+
         // The part of the text the user can see. A text in a box that is
         // scrolled can be outside of the screen.
-        lv_area_t visible;
-        visibleAreaOf(labels[i].object, &visible);
+        lv_area_t content;
+        visibleContentOf(labels[i].object, &content);
 
-        bool onScreen = visible.x1 <= visible.x2 && visible.y1 <= visible.y2 &&
-                        visible.x1 >= 0 && visible.y1 >= 0 &&
-                        visible.x2 < 320 && visible.y2 < 240;
+        bool onScreen = content.x1 <= content.x2 && content.y1 <= content.y2 &&
+                        content.x1 >= 0 && content.y1 >= 0 &&
+                        content.x2 < 320 && content.y2 < 240;
 
         snprintf(what, sizeof(what),
                  "the text \"%s\" of the %s is on the screen or can be scrolled to", text, screen);
         check(onScreen || canBeScrolledTo(labels[i].object), what);
 
-        // The text has to fit its own box, otherwise it is cut off.
+        // How big the text is. A text that is wrapped stands in the width of
+        // its own place, so the width is given to the measure.
+        lv_coord_t room = LV_COORD_MAX;
+
+        if (lv_label_get_long_mode(labels[i].object) == LV_LABEL_LONG_WRAP)
+        {
+            room = place.x2 - place.x1 + 1;
+        }
+
         lv_point_t size;
         lv_txt_get_size(&size, text, lv_obj_get_style_text_font(labels[i].object, LV_PART_MAIN),
                         lv_obj_get_style_text_letter_space(labels[i].object, LV_PART_MAIN),
                         lv_obj_get_style_text_line_space(labels[i].object, LV_PART_MAIN),
-                        LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+                        room, LV_TEXT_FLAG_NONE);
 
-        snprintf(what, sizeof(what), "the text \"%s\" of the %s fits its box", text, screen);
-        check(size.x <= (labels[i].area.x2 - labels[i].area.x1 + 1), what);
+        // A window into a mark is wider than its own box on purpose: the
+        // box is the window that lets the green part of the mark through.
+        bool window = isAWindowIntoAMark(labels[i].object);
 
-        snprintf(what, sizeof(what), "the text \"%s\" of the %s fits the height of its box", text, screen);
-        check(size.y <= (labels[i].area.y2 - labels[i].area.y1 + 1), what);
+        if (!window && !textIsCutOnPurpose(labels[i].object))
+        {
+            snprintf(what, sizeof(what),
+                     "the text \"%s\" of the %s fits its place (%d by %d in a place of %d by %d)",
+                     text, screen, (int)size.x, (int)size.y,
+                     (int)(place.x2 - place.x1 + 1),
+                     (int)(place.y2 - place.y1 + 1));
+            check(size.x <= (place.x2 - place.x1 + 1), what);
+        }
+
+        snprintf(what, sizeof(what),
+                 "the text \"%s\" of the %s fits the height of its place (%d by %d in a place of %d by %d)",
+                 text, screen, (int)size.x, (int)size.y,
+                 (int)(place.x2 - place.x1 + 1),
+                 (int)(place.y2 - place.y1 + 1));
+        check(size.y <= (place.y2 - place.y1 + 1), what);
 
         printf("  the text \"%s\" of the %s is %d by %d pixels at %d,%d\n",
                text, screen, (int)size.x, (int)size.y,
-               (int)labels[i].area.x1, (int)labels[i].area.y1);
+               (int)place.x1, (int)place.y1);
 
         // The text has to be really on the screen: an object can be there
         // and still be hidden behind something else.
         if (background != 0 && onScreen && !lv_obj_has_flag(labels[i].object, LV_OBJ_FLAG_HIDDEN))
         {
-            lv_coord_t textX = 0;
-            lv_coord_t textY = 0;
-            textPlace(labels[i].object, &labels[i].area, size.x, &textX, &textY);
-
-            lv_area_t painted;
-            painted.x1 = textX;
-            painted.y1 = textY;
-            painted.x2 = textX + size.x - 1;
-            painted.y2 = textY + size.y - 1;
-
-            if (painted.x1 < visible.x1)
-            {
-                painted.x1 = visible.x1;
-            }
-            if (painted.y1 < visible.y1)
-            {
-                painted.y1 = visible.y1;
-            }
-            if (painted.x2 > visible.x2)
-            {
-                painted.x2 = visible.x2;
-            }
-            if (painted.y2 > visible.y2)
-            {
-                painted.y2 = visible.y2;
-            }
-
             snprintf(what, sizeof(what), "the text \"%s\" of the %s is really on the screen", text, screen);
-            check(harness_count_different(&painted, lv_color_hex(background)) > 0, what);
+
+            // The colour behind the text is the colour that is really there,
+            // and not the colour of the screen: the text of a card stands on
+            // the card, and the card has a colour of its own.
+            lv_color_t behind = backgroundBehind(labels[i].object, &content,
+                                                 lv_color_hex(background));
+
+            check(harness_count_different(&content, behind) > 0, what);
         }
 
         for (int j = i + 1; j < count; j++)
@@ -533,23 +715,54 @@ static void checkTheLayout(lv_obj_t *root, uint32_t background, const char *scre
                 continue;
             }
 
-            lv_area_t otherVisible;
-            visibleAreaOf(labels[j].object, &otherVisible);
+            lv_area_t otherContent;
+            visibleContentOf(labels[j].object, &otherContent);
 
             // Two texts that are not on the screen cannot lie on top of
             // each other.
-            bool otherOnScreen = otherVisible.x1 <= otherVisible.x2 &&
-                                 otherVisible.y1 <= otherVisible.y2;
+            bool otherOnScreen = otherContent.x1 <= otherContent.x2 &&
+                                 otherContent.y1 <= otherContent.y2;
 
             if (!onScreen || !otherOnScreen)
             {
                 continue;
             }
 
-            bool overlap = !(visible.x2 < otherVisible.x1 ||
-                             otherVisible.x2 < visible.x1 ||
-                             visible.y2 < otherVisible.y1 ||
-                             otherVisible.y2 < visible.y1);
+            // A text that stands in a text is a text that stands in a text:
+            // the mark of the device is drawn in two colours, and the second
+            // colour is a text that floats in the first one.
+            bool oneInTheOther = false;
+
+            for (lv_obj_t *place = labels[i].object; place != NULL; place = lv_obj_get_parent(place))
+            {
+                if (place == labels[j].object)
+                {
+                    oneInTheOther = true;
+                    break;
+                }
+            }
+
+            if (!oneInTheOther)
+            {
+                for (lv_obj_t *place = labels[j].object; place != NULL; place = lv_obj_get_parent(place))
+                {
+                    if (place == labels[i].object)
+                    {
+                        oneInTheOther = true;
+                        break;
+                    }
+                }
+            }
+
+            if (oneInTheOther)
+            {
+                continue;
+            }
+
+            bool overlap = !(content.x2 < otherContent.x1 ||
+                             otherContent.x2 < content.x1 ||
+                             content.y2 < otherContent.y1 ||
+                             otherContent.y2 < content.y1);
 
             snprintf(what, sizeof(what),
                      "the texts \"%s\" and \"%s\" of the %s do not lie on top of each other",
@@ -2089,11 +2302,13 @@ static void test_opening_and_closing_many_times(void)
     check(closed < many, "closing the screen gives the memory back");
 }
 
-// A device that does not know who it is.
+// A device whose portal has not started yet.
 //
-// The name of the network is made from the address of the device. When
-// there is no address, there is no network to join and there is nothing to
-// show.
+// The name of the network of the device and its password are made from the
+// number of the chip, so the device knows them at any time. The screen of
+// the setup has to come up even when the portal has not started: the screen
+// is shown when something is wrong, and a device that is set up can be
+// wrong as well.
 static void test_without_a_network(void)
 {
     printf("the screen without a network\n");
@@ -2105,13 +2320,20 @@ static void test_without_a_network(void)
     harnessProvisionSsid = "";
     ui_provision_open(false);
 
-    check(!ui_provision_is_open(), "the screen does not open without a network");
+    check(ui_provision_is_open(),
+          "the screen opens even when the portal has not started");
+
+    // The name of the network of the device is on the screen, so the phone
+    // can join it.
+    check(findByText(lv_layer_top(), "XTouch-C2D3E4F5") != NULL,
+          "the screen shows the name of the network of the device");
 
     // The screen is closed, so there is nothing to change.
     harnessProvisionState = XTOUCH_PROVISION_FAILED;
     ui_provision_update();
 
-    check(!ui_provision_is_open(), "the screen stays closed when it is changed");
+    check(ui_provision_is_open(),
+          "the screen stays open when the state of the portal is changed");
 
     harnessProvisionSsid = savedSsid;
 
@@ -3341,6 +3563,335 @@ static void test_the_status_reaches_the_screen(void)
     forgetScreen(&ui_homeScreen);
 }
 
+// The layout of every screen of the device.
+//
+// The screen of the device is small — 320 by 240 — and every screen of it
+// has to fit in it. A text that stands outside is a text the user cannot
+// read, a text that is cut off by its own box is a text the user cannot
+// read either, and two texts that lie on top of each other are two texts
+// the user cannot tell apart.
+//
+// The test looks at every screen of the device, one after the other, and
+// says what is wrong with the place of every text of it. The picture of
+// every screen is written down as well, so the layout can be looked at.
+static void test_the_layout_of_every_screen(void)
+{
+    printf("the layout of every screen\n");
+
+    int objects = 0;
+    char what[220];
+
+    // The screen of the introduction. The device shows it while it starts.
+    loadScreen(-1);
+    redrawEverything();
+
+    memoryMark("the introduction");
+
+    checkTheLayout(introScreen, 0x000000, "the introduction");
+
+    objects = 0;
+    checkTheObjectsAreOnTheScreen(introScreen, "the introduction", &objects);
+    printf("  the introduction has %d objects\n", objects);
+
+    harness_save("test/host/ui/out/layout-intro.ppm");
+
+    // The screen of the home, while the printer is not printing.
+    //
+    // The device throws the screen that is showing away when it builds the
+    // next one, so the test does the same: the memory of the screen of the
+    // home is the memory the device has.
+    memset(&bambuStatus, 0, sizeof(bambuStatus));
+
+    loadScreen(0);
+    redrawEverything();
+
+    memoryMark("the home");
+
+    checkTheLayout(ui_homeScreen, 0x444444, "the home while the printer is idle");
+
+    objects = 0;
+    checkTheObjectsAreOnTheScreen(ui_homeScreen, "the home while the printer is idle", &objects);
+    printf("  the home while the printer is idle has %d objects\n", objects);
+
+    harness_save("test/host/ui/out/layout-home-idle.ppm");
+
+    // The screen of the home while the printer is printing: the transport,
+    // the progress and the button of the objects are on it then.
+    bambuStatus.print_status = XTOUCH_PRINT_STATUS_RUNNING;
+    bambuStatus.bed_temper = 60.0;
+    bambuStatus.nozzle_temper = 220.0;
+    bambuStatus.bed_target_temper = 60.0;
+    bambuStatus.nozzle_target_temper = 220.0;
+    bambuStatus.chamber_temper = 32.0;
+    bambuStatus.current_layer = 12;
+    bambuStatus.total_layers = 34;
+    bambuStatus.mc_print_percent = 35;
+    bambuStatus.mc_left_time = 1234;
+
+    xtouch_status_publish();
+    redrawEverything();
+
+    checkTheLayout(ui_homeScreen, 0x444444, "the home while the printer is printing");
+
+    objects = 0;
+    checkTheObjectsAreOnTheScreen(ui_homeScreen, "the home while the printer is printing", &objects);
+    printf("  the home while the printer is printing has %d objects\n", objects);
+
+    harness_save("test/host/ui/out/layout-home-printing.ppm");
+
+    // The screen of the temperatures.
+    loadScreen(1);
+    redrawEverything();
+
+    memoryMark("the temperatures");
+
+    checkTheLayout(ui_temperatureScreen, 0x444444, "the temperatures");
+
+    objects = 0;
+    checkTheObjectsAreOnTheScreen(ui_temperatureScreen, "the temperatures", &objects);
+    printf("  the temperatures have %d objects\n", objects);
+
+    harness_save("test/host/ui/out/layout-temperature.ppm");
+
+    // The screen of the controls.
+    loadScreen(2);
+    redrawEverything();
+
+    memoryMark("the controls");
+
+    checkTheLayout(ui_controlScreen, 0x444444, "the controls");
+
+    objects = 0;
+    checkTheObjectsAreOnTheScreen(ui_controlScreen, "the controls", &objects);
+    printf("  the controls have %d objects\n", objects);
+
+    harness_save("test/host/ui/out/layout-control.ppm");
+
+    // The screen of the filament, without the editor of the AMS on it.
+    loadScreen(3);
+    redrawEverything();
+
+    memoryMark("the filament");
+
+    checkTheLayout(ui_filamentScreen, 0x444444, "the filament");
+
+    objects = 0;
+    checkTheObjectsAreOnTheScreen(ui_filamentScreen, "the filament", &objects);
+    printf("  the filament has %d objects\n", objects);
+
+    harness_save("test/host/ui/out/layout-filament.ppm");
+
+    // The editor of the AMS is on the top layer, over the screen of the
+    // filament.
+    ui_amsEditor_open();
+    redrawEverything();
+
+    memoryMark("the editor of the AMS");
+
+    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the editor of the AMS");
+
+    objects = 0;
+    checkTheObjectsAreOnTheScreen(lv_layer_top(), "the editor of the AMS", &objects);
+    printf("  the editor of the AMS has %d objects\n", objects);
+
+    harness_save("test/host/ui/out/layout-ams-editor.ppm");
+
+    ui_amsEditor_close();
+    lv_timer_handler();
+
+    // The screen of the settings.
+    loadScreen(4);
+    redrawEverything();
+
+    memoryMark("the settings");
+
+    checkTheLayout(ui_settingsScreen, 0x444444, "the settings");
+
+    objects = 0;
+    checkTheObjectsAreOnTheScreen(ui_settingsScreen, "the settings", &objects);
+    printf("  the settings have %d objects\n", objects);
+
+    harness_save("test/host/ui/out/layout-settings.ppm");
+
+    // The panel of the objects of the plate. It is on the top layer, over
+    // the screen of the home.
+    loadScreen(0);
+    lv_timer_handler();
+
+    const int ids[2] = {504, 505};
+    const float places[2] = {64.0f, 192.0f};
+    const float depths[2] = {64.0f, 192.0f};
+
+    harness_objects_place(2, ids, places, depths);
+    harness_objects_bed(256.0f, 256.0f);
+    harness_objects_watch();
+
+    ui_objectSkip_open();
+    redrawEverything();
+
+    memoryMark("the panel of the objects");
+
+    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the panel of the objects");
+
+    objects = 0;
+    checkTheObjectsAreOnTheScreen(lv_layer_top(), "the panel of the objects", &objects);
+    printf("  the panel of the objects has %d objects\n", objects);
+
+    harness_save("test/host/ui/out/layout-objects.ppm");
+
+    ui_objectSkip_close();
+    lv_timer_handler();
+
+    // The screen of the setup, the way the user sees it when the device is
+    // on the network of the user.
+    //
+    // The device shows the screen of the introduction under the portal when
+    // it has no network, so the test does the same: the portal and the
+    // screen under it have to fit in the memory of the device.
+    //
+    // The screen that was showing is thrown away first: the portal and the
+    // screen of the introduction have to fit in the pool of the device.
+    throwTheScreenAway();
+
+    loadScreen(-1);
+    lv_timer_handler();
+
+    harnessProvisionState = XTOUCH_PROVISION_RUNNING;
+    harnessProvisionOnNetwork = true;
+
+    ui_provision_open(true);
+    redrawEverything();
+
+    memoryMark("the screen of the setup");
+
+    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the screen of the setup");
+
+    objects = 0;
+    checkTheObjectsAreOnTheScreen(lv_layer_top(), "the screen of the setup", &objects);
+    printf("  the screen of the setup has %d objects\n", objects);
+
+    harness_save("test/host/ui/out/layout-setup.ppm");
+
+    // The screen of the setup with a problem on it: the words of a problem
+    // are longer than the words of the state of the portal, and they have to
+    // fit in the screen.
+    ui_provision_problem("THE COMMAND FAILED",
+                          "the light of the chamber: THE INSTANCE DOES NOT ACCEPT THE KEY.");
+
+    redrawEverything();
+
+    checkTheLayout(lv_layer_top(), 0x1c1c1e, "the screen of the setup with a problem");
+
+    harness_save("test/host/ui/out/layout-setup-problem.ppm");
+
+    ui_provision_problem_clear();
+    ui_provision_close();
+    lv_timer_handler();
+
+    // The screen of the introduction is thrown away as well: the test
+    // leaves the memory of the device as it found it, so the tests that
+    // come after have the room they need.
+    throwTheScreenAway();
+
+    // The state of the portal is put back as it was, so the tests that come
+    // after see the same screen the user sees when the device has no
+    // network.
+    harnessProvisionState = XTOUCH_PROVISION_IDLE;
+    harnessProvisionOnNetwork = false;
+
+    memoryMark("the end of the layout");
+
+    // The panels of the top layer of the device: the panel that asks
+    // whether the user is sure, and the panel of the messages of the
+    // printer. They are made when the device starts and they are hidden
+    // until they are needed.
+    {
+        lv_obj_clear_flag(ui_confirmComponent, LV_OBJ_FLAG_HIDDEN);
+
+        lv_timer_handler();
+        lv_refr_now(lv_disp_get_default());
+
+        checkTheLayout(ui_confirmComponent, 0x000000, "the panel that asks whether the user is sure");
+
+        objects = 0;
+        checkTheObjectsAreOnTheScreen(ui_confirmComponent, "the panel that asks whether the user is sure", &objects);
+        printf("  the panel that asks whether the user is sure has %d objects\n", objects);
+
+        harness_save("test/host/ui/out/layout-confirm.ppm");
+
+        lv_obj_add_flag(ui_confirmComponent, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    {
+        lv_obj_clear_flag(ui_hmsComponent, LV_OBJ_FLAG_HIDDEN);
+
+        lv_timer_handler();
+        lv_refr_now(lv_disp_get_default());
+
+        checkTheLayout(ui_hmsComponent, 0x000000, "the panel of the messages of the printer");
+
+        objects = 0;
+        checkTheObjectsAreOnTheScreen(ui_hmsComponent, "the panel of the messages of the printer", &objects);
+        printf("  the panel of the messages of the printer has %d objects\n", objects);
+
+        harness_save("test/host/ui/out/layout-hms.ppm");
+
+        lv_obj_add_flag(ui_hmsComponent, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    snprintf(what, sizeof(what), "every screen of the device was looked at");
+    check(objects > 0, what);
+}
+
+// A problem that comes while the home screen is on the device.
+//
+// The device is on the home screen and a command is refused: the screen of
+// the setup has to come over the home screen, so the user sees what went
+// wrong. The memory of the device is small, so the panel has to be built in
+// the place of the home screen and not on top of it.
+static void test_a_problem_over_the_home_screen(void)
+{
+    printf("a problem over the home screen\n");
+
+    ui_provision_close();
+
+    // The home screen is the screen the device shows when nothing is wrong.
+    loadScreen(0);
+    lv_timer_handler();
+
+    size_t home = harness_memory_used();
+
+    printf("  the home screen uses %u bytes of the %u bytes of memory\n",
+           (unsigned int)home, (unsigned int)uiMemory());
+
+    harnessProvisionState = XTOUCH_PROVISION_RUNNING;
+    harnessProvisionOnNetwork = true;
+
+    // A command is refused: the device has to say so on the screen.
+    ui_provision_problem("THE COMMAND FAILED",
+                          "the light of the chamber: THE INSTANCE DOES NOT ACCEPT THE KEY.");
+
+    lv_timer_handler();
+
+    check(ui_provision_is_open(),
+          "the screen of the setup comes over the home screen when a command is refused");
+
+    check(findByText(lv_layer_top(), "THE COMMAND FAILED") != NULL,
+          "the words of the refusal are on the screen");
+
+    check(findByText(lv_layer_top(), "THE INSTANCE DOES NOT ACCEPT THE KEY.") != NULL,
+          "the reason of the refusal is on the screen");
+
+    ui_provision_problem_clear();
+    ui_provision_close();
+    lv_timer_handler();
+
+    // The home screen is thrown away: the memory of the device is given
+    // back to the tests that come after.
+    throwTheScreenAway();
+    lv_timer_handler();
+}
+
 int main(int argc, char **argv)
 {
     // The output has to appear at once, so a crash does not swallow it.
@@ -3374,6 +3925,11 @@ int main(int argc, char **argv)
         return failures == 0 ? 0 : 1;
     }
 
+    // The layout of every screen is looked at first: the pool of the screen
+    // is the pool of the device, and it is only big enough for one screen
+    // and the panel that lies over it.
+    test_the_layout_of_every_screen();
+
     test_the_screen();
     test_the_states();
     test_the_screen_on_the_network_of_the_user();
@@ -3395,6 +3951,7 @@ int main(int argc, char **argv)
     test_the_room_the_code_needs();
     test_opening_and_closing_many_times();
     test_without_a_network();
+    test_a_problem_over_the_home_screen();
     test_the_memory_of_the_device();
     test_closing();
 

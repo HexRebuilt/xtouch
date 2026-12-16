@@ -132,7 +132,48 @@ bool xtouch_certificate_present(void)
 
     directory.close();
 
-    return xtouchCertificatePresent;
+    if (!xtouchCertificatePresent)
+    {
+        return false;
+    }
+
+    // The name in the folder is not enough.
+    //
+    // The device has been seen with a certificate of the user in the folder
+    // and a certificate of the user that cannot be read: the folder of the
+    // device says that the file is there, and the file cannot be opened. The
+    // device said "the device has a certificate of the user" and then went
+    // on without checking the printer.
+    //
+    // The file is opened here, and the answer of the device is the answer of
+    // the file: a certificate that cannot be read is not a certificate.
+    File file = xtouch_filesystem_open_read(LittleFS, xtouch_paths_certificate);
+
+    if (!file)
+    {
+        ConsoleError.println(F("[XTouch][Cert] The certificate of the user is in the folder, "
+                               "but it cannot be read; the device goes on without it"));
+
+        xtouchCertificatePresent = false;
+
+        return false;
+    }
+
+    size_t size = file.size();
+    file.close();
+
+    if (size == 0 || size > XTOUCH_CERTIFICATE_MAX)
+    {
+        ConsoleError.printf("[XTouch][Cert] The certificate of the user is %d bytes; "
+                            "the device goes on without it\n",
+                            (int)size);
+
+        xtouchCertificatePresent = false;
+
+        return false;
+    }
+
+    return true;
 }
 
 // Reads the text of the certificate from the file of the device.
@@ -225,10 +266,96 @@ static void xtouch_certificate_load(void)
     }
 }
 
+// Writes the certificate of the user into the file of the device.
+//
+// The file is cut before it is written: a certificate that is shorter than the
+// one before it must not keep the tail of it.
+//
+// The file is read back after it is written, and the answer of the device is
+// the answer of the file: the device has been seen with a certificate of the
+// user in the folder and a certificate of the user that cannot be read, and
+// the device said that it had a certificate of the user.
+//
+// A file that cannot be written is cut away and written again: the device has
+// been seen with a broken entry of the file of the certificate, and the entry
+// that is broken does not let the file be written over it.
+static bool xtouch_certificate_write_to_the_file(const char *pem, size_t length)
+{
+    for (int attempt = 0; attempt < 2; attempt++)
+    {
+        File file = LittleFS.open(xtouch_paths_certificate, FILE_WRITE, false);
+
+        if (file)
+        {
+            size_t written = file.write((const uint8_t *)pem, length);
+            file.close();
+
+            if (written == length)
+            {
+                // The file is read back: a file that was written and that
+                // cannot be read is not a certificate.
+                File back = xtouch_filesystem_open_read(LittleFS, xtouch_paths_certificate);
+
+                if (back)
+                {
+                    size_t size = back.size();
+
+                    char *text = (size > 0 && size <= XTOUCH_CERTIFICATE_MAX)
+                                     ? (char *)malloc(size + 1)
+                                     : NULL;
+
+                    size_t got = 0;
+
+                    if (text != NULL)
+                    {
+                        got = back.readBytes(text, size);
+                        text[got] = '\0';
+                    }
+
+                    back.close();
+
+                    bool same = (text != NULL) && (got == length) && memcmp(text, pem, length) == 0;
+
+                    if (text != NULL)
+                    {
+                        free(text);
+                    }
+
+                    if (same)
+                    {
+                        return true;
+                    }
+
+                    ConsoleError.println(F("[XTouch][Cert] The certificate of the user was written, "
+                                           "but the file does not hold it"));
+                }
+                else
+                {
+                    ConsoleError.println(F("[XTouch][Cert] The certificate of the user was written, "
+                                           "but the file cannot be read"));
+                }
+            }
+            else
+            {
+                ConsoleError.println(F("[XTouch][Cert] The certificate of the user was not written whole"));
+            }
+        }
+        else
+        {
+            ConsoleError.println(F("[XTouch][Cert] The certificate of the user could not be written"));
+        }
+
+        // The broken entry is cut away, and the file is written again.
+        xtouch_filesystem_deleteFile(LittleFS, xtouch_paths_certificate);
+    }
+
+    return false;
+}
+
 // Writes the certificate of the user.
 //
-// The file is cut before it is written: a certificate that is shorter than
-// the one before it must not keep the tail of it.
+// The file is cut before it is written: a certificate that is shorter than the
+// one before it must not keep the tail of it.
 bool xtouch_certificate_store(const char *pem, size_t length)
 {
     if (!xtouch_certificate_pem_valid(pem, length))
@@ -246,28 +373,17 @@ bool xtouch_certificate_store(const char *pem, size_t length)
     //
     // The core of the chip makes the folder of a file when the file is asked
     // for and is not there yet, but the call that makes the folder fails
-    // when the folder is already there: the file is then never made, and
-    // the certificate is never stored. The folder is therefore made here,
+    // when the folder is already there: the file is then never made, and the
+    // certificate is never stored. The folder is therefore made here,
     // and the file is asked for in the way that lets the core make the file
     // itself.
     xtouch_filesystem_make_folder(LittleFS, xtouch_paths_certificate);
 
-    File file = LittleFS.open(xtouch_paths_certificate, FILE_WRITE, false);
-
-    if (!file)
+    if (!xtouch_certificate_write_to_the_file(pem, length))
     {
-        ConsoleError.println(F("[XTouch][Cert] The certificate of the user could not be written"));
         return false;
     }
 
-    size_t written = file.write((const uint8_t *)pem, length);
-    file.close();
-
-    if (written != length)
-    {
-        ConsoleError.println(F("[XTouch][Cert] The certificate of the user was not written whole"));
-        return false;
-    }
 
     ConsoleInfo.printf("[XTouch][Cert] The certificate of the user is stored (%d bytes)\n", (int)length);
 

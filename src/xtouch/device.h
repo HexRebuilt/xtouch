@@ -316,6 +316,20 @@ static void xtouch_device_light_set(bool turnOn)
     String result;
     serializeJson(json, result);
 
+    // The printer is reached through the API of BambuBuddy.
+    //
+    // The command is only left in a queue there: the instance takes twenty
+    // seconds and more to answer, and the answer may be a refusal. So the
+    // light is **not** set here: the light is the way the printer says it is,
+    // and the report of the printer comes with the status. The refusal, if the
+    // instance refuses the command, is said on the screen by the task of the
+    // instance.
+    if (xtouch_datasource_uses_bambuddy_rest())
+    {
+        xtouch_datasource_command_send(result.c_str(), NULL);
+        return;
+    }
+
     if (!xtouch_device_publish(result))
     {
         // The printer is not there. The light stays the way it is.

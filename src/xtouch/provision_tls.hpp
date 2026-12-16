@@ -83,12 +83,14 @@ static void xtouch_tls_end(XTouchTlsSession *session);
 
 // Makes the context of the connection.
 //
-// The context holds the two pieces of sixteen kilobytes of the handshake.
-// They are wanted in one piece each, and the memory of the chip is only in
-// one piece at the start of the device: the network of the user breaks it
-// into bits. So the context is made at the start of the device and kept for
-// as long as the portal lives. Every browser after that uses it again, and
-// the room it takes is never given back.
+// The context holds the two pieces of 8525 bytes of the handshake. They are
+// wanted in one piece each, and the memory of the chip is only in one piece
+// at the start of the device: the network of the user breaks it into bits.
+//
+// The context is made at the start of the device, while the memory of the
+// chip is still in one piece, and it is kept for as long as the portal lives.
+// Every browser after that uses it again, and the room it takes is never
+// given back.
 //
 // Returns 0 on success and a negative mbedTLS error code otherwise.
 static int xtouch_tls_open(XTouchTlsSession *session)
@@ -349,6 +351,20 @@ static const char *xtouch_tls_version(XTouchTlsSession *session)
 // Gives the connection of the browser back. The server side of the portal
 // stays, so the next browser does not have to wait for the certificate
 // again and does not need the memory of a new handshake.
+//
+// The room of the connection goes back as well.
+//
+// The room of the connection is about twenty kilobytes, and the room of the
+// chip is only big enough for one connection of TLS and the arithmetic of a
+// key at the same time. The connection of the printer is worth more than the
+// page of the setup: a printer that comes back has to find its two pieces of
+// eight kilobytes in one piece each, and the memory of the chip is in bits
+// by then.
+//
+// So the page of the setup gives its room back every time a browser goes
+// away, and takes it again when the next browser comes. The price is a
+// handshake of TLS for every visitor, and the page of the setup is said to
+// be slow already because of the arithmetic of the key.
 static void xtouch_tls_disconnect(XTouchTlsSession *session)
 {
     if (!xtouch_tls_live(session) || !session->connected)
@@ -359,6 +375,17 @@ static void xtouch_tls_disconnect(XTouchTlsSession *session)
     mbedtls_ssl_close_notify(&session->ssl);
 
     session->connected = false;
+
+    // The two pieces of eight kilobytes and the pieces of the handshake go
+    // back to the room of the chip: the printer needs them more than the
+    // page of the setup does.
+    //
+    // The free of the context leaves it empty, and the next browser finds it
+    // ready: mbedtls_ssl_setup() makes it again, and the pieces it wants are
+    // in the room of the chip.
+    mbedtls_ssl_free(&session->ssl);
+
+    session->contextReady = false;
 }
 
 // Frees everything the session holds.

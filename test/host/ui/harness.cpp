@@ -419,6 +419,24 @@ bool xtouch_provision_on_network(void)
     return harnessProvisionOnNetwork;
 }
 
+// The name of the network of the device and its password.
+//
+// The device makes them from the number of the chip, so they are always
+// there. The harness makes them the same way the device does, so the screen
+// of a device that is set up can be looked at.
+bool xtouch_provision_identity(char *ssid, size_t ssidLen, char *password, size_t passwordLen)
+{
+    if (ssid == NULL || ssidLen == 0 || password == NULL || passwordLen == 0)
+    {
+        return false;
+    }
+
+    snprintf(ssid, ssidLen, "XTouch-C2D3E4F5");
+    snprintf(password, passwordLen, "K7M2P9QR");
+
+    return true;
+}
+
 bool xtouch_provision_saved(void)
 {
     return false;

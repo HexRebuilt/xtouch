@@ -63,7 +63,8 @@ static const char *theAnswer =
     "\"dry_time\":0,\"dry_status\":0,\"dryer_slots\":[],"
     "\"tray\":["
     "{\"id\":0,\"remain\":100,\"k\":0,\"tray_type\":\"PLA\",\"tray_color\":\"FF0000\","
-    "\"tray_info_idx\":\"GFL99\",\"nozzle_temp_min\":190,\"nozzle_temp_max\":240,"
+    "\"tray_info_idx\":\"GFL99\",\"tray_sub_brands\":\"PLA Basic\","
+    "\"nozzle_temp_min\":190,\"nozzle_temp_max\":240,"
     "\"tag_uid\":\"abc\",\"tray_uuid\":\"def\",\"drying_temp\":45,\"state\":0,\"exists\":true},"
     "{\"id\":1,\"remain\":80,\"k\":1,\"tray_type\":\"ABS\",\"tray_color\":\"00FF00\","
     "\"tray_info_idx\":\"GFB99\",\"nozzle_temp_min\":230,\"nozzle_temp_max\":270,"
@@ -72,7 +73,8 @@ static const char *theAnswer =
     "],"
     "\"vt_tray\":["
     "{\"id\":0,\"remain\":50,\"k\":0,\"tray_type\":\"PETG\",\"tray_color\":\"0000FF\","
-    "\"tray_info_idx\":\"GFG99\",\"nozzle_temp_min\":230,\"nozzle_temp_max\":270,"
+    "\"tray_info_idx\":\"GFG99\",\"tray_sub_brands\":\"PETG HF\","
+    "\"nozzle_temp_min\":230,\"nozzle_temp_max\":270,"
     "\"tag_uid\":\"mno\",\"tray_uuid\":\"pqr\",\"state\":0}"
     "],"
     "\"nozzles\":[{\"id\":0,\"diameter\":0.4,\"model\":\"H2D\"}],"
@@ -156,6 +158,8 @@ static void test_the_answer_through_the_filter(void)
     check(strcmp(slot["tray_type"] | "", "PLA") == 0, "the kind of the filament is there");
     check(strcmp(slot["tray_color"] | "", "FF0000") == 0, "the colour of the filament is there");
     check(strcmp(slot["tray_info_idx"] | "", "GFL99") == 0, "the name of the filament is there");
+    check(strcmp(slot["tray_sub_brands"] | "", "PLA Basic") == 0,
+          "the brand/profile of the filament is there");
     check(slot["nozzle_temp_min"].as<int>() == 190, "the lowest warmth of the filament is there");
     check(slot["nozzle_temp_max"].as<int>() == 240, "the highest warmth of the filament is there");
     check(slot["exists"].as<bool>(), "the answer of the instance on the spool is there");
@@ -166,6 +170,8 @@ static void test_the_answer_through_the_filter(void)
     check(reader["vt_tray"].size() == 1, "the slot of the spool outside the AMS is there");
     check(strcmp(reader["vt_tray"][0]["tray_type"] | "", "PETG") == 0, "the kind of the spool is there");
     check(strcmp(reader["vt_tray"][0]["tray_color"] | "", "0000FF") == 0, "the colour of the spool is there");
+    check(strcmp(reader["vt_tray"][0]["tray_sub_brands"] | "", "PETG HF") == 0,
+          "the brand/profile of the spool is there");
 
     // The fields the device does not read are gone: the room of the reader
     // is what the filter is for.

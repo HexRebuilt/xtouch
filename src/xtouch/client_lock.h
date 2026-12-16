@@ -64,6 +64,40 @@ extern "C" {
     // Gives the lock back.
     void xtouch_client_lock_give(void);
 
+    // Takes the lock of the connection with the printer without waiting.
+    //
+    // The lock of the connection with the printer is not the lock of the room
+    // of the chip. The two of them keep two different things apart:
+    //
+    // - the lock of the room of the chip is wanted by the handshakes of TLS:
+    //   the connection with the printer, the questions to the internet and the
+    //   browser of the page of the setup. They want a great deal of memory at
+    //   the same time, and the memory of the chip does not have it.
+    //
+    // - the lock of the connection with the printer is wanted by the two
+    //   tasks that use the connection: the task of the user interface reads
+    //   the messages of the printer, and the task of the try makes the
+    //   connection itself.
+    //
+    // The reading of the messages of the printer does not want the room of
+    // the chip, and it must not wait for it. A page of the setup that holds
+    // the room of the chip while the browser makes its handshake would stop
+    // the printer from talking, and a printer that does not talk closes its
+    // window: the page that is on its way then finds no room for its own
+    // messages, and the printer is silent for as long as the page is there.
+    //
+    // Returns true when the lock was taken.
+    bool xtouch_printer_client_lock_try(void);
+
+    // Takes the lock of the connection with the printer and waits for it, but
+    // not longer than the time given.
+    //
+    // Returns true when the lock was taken.
+    bool xtouch_printer_client_lock_wait_for(uint32_t milliseconds);
+
+    // Gives the lock of the connection with the printer back.
+    void xtouch_printer_client_lock_give(void);
+
     // Gives the functions that put the connection with the printer on hold.
     //
     // The task of the user interface calls this when the device starts.

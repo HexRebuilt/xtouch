@@ -14,6 +14,14 @@
 // memory of the chip is still in one piece, takes its room and keeps it.
 #define BUFFER_START 12288
 
+// The biggest size the buffer may have.
+//
+// The message of the printer is about nine kilobytes, and the buffer starts
+// with the room of it. The buffer grows when a message is bigger than that,
+// and it stops growing here: a message that does not fit in sixty-five
+// kilobytes is a message that the device cannot hold, and it is thrown away.
+#define XTOUCH_STREAM_MAX_SIZE 65535
+
 // Constructor for XtouchAutoGrowBufferStream
 XtouchAutoGrowBufferStream::XtouchAutoGrowBufferStream()
 {
@@ -53,7 +61,7 @@ bool XtouchAutoGrowBufferStream::includes(const char *target)
         return false;
     }
 
-    for (uint16_t i = 0; i + targetLen <= this->_len; i++)
+    for (size_t i = 0; i + targetLen <= this->_len; i++)
     {
         if (memcmp(this->_buffer + i, target, targetLen) == 0)
         {
@@ -78,11 +86,29 @@ size_t XtouchAutoGrowBufferStream::write(uint8_t byte)
     {
         // The buffer grows by half of its size, so a big message does not
         // move the buffer once for every hundred bytes it holds.
-        uint16_t wanted = (uint16_t)(this->buffer_size + this->buffer_size / 2);
+        //
+        // The arithmetic is made with the whole numbers of the machine: the
+        // size of the buffer is kept in sixteen bits, and a sum that goes
+        // over them would make the buffer smaller than it was.
+        size_t wanted = this->buffer_size + this->buffer_size / 2;
+
+        if (wanted > XTOUCH_STREAM_MAX_SIZE)
+        {
+            wanted = XTOUCH_STREAM_MAX_SIZE;
+        }
 
         if (wanted <= this->buffer_size)
         {
-            wanted = (uint16_t)(this->buffer_size + BUFFER_INCREMENTS);
+            // The buffer is at its biggest and the message does not fit in
+            // it. The message is marked as too big, and the caller throws it
+            // away instead of reading a piece of it.
+            //
+            // The buffer is never made smaller here: a buffer that is made
+            // smaller while the message is written is a message that is
+            // written past the end of the buffer.
+            this->_overflowed = true;
+
+            return 0;
         }
 
         auto tmp = (char*)realloc(this->_buffer, wanted);

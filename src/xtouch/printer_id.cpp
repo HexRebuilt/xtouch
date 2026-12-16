@@ -12,6 +12,7 @@
 #include "bambuddy_paths.hpp"
 #include "http.hpp"
 #include "printer_id.h"
+#include "printers_list.hpp"
 #include "types.h"
 
 static int xtouch_printerId = 0;
@@ -57,58 +58,58 @@ extern "C" bool xtouch_printer_id(int *out)
         return false;
     }
 
-    DynamicJsonDocument doc(4096);
-    if (deserializeJson(doc, body) != DeserializationError::Ok)
+    // The list of the printers is read through a filter that keeps the
+    // number and the serial of every printer and nothing else: the answer
+    // of the instance carries every field of every printer of the account,
+    // and the room of the chip does not hold that.
+    StaticJsonDocument<XTOUCH_PRINTERS_FILTER_ROOM> filter;
+    StaticJsonDocument<XTOUCH_PRINTERS_LIST_ROOM> reader;
+
+    XtouchPrinterEntry list[XTOUCH_PRINTERS_LIST_MAX];
+
+    int count = xtouch_printers_read(reader, filter, body.c_str(), body.length(),
+                                      list, XTOUCH_PRINTERS_LIST_MAX);
+
+    if (count < 0)
     {
         ConsoleError.println(F("[XTouch][Objects] The list of the printers of Bambuddy is not valid JSON"));
         return false;
     }
 
-    JsonArray printers = doc.as<JsonArray>();
+    ConsoleInfo.printf("[XTouch][Objects] Bambuddy answered with %d printers\n", count);
 
-    ConsoleInfo.printf("[XTouch][Objects] Bambuddy answered with %d printers\n", (int)printers.size());
+    // The serial that the device wants is the one of the printer it
+    // was set up with, and not the one of the account of the cloud
+    // when the printer is watched through BambuBuddy.
+    //
+    // The serial that the source names comes first, and the serial of the
+    // printer the device was set up with is the second one. When neither of
+    // them is known, the first printer of the account is the printer of the
+    // device.
+    const char *wanted = xTouchConfig.xTouchRemoteSerial[0] != '\0'
+                             ? xTouchConfig.xTouchRemoteSerial
+                             : xTouchConfig.xTouchSerialNumber;
 
-    bool first = true;
+    int place = xtouch_printers_find(list, count, wanted);
 
-    for (JsonObject printer : printers)
+    if (place < 0)
     {
-        const char *serial = printer["serial_number"] | printer["serial"] | printer["printer_serial"] | "";
-
-        if (first)
-        {
-            // The serial of the first printer is written down, because the
-            // device cannot find the printer of the user when the account
-            // and the device do not name the same printer.
-            //
-            // The serial that the device wants is the one of the printer it
-            // was set up with, and not the one of the account of the cloud
-            // when the printer is watched through BambuBuddy.
-            const char *wanted = xTouchConfig.xTouchRemoteSerial[0] != '\0'
-                                     ? xTouchConfig.xTouchRemoteSerial
-                                     : xTouchConfig.xTouchSerialNumber;
-
-            ConsoleInfo.printf("[XTouch][Objects] the first printer of BambuBuddy is %s, the device wants %s\n",
-                                serial, wanted);
-            first = false;
-        }
-
-        if (xTouchConfig.xTouchRemoteSerial[0] != '\0' && strcmp(serial, xTouchConfig.xTouchRemoteSerial) != 0)
-        {
-            continue;
-        }
-
-        xtouch_printerId = printer["id"] | 0;
-        xtouch_printerIdKnown = true;
-
-        if (out != NULL)
-        {
-            *out = xtouch_printerId;
-        }
-
-        return true;
+        ConsoleError.printf("[XTouch][Objects] Bambuddy does not hold the printer %s\n", wanted);
+        return false;
     }
 
-    return false;
+    ConsoleInfo.printf("[XTouch][Objects] the printer of the device is %s, the number is %d\n",
+                        list[place].serial, list[place].id);
+
+    xtouch_printerId = list[place].id;
+    xtouch_printerIdKnown = true;
+
+    if (out != NULL)
+    {
+        *out = xtouch_printerId;
+    }
+
+    return true;
 }
 
 extern "C" void xtouch_printer_id_forget(void)

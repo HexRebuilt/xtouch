@@ -12,12 +12,21 @@
 # of mbedTLS (2.28.7) and the same configuration of Espressif, but with a
 # shorter record of TLS. See docs/TLS-MEMORY.md.
 #
-# Only the secure side is built again, and the numbers with it. The cipher and
-# the certificates do not know how long a record of TLS is, so the archives of
+# Only the secure side is built again, and the numbers with it. The cipher of
+# AES and of GCM is built again too, in the software of mbedTLS and not with
+# the hook of the hardware of the chip: the records of TLS that the device sent
+# were measured, and the hardware left the body of the record in the clear, so
+# the broker of the printer refused the connection. The certificates and the
+# other numbers do not know how long a record of TLS is, so the archives of
 # the framework are used as they are. The hooks of the hardware of the chip
-# (the cipher of AES, of SHA and of GCM, and the source of the random numbers)
-# are part of them too, so they keep the exact shape the framework was built
-# with.
+# (the cipher of SHA and the source of the random numbers) are part of them
+# too, so they keep the exact shape the framework was built with.
+#
+# The cipher of the software is put in front of the one of the framework when
+# the program is linked (tools/mbedtls/platformio_mbedtls.py), so the program
+# uses this one and not that one. The shape of the structures of mbedTLS does
+# not change: the room of the cipher is pointed at by a pointer, and its size
+# is decided by the cipher itself.
 #
 # The numbers are built again because the numbers of Espressif are the ones of
 # the hardware of the chip, and the hardware cannot do the work of a key of
@@ -119,6 +128,7 @@ fix_the_room_of_montgomery
 CFLAGS="-Os -mlongcalls -ffunction-sections -fdata-sections -fno-jump-tables \
 -fstrict-volatile-bitfields -fstack-protector -g0 \
 -I$ROOT/include \
+-I$HERE/include \
 -I$SDK/include/mbedtls \
 -I$SDK/include/mbedtls/mbedtls/include \
 -I$SDK/include/mbedtls/port/include \
@@ -140,6 +150,17 @@ ${XTOUCH_MBEDTLS_EXTRA_FLAGS:-}"
 # the file of the configuration is included by its name.
 CONFIG_DEFINE='-DMBEDTLS_CONFIG_FILE="mbedtls/esp_config.h"'
 
+# The name of the configuration of the cipher of the software.
+#
+# The cipher of the chip is taken out of the way for the four files of the
+# cipher, and only for them: the shape of the room of the cipher of AES is
+# part of the shape of the room of the numbers of the chip, and the room of
+# the numbers is part of the shape of the room of the connection of the
+# framework. The program and the framework have to agree on that shape, so
+# the program keeps the cipher of the chip and the cipher of the software
+# lives only in the archive. See tools/mbedtls/include/mbedtls/software_cipher.h.
+SOFTWARE_CIPHER_DEFINE='-DMBEDTLS_CONFIG_FILE="mbedtls/software_cipher.h"'
+
 # The files of the secure side. The list is the one of the Makefile of
 # mbedTLS (OBJS_TLS), with the sockets of the chip left out: the sockets of
 # the framework of Espressif are used, not the ones of mbedTLS.
@@ -149,7 +170,21 @@ CONFIG_DEFINE='-DMBEDTLS_CONFIG_FILE="mbedtls/esp_config.h"'
 # thousand and ninety-six bits (the certificate of the instance of BambuBuddy
 # has such a key). The numbers of mbedTLS are used instead, and they come in
 # front of the ones of the framework when the program is linked.
-SOURCES="debug ssl_cache ssl_cli ssl_ciphersuites ssl_msg ssl_srv ssl_ticket ssl_tls bignum"
+SOURCES="debug ssl_cache ssl_cli ssl_ciphersuites ssl_msg ssl_srv ssl_ticket ssl_tls bignum aes gcm cipher cipher_wrap"
+
+# The table of the ciphers has a name of its own.
+#
+# The table of the framework of Espressif is made for the cipher of the
+# hardware of the chip, and it is in the program for the parts of the
+# framework that need it (the numbers of the OIDs). The table of the project
+# is the one of mbedTLS, and it is the one that the program uses: the GCM of
+# mbedTLS is built on top of the table (it takes the AES of the table and
+# makes the mode of GCM with it), so a table of the hardware would make the
+# cipher of the software go through the hardware again.
+#
+# The two names are apart so that the two tables can be in the same program.
+TABLE_NAMES="-Dmbedtls_cipher_definitions=xtouch_cipher_definitions \
+-Dmbedtls_cipher_supported=xtouch_cipher_supported"
 
 echo "Building the secure side of mbedTLS $VERSION for the chip..." >&2
 
@@ -157,7 +192,29 @@ mkdir -p "$BUILD/obj" "$BUILD/lib"
 rm -f "$BUILD/obj"/*.o
 
 for name in $SOURCES; do
-    $CC $CFLAGS "$CONFIG_DEFINE" -c "$SOURCE/library/$name.c" -o "$BUILD/obj/$name.o" || {
+    # The table of the ciphers and the room of the ciphers have to be built
+    # together: the table says how big the room of the cipher is, and the
+    # room of the cipher is the one of the table.
+    EXTRA=""
+    CONFIG="$CONFIG_DEFINE"
+    case "$name" in
+        cipher|cipher_wrap)
+            # The table of the ciphers and the room of the ciphers are built
+            # with the cipher of the software: the table says how big the room
+            # of the cipher is, and the room of the cipher is the one of the
+            # table.
+            EXTRA="$TABLE_NAMES"
+            CONFIG="$SOFTWARE_CIPHER_DEFINE"
+            ;;
+        aes|gcm)
+            # The cipher of the software of mbedTLS, with its own shape of the
+            # room of the cipher. The room of the connection of the framework
+            # keeps the shape of the cipher of the chip.
+            CONFIG="$SOFTWARE_CIPHER_DEFINE"
+            ;;
+    esac
+
+    $CC $CFLAGS $EXTRA "$CONFIG" -c "$SOURCE/library/$name.c" -o "$BUILD/obj/$name.o" || {
         echo "The build of $name.c failed." >&2
         exit 1
     }
