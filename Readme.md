@@ -232,7 +232,7 @@ Nothing is sent to any cloud account unless you fill in an account, and no brows
 
   - **Idle State**: When the printer is not in use, it displays a "Ready" message with the main logo.
   - **Printing State**: During printing, it provides pause/stop buttons, a progress bar, layer info, and a print speed selector for real-time control and monitoring.
-  - **The objects of the plate**: While the printer is printing, the row of the transport has an `OBJECTS` button. It opens the plate of the printer, seen from above with the front at the bottom; a touch chooses the object to skip and `SKIP` sends the command to the printer. The panel says what really happened: it does not say that the printer is skipping something when the command never left the device.
+  - **The objects of the plate**: While the printer is printing, the row of the transport has an `OBJECTS` button. It opens the plate of the printer, seen from above with the front at the bottom; a touch chooses the object to skip and `SKIP` sends the command to the printer. The plate says in red what is going to happen: the object the user has touched is red with a white edge, the object the printer has skipped already is red with a dark red edge, and the object that is not touched stays grey. The panel says what really happened: it does not say that the printer is skipping something when the command never left the device.
 
 ### Temperature / Fan Screen
 
@@ -358,6 +358,28 @@ The tests run on the computer, without the device:
 ./test/host/ui/run.sh         # the screens, for both builds of the device
 ./test/host/site/run.sh       # the page that flashes the device
 ```
+
+## The tools of the bench
+
+The tools that talk to the device from the machine that is beside it are in
+`tools/host/`, and everything they write goes to `.out/` in the project itself:
+a cut of the power takes nothing away.
+
+| The tool | What it does |
+| --- | --- |
+| `tools/host/reset_watch2.py` | Resets the device and writes everything it says to `.out/device/serial.log`, with the time of every line |
+| `tools/host/screen_dump.py` | Puts the pieces of the screen that the device wrote to the serial port together into a picture |
+| `tools/host/picture_colours.py` | Says where the colours of the plate of the objects are in a picture |
+| `tools/host/screen_ppm.py` | Takes the screen of the device through the page `/mirror` and writes it as a picture |
+| `tools/host/probe_portal.py` | Says when the portal of the device answers |
+| `tools/host/broker_bench.py` | Asks the broker of the printer what it does with a report of nine kilobytes |
+
+The code of the printer is a secret of the user and it is not in the files of
+the tools: the bench asks for it in the environment
+(`XTOUCH_PRINTER_CODE=... ./tools/host/broker_bench.py`).
+
+The picture of the screen of the device **without the network** is described in
+[docs/BRING-UP.md](docs/BRING-UP.md) (§6.1).
 
 The page that flashes the device is built from `webflash/index.html` and published by the build on the server, together with the firmware. The place where the device looks for its updates is the address of that page, so the device and the page are always served from the same place. It can be pointed somewhere else with the environment variable `XTOUCH_OTA_BASE_URL`, and the address is also a field of the sixth step of the page of the setup, so it can be changed on the device itself.
 
