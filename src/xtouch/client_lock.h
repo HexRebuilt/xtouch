@@ -111,10 +111,27 @@ extern "C" {
     // room of the handshake of TLS. The connection is closed and made again
     // after the question.
     //
-    // Returns true when there was a connection to put on hold.
-    bool xtouch_client_lock_hold_printer(void);
+    // The hold is counted, and not a yes or a no.
+    //
+    // A question that is made inside another question must not give the
+    // printer back in the middle of the outer one: the connection would be
+    // made again while the outer question is still asking, and the two of them
+    // fight for the room of the chip. The device found it the hard way: the
+    // reading of the plate of the objects asks the instance of BambuBuddy
+    // twice - once for the list of the printers and once for the objects -
+    // and the printer was made again in the middle of the two questions. The
+    // connection of the printer then came and went every thirty seconds, and
+    // the page of the setup did not come at all.
+    //
+    // Every hold adds one to the count, and every give takes one away. The
+    // connection is given back when the last one gives it back.
+    void xtouch_client_lock_hold_printer(void);
 
     // Gives the connection with the printer back.
+    //
+    // The connection is made again in the background when the last hold is
+    // given back: the try takes seconds, and the screen of the device must go
+    // on being drawn while it is made.
     void xtouch_client_lock_resume_printer(void);
 
 #ifdef __cplusplus

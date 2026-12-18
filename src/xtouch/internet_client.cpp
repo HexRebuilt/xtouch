@@ -28,6 +28,20 @@
 // is taken from a memory that is full of small pieces. The room that is asked
 // for is five kilobytes, and five kilobytes in one piece are found even in a
 // memory that is in pieces.
+//
+// The CLIENT of the connection, on the other hand, is made when it is needed.
+//
+// The client of the core of the chip holds the room of the connection of TLS
+// inside it, and that room is two thousand two hundred bytes in one piece.
+// The memory of the chip is in pieces when the question is made, and the room
+// is asked for from the room of the pieces of TLS when the memory of the chip
+// cannot serve it (see room_allocator.cpp). The room of the pieces of TLS is
+// one piece of memory that the radio of the chip cannot break, and the room
+// of the client comes from there.
+//
+// The client is made with a `new` that is caught: a client that cannot be
+// made is a question that is not asked, and the device says so. It is never
+// a device that stops itself.
 static XtouchSecureClient *xtouchInternetClient = NULL;
 
 // True when the connection is open.
@@ -311,13 +325,35 @@ static XtouchSecureClient *xtouch_internet_open(const XTouchInternetAddress &add
 
     if (xtouchInternetClient == NULL)
     {
-        xtouchInternetClient = new (std::nothrow) XtouchSecureClient();
+        // The client is made with a question that is caught.
+        //
+        // The room of the connection of TLS is inside the client, and the
+        // room is two thousand two hundred bytes in one piece. The memory of
+        // the chip is in pieces when the question is made, and the room of
+        // the pieces of TLS serves it when the memory of the chip cannot
+        // (see room_allocator.cpp). When even that room has no room, the
+        // library throws, and the throw is caught here: the question is not
+        // asked and the device goes on. The device that stops itself is the
+        // device that the user cannot reach, and the page of the setup is
+        // where the user goes when something is wrong.
+        XtouchSecureClient *client = NULL;
 
-        if (xtouchInternetClient == NULL)
+        try
+        {
+            client = new (std::nothrow) XtouchSecureClient();
+        }
+        catch (...)
+        {
+            client = NULL;
+        }
+
+        if (client == NULL)
         {
             ConsoleError.println(F("[XTouch][Net] The device did not have the room for the connection"));
             return NULL;
         }
+
+        xtouchInternetClient = client;
     }
 
     // The certificate goes on the connection before the handshake: the

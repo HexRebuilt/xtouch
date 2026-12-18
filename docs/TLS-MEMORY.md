@@ -883,5 +883,292 @@ that cannot be read is not a certificate, and a file that cannot be written is
 cut away and written again. The device that has a certificate of the user and
 that cannot read it says so in the log and in the page of the setup.
 
+## The device never talks to a thing without checking its certificate
+
+A connection that is not checked is a connection that anybody may read and
+anybody may write to. The device has secrets to say (the key of BambuBuddy,
+the commands of the user) and it has things to show (the state of the printer),
+and none of them may go over a connection that is not checked.
+
+The rule is in `src/xtouch/certificate_policy.hpp`:
+
+```c
+#if defined(XTOUCH_ALLOW_UNCHECKED_TLS)
+#define XTOUCH_UNCHECKED_TLS_IS_ALLOWED 1
+#else
+#define XTOUCH_UNCHECKED_TLS_IS_ALLOWED 0
+#endif
+```
+
+The firmware that ships never asks for the try without a certificate: the
+order of the certificates has **no last try** in it, a certificate that is
+missing takes the certificate of the connection away
+(`client.setCACert(NULL)`, and not `setInsecure()`), and the device says why:
+
+* the printer: "THE CERTIFICATE WAS REFUSED — THE PRINTER DID NOT TAKE IT.
+  SCAN THE CODE TO GIVE IT.";
+* the instance: the page of the setup says that the device does not talk to the
+  printer until it has a certificate it trusts, and it offers the field where
+  the certificate of the user is given.
+
+The switch is for the **bench of the test** (`tools/host/broker_bench.py`),
+which talks to a printer of the test whose certificate is not known. It is
+never set in `platformio.ini`.
+
+The rule is tried on the host: `test/native/certificate_policy_test.cpp` says
+that the order of the certificates of the firmware that ships has **no try
+without a certificate**, and that the build of the bench has one.
+
+## The report of the printer that came in halves
+
+The device was connected to the broker, the broker answered, and the report of
+the printer never arrived whole. The log said:
+
+```
+deserializeJson failed: IncompleteInput(2014 bytes)
+```
+
+The report of the printer is one MQTT PUBLISH of about 9500 bytes. The broker
+sent it in **one record of 2048 bytes** and cut the rest away: the payload
+that arrived was 2014 bytes and the JSON of the printer was not finished.
+
+The cause was the ask of the size of the records (`src/xtouch/tls_frag.cpp`) and
+the size of the buffer of the MQTT (`src/xtouch/mqtt.h`, `setBufferSize(2048)`).
+The ask of 2048 makes the broker cut the **publish** at 2048 bytes instead of
+splitting it into pieces that the other side can read one after the other: the
+broker of the printer does not fragment, it truncates.
+
+Measured on the device: with the ask of 2048 the stream of the message stopped
+at 2014 bytes. Measured on the computer against the same broker
+(`tools/host/broker_bench.py`): the records of the handshake of the broker are
+`[(22,65),(22,1604),(22,300),(22,4),(22,186),(20,1),(22,40)]`, and the
+certificate of the broker arrives whole (1604 bytes) when no ask is
+advertised.
+
+**The ask is gone.** The device does not ask the broker to cut its records any
+more, and the room of the inward records is 10 240 bytes, so that the whole
+report of the printer fits in one record.
+
+| the room of the inward records | the report of the printer |
+|---|---|
+| 5120 | refused: the record is bigger than the room (-28928) |
+| 10 240 | the whole report arrives (the room holds 36040 bytes with the printer) |
+
+## The two rules of the size of a record
+
+1. **The room of the inward records has to be bigger than the biggest message
+   of the other side.** mbedTLS 2.28.7 reads a record of TLS in one piece:
+   `ssl_msg.c:3762` refuses a record that is bigger than
+   `MBEDTLS_SSL_IN_CONTENT_LEN` with `MBEDTLS_ERR_SSL_INVALID_RECORD`. A
+   report of the printer of 9533 bytes needs a room of about 9536 bytes.
+2. **The shape of the room of the records may not be changed at run time.**
+   `MBEDTLS_SSL_VARIABLE_BUFFER_LENGTH` changes the shape of
+   `mbedtls_ssl_context`, and the framework of the chip comes with libraries
+   that were built without it: every part of the program has to agree on the
+   shape of the context. The same is true of `MBEDTLS_AES_ALT`: the room of the
+   random number of the chip holds the room of the cipher **by value**, and the
+   size of it decides the size of the whole context (2200 bytes with the cipher
+   of the hardware, 2440 with the cipher of the program). The framework wipes
+   the context with a `memset` of its own size, and our times out were wiped
+   with it.
+
+The room of the records is therefore fixed in
+`include/mbedtls/esp_config.h` (MAX and IN 10 240, OUT 2048), and the buffers
+of the records are `content + 333` bytes each.
+
+## The pieces of the room that were not in their place
+
+The room of the pieces of TLS (`src/xtouch/tls_room.hpp`) hands out the pieces
+of the memory of the chip to the library of TLS. A piece of memory has to be
+**in place**: the chip reads the memory by the word, and a piece that begins
+in the middle of a word makes the chip stop with an error of the bus.
+
+The room cut a piece at `bytes + 8` without rounding the size of the piece up
+to a whole word. The check of the chain of the instance (RSA of 4096 bits) then
+died with `-16` (`MBEDTLS_ERR_MPI_ALLOC_FAILED`), and the device said that the
+certificate of the instance was not trusted (`-9984`, with the flag
+`00000008`, `BADCERT_NOT_TRUSTED`): the arithmetic of the big numbers had no
+memory to work in.
+
+The size of the piece is now rounded up to a whole word
+(`wanted = ((bytes + 7u) / 8u) * 8u`), and the check of the chain of the
+instance gives back **0**.
+
+## The device that stopped itself and started itself again
+
+The device came back every twelve or thirteen seconds, and the page of the
+setup was not there any more. The log said:
+
+```
+[XTouch][Panic] the device stopped in abort
+rst:0xc (SW_CPU_RESET)
+```
+
+The device prints the trace of the stop now (`src/xtouch/panic.cpp`, with the
+name of the task and the mark of its stack), and the trace said:
+
+```
+provision → xtouch_objects_read_the_plate → xtouch_objects_fetch →
+xtouch_printer_id → xtouch_http_bambuddy_get → xtouch_http_ask →
+xtouch_internet_ask → xtouch_internet_open → new XtouchSecureClient() →
+WiFiClientSecure::WiFiClientSecure() → operator new → std::bad_alloc →
+std::terminate → abort()
+```
+
+The `new (std::nothrow)` was an illusion: the **father** throws, not the
+child. The room of the context of the client of the chip is 2200 bytes, and the
+memory of the chip had 2612 bytes free with the biggest piece of them at 1588
+bytes: the piece did not fit.
+
+The client of the internet was made **late** — when the page of the setup asks
+the instance for the objects of the plate — and the warm-up of the boot was
+skipped when the status does not come from the instance. The first answer was
+to make the clients of the program **global objects**, the way the client of
+the printer is: they are built before `main()`, while the memory of the chip is
+still in one piece.
+
+**That was wrong, and it was measured.** Three more clients of the chip are
+6600 bytes of the heap and 832 bytes of the static memory of the program, and
+the memory of the chip is cut in pieces by the exact size of the static
+memory: the biggest piece that holds a byte fell to **308 bytes**. The page of
+the setup could not be written any more ("the page could not be written" after
+the eight seconds of `XTOUCH_PROVISION_TIMEOUT`), and the name of the server
+could not be asked for.
+
+The lesson: **the static memory of the program decides how the heap of the
+chip is cut in pieces.** A change of 24 bytes was enough to bring the biggest
+piece of the memory that holds a byte down to **zero**. The build that ships
+has `_bss_end` at `0x3ffdb060`, and that number is part of the program.
+
+The clients stay late and small, and the allocator of the program is a net
+(`src/xtouch/room_allocator.cpp`): the `new` of the program that does not find
+a piece takes it from the room of TLS, and a `new` that finds nothing at all
+gives back a piece of nothing instead of stopping the device. Every late
+client is made inside a `try`.
+
+## The name of the server
+
+The device asks the network for the name of the server with the **callback** of
+lwIP (`dns_gethostbyname`) and waits up to twenty seconds for the answer
+(`XTOUCH_DNS_WAIT_MS`). The blocking form of the call is not in the lwIP of
+this build (2.1.3 with `MEM_LIBC_MALLOC 1`), and the device said that the
+certificate of the server was refused when the name was never asked for.
+
+The device says the two things apart now ("the name %s was not asked for: the
+network says %d" and "the name %s was not answered by the network"), and an
+address that is written as a number is used as it is.
+
+## The browser that waits
+
+The server of the page of the setup is **not blocking**: the core of the chip
+opens the socket with `fcntl(O_NONBLOCK)` and `lwip_accept` gives back the
+error 11 (`EAGAIN`) when no browser is waiting. The page of the setup says
+"The portal waits" every ten seconds while it is alone.
+
+Two waits stand between the browser and the page:
+
+* the **reading of the plate** is made in the task of the page of the setup, and
+  it takes up to thirty seconds (the question to the instance of BambuBuddy with
+  a chain of RSA of 4096 bits);
+* the **lock of the room of the chip** is held by the try of the printer while
+  its handshake goes on (nineteen seconds in one run), and the browser waits
+  for the lock.
+
+In one run the browser was accepted at 35.3 seconds and the handshake of the
+browser began at 53.6 seconds: the browser of the user waited for the printer.
+
+## The count of the room that did not match the chain
+
+At the moment of the failure the room said "43277 of 49152 bytes out, 77
+pieces" and the chain of the pieces said 35471: the count was 7806 bytes too
+high. Every other report of the room agrees with its chain (17663/17663,
+36040/36040). The reason is **not known**.
+
+## The quiet connection is not killed
+
+The device was thought to throw away the connection of the printer every time
+it asked it whether there was something to read. The suspicion came from the
+core of the chip: `NetworkClientSecure::available()` calls `stop()` when the
+reading of the library of TLS goes wrong.
+
+The core of the chip (2.0.17) does **not** do that. `available()` goes to
+`data_to_read()`, which asks the library of TLS for a reading of **no** bytes
+(`mbedtls_ssl_read(&ssl_ctx, NULL, 0)`), and the answer that means "not yet"
+(`MBEDTLS_ERR_SSL_WANT_READ` and `MBEDTLS_ERR_SSL_WANT_WRITE`) is **left out
+of the path of the error**. The connection is not stopped, and the quiet
+connection of the printer stays open.
+
+The suspicion was wrong, and it was written down so that nobody spends a day
+on it again.
+
+## The room that ran out of pieces
+
+The reading of the plate holds the connection of the printer (its room is given
+back) and makes the connection of the instance. At the height of the two
+together the room said:
+
+```
+the room: 47933 of 49152 bytes out, 77 pieces, the peak 47933, 11 refused
+```
+
+The **eleven refused pieces** were the little pieces of the arithmetic of the
+key of four thousand and ninety-six bits (about 2080 bytes each): the room
+could not give them, and they went to the memory of the chip — which was in
+pieces by then. The chain of the certificates could not be made, and the
+device said that the certificate of the instance was not trusted
+(`-9984`, with the flag `00000008`).
+
+Three things made it work, and all three are measured on the device:
+
+1. **The pieces of the room are in their place.** A piece that begins in the
+   middle of a word makes the chip stop with an error of the bus; the size of
+   the piece is rounded up to a whole word now.
+2. **The browser of the page does not hold a room of its own from the start.**
+   The context of the browser is made when a browser asks for the page and is
+   given back when the browser is gone. Before the change the context of the
+   browser was made at the start of the program, and the room was already
+   17 663 bytes out before the printer came.
+3. **The connection of the internet is closed after a question that does not
+   need it.** The reading of the plate asks the instance of BambuBuddy, and the
+   connection is given back when the status of the printer does not come from
+   that instance (`src/xtouch/http.hpp`).
+
+After the three changes the reading of the plate says:
+
+```
+[XTouch][Objects] 3 objects on the plate
+```
+
+with **0 refused** in the room.
+
+**Where the buffers of the records come from.** `mbedtls_ssl_setup()` asks for
+the two buffers of the records with `mbedtls_calloc`, and the room of the
+program is the one that answers
+(`mbedtls_platform_set_calloc_free`). The size of the buffers does **not**
+change the shape of `mbedtls_ssl_context`: the shape is decided by the
+configuration and not by the size of the room. That is why
+`MBEDTLS_SSL_VARIABLE_BUFFER_LENGTH` stays forbidden even though it would
+make the room of the inward records smaller.
+
+## The broker that says nothing
+
+The device is connected to the broker and the broker answers, and the broker
+never sends a status. The topic of the device and the certificate of the
+broker do not belong to the same printer:
+
+| the device | the broker |
+|---|---|
+| the serial of the printer: `01P00A380200138` | the certificate: `CN=01P00A391800001` |
+| the topic it listens to: `device/01P00A380200138/report` | the topic it publishes to: the one of its own serial |
+
+The device is set up with the serial of the **virtual** printer of BambuBuddy
+and the broker of the bench is a different one. The firmware cannot fix that:
+the topic of the status is the topic of the printer, and a broker that
+publishes to another topic is a broker that is silent for this device.
+
+The connection itself is good: the answer of the broker is `20 02 00 00`, and
+the certificate of the printer is checked against the certificate of the user
+before the connection is made.
+
 
 

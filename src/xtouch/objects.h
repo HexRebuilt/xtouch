@@ -84,9 +84,26 @@ extern "C" {
     // Asks Bambuddy for the objects of the running print, in the background.
     //
     // The question takes seconds, and the screen of the device must go on
-    // being drawn while it waits. The panel is told when the answer is
+    // being drawn while it waits. The question is left for the task of the
+    // portal, which reads the plate; the panel is told when the answer is
     // there.
     void xtouch_objects_fetch_async(bool reload);
+
+    // Takes the question that is wanted.
+    //
+    // The task of the portal asks this before it waits for a browser, and it
+    // reads the plate when the answer is yes. The question is taken once.
+    //
+    // The answer says whether the question is wanted, and the reload says
+    // whether the file of the printer is to be read again.
+    bool xtouch_objects_take_the_work(bool *reload);
+
+    // Reads the plate and leaves the answer for the panel.
+    //
+    // The question is made by the task of the portal: the handshake of TLS to
+    // the instance of BambuBuddy needs a stack of twelve kilobytes, and the
+    // task of the portal has one.
+    void xtouch_objects_read_the_plate(bool reload);
 
     // The answer of the plate that came in the background.
     //
@@ -100,6 +117,24 @@ extern "C" {
 
     // The value that says that no answer has come yet.
     #define XTOUCH_OBJECTS_FETCH_NONE (-2)
+
+    // The value that says that the device had no room for the plate.
+    //
+    // It is not the same as "BambuBuddy did not answer": the instance was
+    // never asked, and the panel has to say that the device was the one that
+    // could not do it.
+    #define XTOUCH_OBJECTS_FETCH_NO_ROOM (-3)
+
+    // The value that says that the plate is wanted and not read yet.
+    //
+    // It is a mark in the answer of the plate, so that the memory of the
+    // program does not grow: the memory of the program must not move, or the
+    // radio of the chip breaks the memory of the chip in another way.
+    #define XTOUCH_OBJECTS_WANTED (-4)
+
+    // The value that says that the plate is wanted and that the file of the
+    // printer is to be read again.
+    #define XTOUCH_OBJECTS_WANTED_RELOAD (-5)
 
     // Gives the memory of the objects back.
     void xtouch_objects_free(void);

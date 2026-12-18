@@ -14,6 +14,12 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
+
+# The pictures of the screens are written in the work folder of the project,
+# so that a cut of the power does not take them away.
+mkdir -p "$ROOT/.out/host"
+export XT_HOST_PICTURE_FOLDER="$ROOT/.out/host"
 
 echo "the build that can update itself over the air"
 "$HERE/build.sh"

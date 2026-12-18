@@ -291,6 +291,353 @@ static void testTheRoomUnderPressure()
     xtouch_tls_room_give(&room, whole);
 }
 
+// Every piece of the room starts on a boundary of eight bytes.
+//
+// The numbers of mbedTLS are words of four bytes, and the library asks the
+// memory of the chip for pieces of twenty-one and twelve bytes. A piece that
+// starts in the middle of a word makes the arithmetic of a key read the
+// numbers of mbedTLS at an address that is not a word, and the chip of the
+// device does not like it: the answer of the check of a signature is then
+// wrong, or the chip stops in the middle of the arithmetic.
+//
+// The device showed both: the check of a signature with a key of two thousand
+// bits was right, and the check of a signature with a key of four thousand
+// bits was not. The piece of ten thousand five hundred and seventy-three
+// bytes of the inward buffer of a record is not a multiple of eight, and
+// everything that came after it in the room was in the middle of a word.
+static void testTheRoomIsAligned()
+{
+    printf("the pieces of the room are aligned\n");
+
+    static unsigned char memory[32768];
+
+    XTouchTlsRoom room;
+    xtouch_tls_room_start(&room, memory, sizeof(memory));
+
+    // The sizes that the device asked for: the two buffers of a record, the
+    // room of the handshake, and the sizes of the arithmetic of a key.
+    static const size_t sizes[] = {10573, 2381, 2264, 68, 32, 64, 36, 21, 12, 4};
+
+    void *pieces[256];
+    int count = 0;
+    int wrong = 0;
+
+    for (int round = 0; round < 4; round++)
+    {
+        for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++)
+        {
+            void *piece = xtouch_tls_room_take(&room, sizes[i]);
+
+            if (piece == NULL)
+            {
+                break;
+            }
+
+            if (((uintptr_t)piece % 8) != 0)
+            {
+                wrong++;
+            }
+
+            if (count < (int)(sizeof(pieces) / sizeof(pieces[0])))
+            {
+                pieces[count++] = piece;
+            }
+        }
+
+        // The pieces go back in a mixed order: the order of the device is not
+        // the order of the room.
+        for (int i = 0; i < count; i++)
+        {
+            xtouch_tls_room_give(&room, pieces[i]);
+        }
+
+        count = 0;
+    }
+
+    check(wrong == 0, "every piece of the room starts on a boundary of eight bytes");
+    check(room.used == 0 && room.pieces == 0, "the room is empty after the pieces went back");
+}
+
+// The room of the chip has to hold the things that live in it at the same
+// time.
+//
+// The device has three secure connections that want the room at the same time:
+//
+//   - the connection of the printer (its two buffers of a record, the room of
+//     its handshake and the pieces of its certificates);
+//   - the connection of the browser of the page of the setup (the same three
+//     pieces, and the pieces of the certificate of the device);
+//   - the connection of the instance of BambuBuddy (the same three pieces, the
+//     pieces of the house of certificates and the pieces of the chain of the
+//     instance).
+//
+// The arithmetic of a key of four thousand bits wants a piece of four thousand
+// bytes in one piece while it runs. A piece that the room cannot give goes to
+// the memory of the chip, and the memory of the chip is in bits by then: the
+// check of the signature of the instance then fails with "the certificate is
+// not good", and the truth is that the chip had no room left.
+//
+// The answer is that the room of the browser is taken when a browser comes and
+// given back when the browser is gone, and that the connection of the printer
+// is closed while the question to the instance is made.
+static void testTheRoomOfTheDevice()
+{
+    printf("the room of the chip and the three connections of the device\n");
+
+    // The three pieces of a connection of TLS, measured on the device: the
+    // inward buffer of a record, the outward buffer and the room of the
+    // handshake.
+    static const size_t context[] = {10573, 2381, 2264};
+
+    // The pieces of the certificates of the printer, measured on the device.
+    static const size_t printerCertificates[] = {837, 754, 392, 392, 344, 344, 340};
+
+    // The pieces of the house of certificates and of the certificate of the
+    // device, measured on the device: they are the same ones.
+    static const size_t house[] = {340, 288, 256, 216, 172, 172, 144, 68, 68};
+
+    // The pieces of the chain of the instance, measured on the device.
+    static const size_t chain[] = {1391, 516, 340, 288, 256, 216};
+
+    // The piece that the arithmetic of a key of four thousand bits wants.
+    const size_t arithmetic = 4096;
+
+    static unsigned char memory[49152];
+
+    XTouchTlsRoom room;
+    xtouch_tls_room_start(&room, memory, sizeof(memory));
+
+    void *pieces[64];
+    int count = 0;
+
+    // The printer is connected.
+    for (size_t i = 0; i < sizeof(context) / sizeof(context[0]); i++)
+    {
+        void *piece = xtouch_tls_room_take(&room, context[i]);
+        check(piece != NULL, "the room gives the pieces of the connection of the printer");
+
+        if (piece != NULL && count < (int)(sizeof(pieces) / sizeof(pieces[0])))
+        {
+            pieces[count++] = piece;
+        }
+    }
+
+    for (size_t i = 0; i < sizeof(printerCertificates) / sizeof(printerCertificates[0]); i++)
+    {
+        void *piece = xtouch_tls_room_take(&room, printerCertificates[i]);
+        check(piece != NULL, "the room gives the pieces of the certificates of the printer");
+
+        if (piece != NULL && count < (int)(sizeof(pieces) / sizeof(pieces[0])))
+        {
+            pieces[count++] = piece;
+        }
+    }
+
+    // A browser comes while the printer is connected.
+    for (size_t i = 0; i < sizeof(context) / sizeof(context[0]); i++)
+    {
+        void *piece = xtouch_tls_room_take(&room, context[i]);
+        check(piece != NULL, "the room gives the pieces of the connection of the browser");
+
+        if (piece != NULL && count < (int)(sizeof(pieces) / sizeof(pieces[0])))
+        {
+            pieces[count++] = piece;
+        }
+    }
+
+    for (size_t i = 0; i < sizeof(house) / sizeof(house[0]); i++)
+    {
+        void *piece = xtouch_tls_room_take(&room, house[i]);
+        check(piece != NULL, "the room gives the pieces of the certificate of the device");
+
+        if (piece != NULL && count < (int)(sizeof(pieces) / sizeof(pieces[0])))
+        {
+            pieces[count++] = piece;
+        }
+    }
+
+    check(room.refused == 0, "the room did not refuse a piece while the browser was there");
+
+    // The arithmetic of a key of the browser has room.
+    unsigned char *forTheArithmetic = (unsigned char *)xtouch_tls_room_take(&room, arithmetic);
+    check(forTheArithmetic != NULL, "the room has room for the arithmetic of the key of the browser");
+
+    if (forTheArithmetic != NULL)
+    {
+        xtouch_tls_room_give(&room, forTheArithmetic);
+    }
+
+    // The browser goes away and the question to the instance is made: the
+    // connection of the printer is closed while the question is made, and the
+    // connection of the browser is given back.
+    for (int i = 0; i < count; i++)
+    {
+        xtouch_tls_room_give(&room, pieces[i]);
+    }
+
+    count = 0;
+
+    for (size_t i = 0; i < sizeof(context) / sizeof(context[0]); i++)
+    {
+        void *piece = xtouch_tls_room_take(&room, context[i]);
+        check(piece != NULL, "the room gives the pieces of the connection of the instance");
+
+        if (piece != NULL && count < (int)(sizeof(pieces) / sizeof(pieces[0])))
+        {
+            pieces[count++] = piece;
+        }
+    }
+
+    for (size_t i = 0; i < sizeof(house) / sizeof(house[0]); i++)
+    {
+        void *piece = xtouch_tls_room_take(&room, house[i]);
+        check(piece != NULL, "the room gives the pieces of the house of certificates");
+
+        if (piece != NULL && count < (int)(sizeof(pieces) / sizeof(pieces[0])))
+        {
+            pieces[count++] = piece;
+        }
+    }
+
+    for (size_t i = 0; i < sizeof(chain) / sizeof(chain[0]); i++)
+    {
+        void *piece = xtouch_tls_room_take(&room, chain[i]);
+        check(piece != NULL, "the room gives the pieces of the chain of the instance");
+
+        if (piece != NULL && count < (int)(sizeof(pieces) / sizeof(pieces[0])))
+        {
+            pieces[count++] = piece;
+        }
+    }
+
+    check(room.refused == 0, "the room did not refuse a piece while the instance was asked");
+
+    // The arithmetic of a key of four thousand bits has room: this is the
+    // piece that the device could not give, and the certificate of the
+    // instance was called bad because of it.
+    forTheArithmetic = (unsigned char *)xtouch_tls_room_take(&room, arithmetic);
+    check(forTheArithmetic != NULL, "the room has room for the arithmetic of the key of the instance");
+
+    if (forTheArithmetic != NULL)
+    {
+        xtouch_tls_room_give(&room, forTheArithmetic);
+    }
+
+    for (int i = 0; i < count; i++)
+    {
+        xtouch_tls_room_give(&room, pieces[i]);
+    }
+
+    // The old way: the room of the browser is taken at the start of the device
+    // and kept for the life of the portal. The two connections are then in the
+    // room at the same time, and the room that is left for the arithmetic of
+    // the key of the instance is fifteen thousand bytes smaller than it
+    // should be. The device found it the hard way: the arithmetic of the key
+    // of four thousand bits then found the room in bits, and the certificate
+    // of the instance was called bad because of it.
+    {
+        XTouchTlsRoom old;
+        xtouch_tls_room_start(&old, memory, sizeof(memory));
+
+        void *oldPieces[64];
+        int oldCount = 0;
+
+        // The connection of the browser, kept for the life of the portal, with
+        // the pieces of the certificate of the device.
+        for (size_t i = 0; i < sizeof(context) / sizeof(context[0]); i++)
+        {
+            void *piece = xtouch_tls_room_take(&old, context[i]);
+            if (piece != NULL && oldCount < (int)(sizeof(oldPieces) / sizeof(oldPieces[0])))
+            {
+                oldPieces[oldCount++] = piece;
+            }
+        }
+
+        for (size_t i = 0; i < sizeof(house) / sizeof(house[0]); i++)
+        {
+            void *piece = xtouch_tls_room_take(&old, house[i]);
+            if (piece != NULL && oldCount < (int)(sizeof(oldPieces) / sizeof(oldPieces[0])))
+            {
+                oldPieces[oldCount++] = piece;
+            }
+        }
+
+        // The connection of the instance and its chain.
+        for (size_t i = 0; i < sizeof(context) / sizeof(context[0]); i++)
+        {
+            void *piece = xtouch_tls_room_take(&old, context[i]);
+            if (piece != NULL && oldCount < (int)(sizeof(oldPieces) / sizeof(oldPieces[0])))
+            {
+                oldPieces[oldCount++] = piece;
+            }
+        }
+
+        for (size_t i = 0; i < sizeof(chain) / sizeof(chain[0]); i++)
+        {
+            void *piece = xtouch_tls_room_take(&old, chain[i]);
+            if (piece != NULL && oldCount < (int)(sizeof(oldPieces) / sizeof(oldPieces[0])))
+            {
+                oldPieces[oldCount++] = piece;
+            }
+        }
+
+        size_t left = old.size - old.used;
+
+        check(left < 14000,
+              "the old way leaves the arithmetic of the key less room than it needs");
+
+        for (int i = 0; i < oldCount; i++)
+        {
+            xtouch_tls_room_give(&old, oldPieces[i]);
+        }
+    }
+
+    // The new way leaves the room of the whole room for the arithmetic.
+    check(room.size - room.used > 20000,
+          "the room of the chip has room for the arithmetic of the key of the instance");
+}
+
+// The page of the setup does not take the room of the connection of a browser
+// at the start of the device.
+//
+// The room of the chip is too small for the connection of the printer, the
+// connection of the instance and the connection of a browser at the same time.
+// The room of the browser is therefore taken when a browser comes and given
+// back when the browser is gone.
+//
+// The test reads the file of the portal: the room of the browser is taken in
+// the file of the session of TLS, when the browser connects.
+static void testThePortalTakesTheRoomWhenTheBrowserComes()
+{
+    printf("the page of the setup takes the room of the browser when the browser comes\n");
+
+    FILE *file = fopen("src/xtouch/provisioning.cpp", "r");
+
+    if (file == NULL)
+    {
+        printf("  FAIL  the file of the portal could be read\n");
+        failures++;
+        checks++;
+        return;
+    }
+
+    char line[512];
+    int opened = 0;
+
+    while (fgets(line, sizeof(line), file) != NULL)
+    {
+        if (strstr(line, "xtouch_tls_open") != NULL)
+        {
+            opened++;
+        }
+    }
+
+    fclose(file);
+
+    check(opened == 0,
+          "the portal does not take the room of the connection of a browser at the start");
+}
+
 // The transport over a socket.
 static int socketRead(void *context, unsigned char *buffer, size_t length)
 {
@@ -523,6 +870,9 @@ int main(void)
 
     testTheRoom();
     testTheRoomUnderPressure();
+    testTheRoomIsAligned();
+    testTheRoomOfTheDevice();
+    testThePortalTakesTheRoomWhenTheBrowserComes();
 
     // The room of the chip is put in place of the memory of the library of
     // TLS, the way the device does it at the start.

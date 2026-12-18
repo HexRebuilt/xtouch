@@ -140,6 +140,15 @@ static inline void xtouch_tls_room_start(XTouchTlsRoom *room, unsigned char *mem
 // The piece is empty, the way the memory of the C library gives it. NULL is
 // the answer when the room has no room for the piece: the caller asks the
 // memory of the chip then.
+//
+// The piece starts on a boundary of eight bytes, and the piece that comes
+// after it too. The numbers of mbedTLS are words of four bytes, and the
+// library asks for pieces of twenty-one and twelve bytes: a piece that starts
+// in the middle of a word makes the arithmetic of a key read the numbers of
+// mbedTLS at an address that is not a word, and the chip of the device does
+// not like it. The room keeps the boundary by making the size of every piece
+// a multiple of eight: the few bytes that are lost are the bytes that the
+// pieces of the arithmetic of a key would have wasted anyway.
 static inline void *xtouch_tls_room_take(XTouchTlsRoom *room, size_t bytes)
 {
     if (room == NULL || room->memory == NULL || bytes == 0)
@@ -147,7 +156,15 @@ static inline void *xtouch_tls_room_take(XTouchTlsRoom *room, size_t bytes)
         return NULL;
     }
 
-    size_t wanted = bytes + XTOUCH_TLS_ROOM_HEADER;
+    // The piece is made of whole words of eight bytes.
+    size_t wanted = ((bytes + 7u) / 8u) * 8u;
+
+    if (wanted < bytes)
+    {
+        // The number went over the end of the numbers.
+        return NULL;
+    }
+
     unsigned char *block = room->memory;
 
     while (block != NULL)
@@ -155,11 +172,11 @@ static inline void *xtouch_tls_room_take(XTouchTlsRoom *room, size_t bytes)
         XTouchTlsRoomBlock header;
         memcpy(&header, block, sizeof(header));
 
-        if (header.used == 0 && (size_t)header.size >= bytes)
+        if (header.used == 0 && (size_t)header.size >= wanted)
         {
             // What is left of the piece is the piece that comes after it: the
             // header of that piece is part of what is left.
-            size_t left = (size_t)header.size - bytes;
+            size_t left = (size_t)header.size - wanted;
 
             if (left >= XTOUCH_TLS_ROOM_HEADER + XTOUCH_TLS_ROOM_SMALLEST)
             {
@@ -167,9 +184,9 @@ static inline void *xtouch_tls_room_take(XTouchTlsRoom *room, size_t bytes)
                 XTouchTlsRoomBlock rest;
                 rest.size = (uint32_t)(left - XTOUCH_TLS_ROOM_HEADER);
                 rest.used = 0;
-                memcpy(block + wanted, &rest, sizeof(rest));
+                memcpy(block + wanted + XTOUCH_TLS_ROOM_HEADER, &rest, sizeof(rest));
 
-                header.size = (uint32_t)bytes;
+                header.size = (uint32_t)wanted;
             }
 
             header.used = 1;

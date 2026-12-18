@@ -15,8 +15,40 @@
 
 #include "mirror.h"
 
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+// The trace of the room of the pieces.
+//
+// The room is plain C and knows nothing about the chip, so the trace is a
+// call that the program of the chip gives to it. The call may be nothing, and
+// then the room says nothing.
+static XTouchMirrorTraceCallback mirrorTrace = NULL;
+
+void xtouch_mirror_set_trace(XTouchMirrorTraceCallback callback)
+{
+    mirrorTrace = callback;
+}
+
+// Says what happened, when somebody wants to know.
+static void mirror_trace(const char *format, ...)
+{
+    if (mirrorTrace == NULL)
+    {
+        return;
+    }
+
+    char text[192];
+
+    va_list arguments;
+    va_start(arguments, format);
+    vsnprintf(text, sizeof(text), format, arguments);
+    va_end(arguments);
+
+    mirrorTrace(text);
+}
 
 // The room of the pieces.
 static uint8_t *mirrorRoom = NULL;
@@ -117,6 +149,8 @@ bool xtouch_mirror_begin(void)
     mirrorBandDrawing = false;
     mirrorPieceWent = false;
     mirrorWatching = true;
+
+    mirror_trace("a browser watches the screen");
 
     return true;
 }
@@ -254,6 +288,8 @@ bool xtouch_mirror_push(int x, int y, int width, int height, const uint16_t *pix
 
     if ((y + height - 1) < bandY || y > bandLast)
     {
+        mirror_trace("the piece %d,%d %dx%d does not touch the band %d",
+                            x, y, width, height, mirrorBand);
         return true;
     }
 
@@ -263,6 +299,8 @@ bool xtouch_mirror_push(int x, int y, int width, int height, const uint16_t *pix
     {
         // A piece that does not fit in the room cannot be sent.
         mirrorDropped++;
+        mirror_trace("the piece %d,%d %dx%d is too big: %u pixels",
+                            x, y, width, height, (unsigned)count);
         return false;
     }
 
@@ -271,6 +309,7 @@ bool xtouch_mirror_push(int x, int y, int width, int height, const uint16_t *pix
     if (place < 0)
     {
         mirrorDropped++;
+        mirror_trace("the piece %d,%d %dx%d has no room", x, y, width, height);
         return false;
     }
 
@@ -320,6 +359,8 @@ bool xtouch_mirror_push(int x, int y, int width, int height, const uint16_t *pix
     // The piece of the band is in the room: the band is done.
     mirrorPieceWent = true;
 
+    mirror_trace("the piece %d,%d %dx%d is in the room", x, y, width, height);
+
     return true;
 }
 
@@ -338,6 +379,7 @@ int xtouch_mirror_next_band(void)
 {
     if (!xtouch_mirror_watching())
     {
+        mirror_trace("the band is not asked for: nobody watches");
         return -1;
     }
 
@@ -350,11 +392,14 @@ int xtouch_mirror_next_band(void)
     if (mirror_free_place() < 0)
     {
         // The browser has not taken the piece of the band before.
+        mirror_trace("the band is not asked for: the room is not free");
         return -1;
     }
 
     mirrorBandDrawing = true;
     mirrorPieceWent = false;
+
+    mirror_trace("the band %d is asked for", mirrorBand);
 
     return mirrorBand * XTOUCH_MIRROR_BAND_LINES;
 }

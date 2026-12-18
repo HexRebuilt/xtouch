@@ -201,6 +201,20 @@ void xtouch_objects_fetch_async(bool reload)
     harnessFetchAnswer = xtouch_objects_fetch(reload);
 }
 
+bool xtouch_objects_take_the_work(bool *reload)
+{
+    (void)reload;
+
+    // The harness answers at once: there is never a question that waits.
+    return false;
+}
+
+void xtouch_objects_read_the_plate(bool reload)
+{
+    harnessFetchAnswer = xtouch_objects_fetch(reload);
+    harnessFetching = false;
+}
+
 int xtouch_objects_fetch_result(void)
 {
     if (harnessFetchAnswer == XTOUCH_OBJECTS_FETCH_NONE)

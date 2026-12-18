@@ -17,44 +17,51 @@
  *
  *   16 384 (the default)   2 x 16 717 = 33 434 bytes for one connection
  *    8 192                 2 x  8 525 = 17 050 bytes for one connection
- *    5 120 / 2 048 (here)  5 453 + 2 381 =  7 834 bytes for one connection
+ *   10 240 / 2 048 (here)  10 573 + 2 381 = 12 954 bytes for one connection
  *
- * The device holds two secure connections at the same time: the page of the
- * setup and the connection with the printer. On top of them, the arithmetic
- * of a key asks for about 29 000 bytes of small pieces while a handshake is
- * going on. With the length of 8 192 the three of them together ask for
- * 72 849 bytes, and the room of TLS is 53 248: the pieces that do not fit
- * go to the memory of the chip, the memory of the chip is in thousands of
- * little pieces afterwards, and the network of the chip cannot copy a
- * message of 1 536 bytes into a piece that small. The reports of the printer
- * stop and the page of the setup never goes out.
+ * The inward length is the size of the report of the printer.
  *
- * So the inward and the outward lengths are not the same:
+ * The report of a printer is one piece of about nine and a half kilobytes,
+ * and the broker of the printer sends it in ONE record of TLS: it was
+ * measured against the broker itself (9 528 bytes for a report of 9 504).
+ * The library of the chip refuses a record whose body is bigger than the
+ * inward length (the error is -28 928), so the inward length has to hold
+ * the whole report, with room for the report of a printer that has more
+ * material in it: 10 240 bytes is the report of nine and a half kilobytes
+ * with seven hundred bytes to spare.
  *
- * - the inward length is 5 120, because the answer of the instance of
- *   BambuBuddy is about 4 100 bytes and the room of the body of the device
- *   is 4 608 bytes. The connection with the printer asks the broker to cut
- *   the records in pieces of 2 048 bytes (see src/xtouch/tls_frag.cpp), so
- *   the reports of the printer, which are about nine kilobytes, come in
- *   pieces of 2 072 bytes that fit in this length with room to spare;
- * - the outward length is 2 048, because the ask of the pieces of 2 048
- *   bytes cannot be bigger than the smaller of the two lengths (the
- *   library of the chip refuses a bigger ask, and it refuses it in
- *   silence). The device never sends more than that in one piece either:
- *   the page of the setup is written in pieces of 1 000 bytes, the reports
- *   of the printer are smaller than 200 bytes, and the certificate of the
- *   page of the setup is about 500 bytes.
+ * The ask of the small pieces is NOT made any more, and that is the whole
+ * story of the bug this length fixes. The ask was made because the report
+ * did not fit in the inward length of 5 120, and the broker was asked to
+ * cut its records in pieces of 2 048 bytes. The broker does not cut them:
+ * it CUTS THE REPORT. It writes the report in one record and keeps only
+ * 2 048 bytes of it, and the rest of the report never comes. The device
+ * waited for the rest of the report for ten seconds on every message (the
+ * reader of MQTT waits for the bytes that the header promises), the
+ * screen of the device was frozen for those ten seconds, and the state of
+ * the printer was never read: the message was cut short and the reader said
+ * "IncompleteInput (2014 bytes)".
+ *
+ * So the inward length is big enough for the whole report, and the broker
+ * is not asked anything: it sends the report whole, and the device reads
+ * it whole.
+ *
+ * The outward length is 2 048, because the device never sends more than
+ * that in one piece: the page of the setup is written in pieces of 1 000
+ * bytes, the reports of the printer are smaller than 200 bytes, and the
+ * certificate of the page of the setup is about 500 bytes.
  *
  * The outward buffer has to hold the whole of the certificate of the page of
  * the setup, because the certificate is one message of the handshake: 2 048
  * bytes are enough for it, and 512 would not be.
  *
- * The ask of the pieces of 2 048 bytes must be bigger than the biggest
- * message of the handshake of the broker (its certificate is 1 608 bytes),
- * because the library of the chip cannot read a message of the handshake
- * that is split over two records (the error is -28800).
- *
- * See docs/TLS-MEMORY.md for the numbers.
+ * The room of the chip holds the pieces of these buffers: 49 152 bytes.
+ * One connection asks for 12 954 bytes of them and for the room of its
+ * handshake (2 264 bytes), and the device holds two connections at the same
+ * time (the page of the setup and the connection with the printer) with the
+ * arithmetic of a key on top of them (about 6 800 bytes while a handshake is
+ * going on). That is 15 218 + 15 218 + 5 604 + 6 799 = 42 839 bytes, and
+ * the room has 49 152. See docs/TLS-MEMORY.md for the numbers.
  */
 
 #ifndef XTOUCH_MBEDTLS_CONFIG_H
@@ -74,22 +81,25 @@
  *
  * The configuration of Espressif takes it from the file of the settings of the
  * chip; here it is a number of its own. The inward and the outward lengths
- * are apart, because the device reads more than it writes: the answer of the
- * instance of BambuBuddy is about 4 100 bytes, and the device never writes
- * more than two thousand bytes in one piece.
+ * are apart, because the device reads more than it writes: the report of the
+ * printer is about nine and a half kilobytes and it comes in one piece, and
+ * the device never writes more than two thousand bytes in one piece.
  *
- * The outward length cannot be smaller than the ask of the pieces of the
- * connection with the printer: the library of the chip refuses an ask that is
- * bigger than the smaller of the two lengths (ssl_internal.h, the definition
- * of MBEDTLS_TLS_EXT_ADV_CONTENT_LEN), and it refuses it in silence - the
- * ask is simply not on the wire, the broker sends its records whole, and the
- * room of the connection refuses them.
+ * The inward length has to hold the whole of the report of the printer: the
+ * broker sends it in one record, and the library of the chip refuses a
+ * record that is bigger than this length.
+ *
+ * The outward length cannot be smaller than the biggest message of the
+ * handshake that the device itself sends: the certificate of the page of the
+ * setup is one message of the handshake, and the library of the chip cannot
+ * read a message of the handshake that is split over two records (the error
+ * is -28 800).
  */
 #undef MBEDTLS_SSL_MAX_CONTENT_LEN
-#define MBEDTLS_SSL_MAX_CONTENT_LEN 5120
+#define MBEDTLS_SSL_MAX_CONTENT_LEN 10240
 
 #undef MBEDTLS_SSL_IN_CONTENT_LEN
-#define MBEDTLS_SSL_IN_CONTENT_LEN 5120
+#define MBEDTLS_SSL_IN_CONTENT_LEN 10240
 
 #undef MBEDTLS_SSL_OUT_CONTENT_LEN
 #define MBEDTLS_SSL_OUT_CONTENT_LEN 2048

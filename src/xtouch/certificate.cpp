@@ -524,7 +524,15 @@ void xtouch_certificate_apply_slot(WiFiClientSecure &client, XTouchCertificateSl
     {
         if (!xtouch_certificate_present())
         {
-            client.setInsecure();
+            // There is no certificate to check the thing with.
+            //
+            // The connection is refused: the device does not talk to a thing
+            // whose certificate it cannot check. See the rule in
+            // certificate_policy.hpp.
+            //
+            // The certificate is taken away from the connection, so that a
+            // connection that was unchecked before is not unchecked now.
+            client.setCACert(NULL);
 
             return;
         }
@@ -543,7 +551,9 @@ void xtouch_certificate_apply_slot(WiFiClientSecure &client, XTouchCertificateSl
 
         if (text == NULL || length == 0)
         {
-            client.setInsecure();
+            // The text of the certificate is gone: the connection is refused
+            // for the same reason.
+            client.setCACert(NULL);
 
             return;
         }
@@ -556,6 +566,11 @@ void xtouch_certificate_apply_slot(WiFiClientSecure &client, XTouchCertificateSl
         return;
     }
 
+    // No certificate at all: the connection is not checked.
+    //
+    // This is the way of the test bench and not the way of the firmware that
+    // ships: the firmware that ships never asks for this certificate (see
+    // the rule in certificate_policy.hpp).
     client.setInsecure();
 }
 
@@ -640,7 +655,8 @@ void xtouch_certificate_note_handshake(XTouchCertificateUse use, XTouchCertifica
     if (slot == XTOUCH_CERTIFICATE_SLOT_USER)
     {
         ConsoleInfo.println(F("[XTouch][Cert] The certificate of the user was refused; "
-                               "the device goes on without it for that thing"));
+                               "the device does not talk to that thing without a "
+                               "certificate it trusts"));
     }
 }
 

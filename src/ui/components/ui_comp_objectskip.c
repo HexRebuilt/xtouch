@@ -28,6 +28,22 @@
 #define UI_OBJ_WARNING 0xff453a
 #define UI_OBJ_GONE 0x5a5a5c
 
+// The red of the objects that are to be skipped.
+//
+// The object that the user has touched is red, and the object that the
+// printer says is skipped is red as well: the user has to see at a glance
+// what the printer is going to skip and what it has skipped already.
+//
+// The red is a deep one, so that the white number of the object is readable
+// on it.
+#define UI_OBJ_SKIP 0xd32f2f
+
+// The edge of an object that the printer has skipped already.
+//
+// The edge of the object that is going to be skipped is white: the two are
+// told apart by their edge, and both are red.
+#define UI_OBJ_SKIP_DONE 0x7a1a1a
+
 // The size of the plate on the screen, in pixels.
 #define UI_OBJ_PLATE_SIZE 176
 #define UI_OBJ_PLATE_X 6
@@ -472,12 +488,19 @@ static void ui_obj_plate_on_draw(lv_event_t *e)
         {
             // The printer says it is skipped. It cannot be taken back, so it
             // is not a choice any more.
-            dot.bg_color = lv_color_hex(UI_OBJ_GONE);
-            dot.border_color = lv_color_hex(UI_OBJ_WARNING);
+            //
+            // It is red as well: the user has to see at a glance what the
+            // printer has skipped already and what it is going to skip. The
+            // edge is the dark one, and the edge of the object that is going
+            // to be skipped is white.
+            dot.bg_color = lv_color_hex(UI_OBJ_SKIP);
+            dot.border_color = lv_color_hex(UI_OBJ_SKIP_DONE);
         }
         else if (chosen)
         {
-            dot.bg_color = lv_color_hex(UI_OBJ_ACCENT);
+            // The user has touched the object: the printer is going to skip
+            // it, and the object is red.
+            dot.bg_color = lv_color_hex(UI_OBJ_SKIP);
             dot.border_color = lv_color_hex(UI_OBJ_TEXT);
         }
         else
@@ -670,6 +693,14 @@ static void ui_obj_refresh(void)
     }
 }
 
+// The action of the button of the skip.
+//
+// The name of it is said here, because the build of the test asks for the
+// skip by itself, and it does it before the function is written down: a
+// function that is called before it is known is a function that the build
+// does not take.
+static void ui_obj_on_skip_clicked(lv_event_t *e);
+
 // The clock of the panel.
 //
 // It asks the device whether the plate has been read. The question is made
@@ -698,7 +729,14 @@ static void ui_obj_on_tick(lv_timer_t *timer)
         return;
     }
 
-    if (answer < 0)
+    if (answer == XTOUCH_OBJECTS_FETCH_NO_ROOM)
+    {
+        // The device could not make the task that reads the plate: the
+        // instance was never asked, and the panel has to say that the
+        // device was the one that could not do it.
+        ui_obj_say("THE DEVICE HAS NO ROOM FOR THE PLATE");
+    }
+    else if (answer < 0)
     {
         ui_obj_say("BAMBUBUDDY DID NOT ANSWER");
     }
@@ -714,12 +752,15 @@ static void ui_obj_on_tick(lv_timer_t *timer)
     ui_objLast = -1;
     ui_obj_refresh();
 
-#ifdef XTOUCH_DEBUG_OBJECTS
+#ifdef XTOUCH_DEBUG_OBJECTS_SKIP
     // The build of the test chooses the first object of the plate and asks
     // for the skip by itself, so the command can be seen on the wire.
     //
     // The plate is read in the background, so the choice is made when the
     // answer comes.
+    //
+    // The ask is in a build of its own: a command that goes out to the
+    // printer is not sent while the picture of the panel is being looked at.
     static bool asked = false;
 
     if (!asked && answer >= 0)
@@ -953,11 +994,16 @@ static void ui_obj_show(void)
         lv_obj_set_pos(title, 6, 2);
     }
 
-    lv_obj_t *reload = ui_obj_create_button(ui_objOverlay, "RELOAD", 52, 22, ui_obj_on_reload_clicked);
+    // The button of reading the plate again.
+    //
+    // The button is wide enough for its word: the word "RELOAD" is sixty-one
+    // pixels wide in the font of the panel, and a button of fifty-two pixels
+    // cuts the word in half.
+    lv_obj_t *reload = ui_obj_create_button(ui_objOverlay, "RELOAD", 68, 22, ui_obj_on_reload_clicked);
 
     if (reload != NULL)
     {
-        lv_obj_set_pos(reload, 216, 0);
+        lv_obj_set_pos(reload, 208, 0);
     }
 
     lv_obj_t *close = ui_obj_create_button(ui_objOverlay, "X", 28, 22, ui_obj_on_close_clicked);

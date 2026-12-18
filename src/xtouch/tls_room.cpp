@@ -51,15 +51,16 @@ static portMUX_TYPE xtouchTlsRoomMux = portMUX_INITIALIZER_UNLOCKED;
 //
 // - the connection of the printer, which is made and kept and has to be made
 //   again every time the printer drops: the two buffers of a record of the
-//   connection (5 453 and 2 381 bytes), the room of the handshake of that
+//   connection (10 573 and 2 381 bytes), the room of the handshake of that
 //   connection (2 264 bytes) and the pieces of the certificate of the house,
-//   about 14 340 bytes;
+//   about 5 600 bytes;
 // - the connection of the browser that comes to the page of the setup, which
-//   is made and thrown away for every visitor: the same 10 098 bytes;
-// - the arithmetic of a key, which asks for about 29 000 bytes of small
+//   is made and thrown away for every visitor: the same 15 218 bytes;
+// - the arithmetic of a key, which asks for about 6 800 bytes of small
 //   pieces while a handshake is going on.
 //
-// The three of them are about 54 400 bytes, and the room has 53 248.
+// The two of them and the arithmetic are about 42 839 bytes, and the room
+// has 49 152.
 //
 // With the length of a record of 8 192 bytes (the length before the page of
 // the setup and the printer were in the same room) the three of them asked
@@ -167,17 +168,22 @@ static portMUX_TYPE xtouchTlsRoomMux = portMUX_INITIALIZER_UNLOCKED;
 
 // The biggest piece the room serves.
 //
-// The two buffers of a connection of TLS are 8525 bytes each (the content of a
-// record of 8192 bytes and its heads), and the room of the handshake is 2264
-// bytes. The room serves them, so that the connection of the printer does not
-// depend on the memory of the chip: a printer that comes back has to find
-// three big pieces in one piece each, and the memory of the chip is in bits
-// by then.
+// The two buffers of a connection of TLS are 10573 and 2381 bytes (the
+// content of a record of 10240 bytes and of a record of 2048 bytes, and
+// their heads), and the room of the handshake is 2264 bytes. The room serves
+// them, so that the connection of the printer does not depend on the memory
+// of the chip: a printer that comes back has to find three big pieces in
+// one piece each, and the memory of the chip is in bits by then.
 //
 // The two connections of the device have their big pieces in the room: the
 // room is big enough for the two of them, and the page of the setup and the
 // printer never have to fight for the memory of the chip.
-#define XTOUCH_TLS_ROOM_PIECE 8704
+//
+// The number is the inward buffer of a connection and a little more: the
+// inward buffer has to be served by the room, because a piece that goes to
+// the memory of the chip is a piece of ten kilobytes in the middle of a
+// heap that is in bits, and the memory of the chip does not have one.
+#define XTOUCH_TLS_ROOM_PIECE 10752
 
 // The room of the chip.
 static XTouchTlsRoom xtouchTlsRoom;

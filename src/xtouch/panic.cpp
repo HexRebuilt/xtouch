@@ -15,9 +15,12 @@
 
 #include <Arduino.h>
 #include <esp_attr.h>
+#include <esp_debug_helpers.h>
 #include <esp_heap_caps.h>
 #include <esp_rom_sys.h>
 #include <esp_system.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -54,6 +57,8 @@ static RTC_DATA_ATTR uint32_t xtouchPanicCount = 0;
 // when the memory of the chip is broken, and the reason of the first stop is
 // more important than the number of the memory. The handler of the chip says
 // the trace of the calls before the device comes here.
+extern "C" void xtouch_panic_say_the_trace(void);
+
 static void xtouch_panic_say_memory(void)
 {
     esp_rom_printf("[XTouch][Panic] the heap has %d bytes\n",
@@ -96,6 +101,22 @@ static void xtouch_panic_stop(const char *file, int line, const char *func, cons
     esp_rom_printf("[XTouch][Panic] the device stopped in %s at the line %d: %s\n",
                    (func != NULL) ? func : "?", line, (words != NULL) ? words : "?");
 
+    // The task that died, and how much of its stack was left.
+    {
+        TaskHandle_t task = xTaskGetCurrentTaskHandle();
+
+        if (task != NULL)
+        {
+            const char *name = pcTaskGetName(task);
+
+            esp_rom_printf("[XTouch][Panic] the task is %s and it has %d bytes of stack left\n",
+                           (name != NULL) ? name : "?",
+                           (int)uxTaskGetStackHighWaterMark(task));
+        }
+    }
+
+    xtouch_panic_say_the_trace();
+
     xtouch_panic_say_memory();
 
     // The device starts again. The page of the setup is waiting on the other
@@ -126,6 +147,24 @@ extern "C" void __wrap_esp_panic_handler(void *info)
 
     esp_rom_printf("[XTouch][Panic] the chip stopped the device\n");
 
+    // The task that died, and how much of its stack was left.
+    //
+    // The numbers are the ones that say what happened: a task whose stack is
+    // empty has gone too deep, and a task whose stack is whole has died for
+    // another reason. The name of the task says which one it was.
+    {
+        TaskHandle_t task = xTaskGetCurrentTaskHandle();
+
+        if (task != NULL)
+        {
+            const char *name = pcTaskGetName(task);
+
+            esp_rom_printf("[XTouch][Panic] the task is %s and it has %d bytes of stack left\n",
+                            (name != NULL) ? name : "?",
+                            (int)uxTaskGetStackHighWaterMark(task));
+        }
+    }
+
     // The handler of the chip writes the reason of the stop in the log, says
     // the trace of the calls that led to it, and starts the device again.
     //
@@ -149,6 +188,23 @@ extern "C" void __wrap_esp_panic_handler(void *info)
 extern "C" void abort(void)
 {
     xtouch_panic_stop("abort", 0, "abort", "the device was told to stop");
+}
+
+// The trace of the calls that led to the stop.
+//
+// The stop of the library of the C does not say who called it: the library
+// only says that it cannot go on. The trace is what says it, and it is the
+// only thing that tells the difference between a stop of the library and a
+// stop of the chip.
+//
+// The trace is said with the printer of the chip itself: the memory of the
+// device may be in a sorry state, and the ordinary printer may not be able to
+// write anything.
+extern "C" void xtouch_panic_say_the_trace(void)
+{
+    esp_rom_printf("[XTouch][Panic] the trace of the calls:\n");
+
+    esp_backtrace_print(24);
 }
 
 // The memory of the device, said before the constructors of the program run.

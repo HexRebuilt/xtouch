@@ -99,11 +99,14 @@ static void test_printer(void)
 {
     // The printer is signed by the certificate of the user: that certificate
     // is the right one, and it is used instead of the default.
-    check_order(XTOUCH_CERTIFICATE_PRINTER, true, false, false, "UN",
+    //
+    // There is no other try: a printer whose certificate the device cannot
+    // check is a printer the device does not talk to.
+    check_order(XTOUCH_CERTIFICATE_PRINTER, true, false, false, "U",
                 "the printer is asked with the certificate of the user");
-    check_order(XTOUCH_CERTIFICATE_PRINTER, false, false, false, "N",
-                "a device without a certificate asks the printer without one");
-    check_order(XTOUCH_CERTIFICATE_PRINTER, true, false, true, "N",
+    check_order(XTOUCH_CERTIFICATE_PRINTER, false, false, false, "",
+                "a device without a certificate does not ask the printer at all");
+    check_order(XTOUCH_CERTIFICATE_PRINTER, true, false, true, "",
                 "a printer that refused the certificate is not asked with it again");
 }
 
@@ -116,22 +119,73 @@ static void test_bambuddy(void)
     // The certificate of the user is not tried when the house of certificates
     // did not fail but had no room: a handshake that is bound to fail costs
     // the memory of the chip and buys nothing.
-    check_order(XTOUCH_CERTIFICATE_BAMBUDDY, true, false, false, "PN",
+    check_order(XTOUCH_CERTIFICATE_BAMBUDDY, true, false, false, "P",
                 "the instance is asked with the certificate of the house first");
-    check_order(XTOUCH_CERTIFICATE_BAMBUDDY, false, false, false, "PN",
+    check_order(XTOUCH_CERTIFICATE_BAMBUDDY, false, false, false, "P",
                 "an instance without a certificate of the user is asked with the house");
-    check_order(XTOUCH_CERTIFICATE_BAMBUDDY, true, true, false, "UN",
+    check_order(XTOUCH_CERTIFICATE_BAMBUDDY, true, true, false, "U",
                 "an instance that refused the house is asked with the certificate of the user");
-    check_order(XTOUCH_CERTIFICATE_BAMBUDDY, true, true, true, "N",
-                "an instance that refused both certificates is asked without one");
+    check_order(XTOUCH_CERTIFICATE_BAMBUDDY, true, true, true, "",
+                "an instance that refused both certificates is not asked at all");
 }
 
 static void test_public(void)
 {
-    check_order(XTOUCH_CERTIFICATE_PUBLIC, true, false, false, "PN",
+    check_order(XTOUCH_CERTIFICATE_PUBLIC, true, false, false, "P",
                 "a place of the internet is asked with the certificate of the house");
-    check_order(XTOUCH_CERTIFICATE_PUBLIC, true, true, false, "N",
-                "a place of the internet that refused the house is asked without one");
+    check_order(XTOUCH_CERTIFICATE_PUBLIC, true, true, false, "",
+                "a place of the internet that refused the house is not asked at all");
+}
+
+// The rule of the firmware that ships.
+//
+// A connection that is not checked is a connection that anybody may read and
+// anybody may write to. The firmware that ships does not make such a
+// connection: the order of the certificates never holds the slot of "no
+// certificate at all".
+//
+// The rule is a rule of the build, and the build of the test bench is allowed
+// to break it: the test bench has to be able to talk to a thing that has no
+// certificate. The check below says which of the two worlds the test is in,
+// so that the test tells the truth in both.
+static void test_no_unchecked_connection(void)
+{
+#if XTOUCH_UNCHECKED_TLS_IS_ALLOWED
+    check(true, "the build of the test bench may talk without checking");
+#else
+    XTouchCertificateSlot tries[XTOUCH_CERTIFICATE_TRIES_MAX];
+
+    int uses[] = {
+        XTOUCH_CERTIFICATE_PRINTER,
+        XTOUCH_CERTIFICATE_BAMBUDDY,
+        XTOUCH_CERTIFICATE_PUBLIC,
+    };
+
+    bool users[] = { true, false };
+    bool refusals[] = { true, false };
+
+    for (int use = 0; use < 3; use++)
+    {
+        for (int user = 0; user < 2; user++)
+        {
+            for (int publicRefused = 0; publicRefused < 2; publicRefused++)
+            {
+                for (int userRefused = 0; userRefused < 2; userRefused++)
+                {
+                    int count = xtouch_certificate_order(uses[use], users[user],
+                                                        refusals[publicRefused],
+                                                        refusals[userRefused], tries);
+
+                    for (int i = 0; i < count; i++)
+                    {
+                        check(tries[i] != XTOUCH_CERTIFICATE_SLOT_NONE,
+                              "the firmware that ships never asks without a certificate");
+                    }
+                }
+            }
+        }
+    }
+#endif
 }
 
 static void test_room(void)
@@ -148,6 +202,7 @@ int main(void)
     test_printer();
     test_bambuddy();
     test_public();
+    test_no_unchecked_connection();
     test_room();
 
     printf("%d checks, %d failures\n", checks, failures);

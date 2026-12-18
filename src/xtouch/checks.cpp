@@ -225,7 +225,16 @@ static XTouchCheckTls xtouch_check_tls(const char *host, uint16_t port, XTouchCe
 
     for (int attempt = 0; attempt < count; attempt++)
     {
+        try
         {
+            // The client of the check holds the room of the connection of TLS
+            // inside it, and that room is two thousand two hundred bytes in
+            // one piece. The memory of the chip is in pieces when the test is
+            // made: the room comes from the room of the pieces of TLS when
+            // the memory of the chip cannot serve it (see
+            // room_allocator.cpp), and the question that asks for it is
+            // caught, so that the test says that there was no room instead of
+            // the device stopping itself.
             XtouchSecureClient client;
 
             // The core of the chip wants the time in seconds here, and the
@@ -276,6 +285,14 @@ static XTouchCheckTls xtouch_check_tls(const char *host, uint16_t port, XTouchCe
             }
 
             client.stop();
+        }
+        catch (...)
+        {
+            // The client could not be made: the chip did not have the room
+            // for the question. The thing may be there and the certificate
+            // may be good: the device says that it did not have the room,
+            // and not that the thing refused it.
+            noMemory = true;
         }
 
         if (answer == XTOUCH_CHECK_TLS_OK)

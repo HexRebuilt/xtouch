@@ -28,6 +28,8 @@
 
 #if defined(ARDUINO)
 #include <lwip/sockets.h>
+#include <lwip/dns.h>
+#include <lwip/err.h>
 #endif
 
 #if defined(ARDUINO)
@@ -40,6 +42,14 @@
 #include "tls_frag.h"
 #include "tls_read_trace.h"
 #include "tls_room.hpp"
+
+// How long the device waits for the answer of the network to a question for
+// a name.
+//
+// The network of the chip gives the question up after a while and calls the
+// answer with nothing in it: the wait is longer than that, so that the answer
+// is always there when the wait is over.
+#define XTOUCH_DNS_WAIT_MS 20000
 
 // The trace of the connections of TLS.
 //
@@ -60,6 +70,129 @@
     {                         \
     } while (0)
 #endif
+
+// The answer of the network to a question for a name.
+//
+// The question is made by the network of the chip, and the answer comes from
+// the thread of the network. The waiting is done here, and not by the core of
+// the chip: the core says nothing about the reason when there is no answer,
+// and the device has to know the reason to be able to say it.
+//
+// The place of the answer is a piece of the program and not a piece of the
+// stack: the answer of the network may come after the question is given up,
+// and a piece of the stack that is gone by then is a piece of memory that the
+// network writes into for nothing.
+struct XTouchDnsAnswer
+{
+    volatile bool done;
+    ip_addr_t address;
+};
+
+static XTouchDnsAnswer xtouchDnsAnswer;
+
+// The answer of the network to a question for a name.
+//
+// The question waits for the answer, and the answer says whether the name
+// was found and what its address is.
+static void xtouch_dns_found(const char *name, const ip_addr_t *address, void *argument)
+{
+    (void)name;
+
+    XTouchDnsAnswer *answer = (XTouchDnsAnswer *)argument;
+
+    if (address != NULL)
+    {
+        answer->address = *address;
+    }
+
+    answer->done = true;
+}
+
+// Finds the address of a name.
+//
+// The core of the chip asks the network and waits for the answer, but it says
+// nothing about the reason when there is no answer: the device tells the user
+// that the name of the server was not found, when the truth may be that the
+// chip had no room for the question, or that the answer did not come in time.
+// The question is made here instead, so that the reason is known and can be
+// said.
+//
+// A name that is an address is an address: the question to the network is not
+// made for it.
+static inline bool xtouch_resolve_name(const char *host, IPAddress &address)
+{
+    if (host == NULL || host[0] == '\0')
+    {
+        return false;
+    }
+
+    IPAddress direct;
+
+    if (direct.fromString(host))
+    {
+        address = direct;
+
+        return true;
+    }
+
+#if defined(ARDUINO)
+    ip_addr_t cached;
+    memset(&cached, 0, sizeof(cached));
+
+    xtouchDnsAnswer.done = false;
+    memset(&xtouchDnsAnswer.address, 0, sizeof(xtouchDnsAnswer.address));
+
+    err_t asked = dns_gethostbyname(host, &cached, xtouch_dns_found, &xtouchDnsAnswer);
+
+    if (asked == ERR_OK)
+    {
+        // The network knew the name already.
+        address = IPAddress(cached.u_addr.ip4.addr);
+
+        return true;
+    }
+
+    if (asked != ERR_INPROGRESS)
+    {
+        // The question was not even made: the chip had no room for it, or the
+        // name is not a name, or the table of the names is full.
+#if defined(XTOUCH_DEBUG_NET)
+        ConsoleError.printf("[XTouch][Net] the name %s was not asked for: the network says %d\n",
+                            host, (int)asked);
+#endif
+
+        return false;
+    }
+
+    // The question is made and the answer is on its way.
+    //
+    // The network of the chip gives the question up after a while and calls
+    // the answer with nothing in it: the wait is longer than that, so that
+    // the answer is always there when the wait is over.
+    uint32_t deadline = millis() + XTOUCH_DNS_WAIT_MS;
+
+    while (!xtouchDnsAnswer.done && (int32_t)(millis() - deadline) < 0)
+    {
+        delay(20);
+    }
+
+    if (!xtouchDnsAnswer.done || xtouchDnsAnswer.address.u_addr.ip4.addr == 0)
+    {
+#if defined(XTOUCH_DEBUG_NET)
+        ConsoleError.printf("[XTouch][Net] the name %s was not answered by the network\n",
+                            host);
+#endif
+
+        return false;
+    }
+
+    address = IPAddress(xtouchDnsAnswer.address.u_addr.ip4.addr);
+
+    return true;
+#else
+    return false;
+#endif
+}
 
 // A connection of TLS whose room is put back in order when it is closed.
 //
@@ -848,7 +981,7 @@ private:
     {
         IPAddress address;
 
-        if (!WiFi.hostByName(host, address))
+        if (!xtouch_resolve_name(host, address))
         {
             // The name of the server was not found.
             //

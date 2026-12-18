@@ -703,6 +703,28 @@ static void test_the_certificate_of_the_user(void)
           "the device can forget the certificate");
 }
 
+// The version of the software of the device.
+//
+// The user asks what the device is running, and the page is where the user
+// asks it. A page without the version sends the user to a screen of three
+// inches to read one line.
+static void test_the_version_of_the_device(void)
+{
+    printf("the version of the device\n");
+
+    char page[XTOUCH_PORTAL_PAGE_MAX];
+    size_t written = xtouch_portal_page(page, sizeof(page), "XTouch-E4F5", "XTouch-E4F5",
+                                         "ABCD2345", "https://192.168.4.1/", NULL, NULL, 0, NULL, NULL, 0, NULL);
+
+    check(written > 0, "the page with the version is built");
+    check(strstr(page, "The software of the device is <b>XTOUCH ") != NULL,
+          "the page says which software the device is running");
+    check(strstr(page, XTOUCH_FIRMWARE_VERSION) != NULL,
+          "the page says the number of the version");
+    check(strstr(page, "0.0.0") == NULL || strstr(XTOUCH_FIRMWARE_VERSION, "0.0.0") != NULL,
+          "the page does not say that the version is unknown");
+}
+
 int main(void)
 {
     printf("provision portal\n");
@@ -719,6 +741,7 @@ int main(void)
     test_the_page_that_is_written_as_it_is_built();
     test_the_test_of_a_section();
     test_the_certificate_of_the_user();
+    test_the_version_of_the_device();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

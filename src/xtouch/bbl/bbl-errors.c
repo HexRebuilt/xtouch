@@ -4655,7 +4655,7 @@ const char *const device_error_values[] PROGMEM = {
   "The AMS firmware does not match the printer. Please upgrade it on the \"Firmware\" page.",
   "Failed to obtain IP address, which may be caused by wireless interference resulting in data transmission failure or the DHCP address pool of the router being full. Please move the device closer to the router and try again. If the issue persists, please check router settings to see whether the IP addresses have been exhausted.",
   "AMS-HT B is assisting in filament insertion. Unable to start drying. Please try again later.",
-  "Task paused due to the pause command added to the file.",
+  "Task paused. A pause command in the sliced file triggered this pause. Resume the task manually.",
   "Failed to read the filament information.",
   "Calibration of motion precision failed.",
   "Printing cannot be initiated while AMS is drying.",

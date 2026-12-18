@@ -29,6 +29,27 @@
 // The order is here and not in the module of the certificate, so that it can
 // be tried on the host.
 
+// The device never talks to a thing without checking its certificate.
+//
+// A connection that is not checked is a connection that anybody may read and
+// anybody may write to. The device has secrets to say (the key of BambuBuddy,
+// the commands of the user) and it has things to show (the state of the
+// printer), and none of them may go over a connection that is not checked.
+//
+// The last try of the policy is therefore made without a certificate only when
+// the build says so, and the build that says so is the build of the test bench
+// and not the build that ships. The firmware that ships refuses the connection
+// and says why: the user gives the right certificate, and the device talks to
+// the thing.
+//
+// The switch is here and not in the build of the device, so that the rule can
+// be tried on the host.
+#if defined(XTOUCH_ALLOW_UNCHECKED_TLS)
+#define XTOUCH_UNCHECKED_TLS_IS_ALLOWED 1
+#else
+#define XTOUCH_UNCHECKED_TLS_IS_ALLOWED 0
+#endif
+
 // Who the connection goes to.
 //
 // The certificate of the user is not good for everybody: the certificate of
@@ -95,6 +116,8 @@ inline XTouchCertificateSlot xtouch_certificate_default_slot(int use)
 // second handshake would cost the memory of the chip and buy nothing.
 //
 // The order is written into the array, and the number of tries is given back.
+// The number of tries may be zero: the thing has no certificate that the
+// device trusts, and the device does not talk to it.
 inline int xtouch_certificate_order(int use, bool userPresent, bool publicRefused,
                                     bool userRefused, XTouchCertificateSlot *tries)
 {
@@ -148,7 +171,14 @@ inline int xtouch_certificate_order(int use, bool userPresent, bool publicRefuse
 
     // The last try is made without any certificate: the device has to go on
     // working with a thing that does not take any certificate.
+    //
+    // That try is the way of the test bench and not the way of the firmware
+    // that ships: see the rule at the top of this file. The firmware that
+    // ships makes no try at all when there is no certificate to make, and it
+    // tells the user that the certificate is missing.
+#if XTOUCH_UNCHECKED_TLS_IS_ALLOWED
     tries[count++] = XTOUCH_CERTIFICATE_SLOT_NONE;
+#endif
 
     return count;
 }

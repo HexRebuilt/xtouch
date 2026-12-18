@@ -543,6 +543,73 @@ The length and the size are kept in the whole numbers of the machine now, and
 a message that does not fit in 65 535 bytes is thrown away instead of being
 read in half.
 
+### B29 — The device never talks to a thing without checking its certificate — **done**
+
+The device went on without a certificate when the certificate of the user was
+missing or could not be read: it talked to the printer and to the instance of
+BambuBuddy over a connection that **nobody was checking**. A connection that
+is not checked is a connection that anybody may read and anybody may write
+to, and the device has the key of BambuBuddy and the commands of the user to
+say over it.
+
+The rule is now in `src/xtouch/certificate_policy.hpp`: the firmware that
+ships has **no try without a certificate** in the order of the certificates, a
+certificate that is missing takes the certificate of the connection away
+(`setCACert(NULL)`, and not `setInsecure()`), and the device says why:
+
+* the printer: "THE CERTIFICATE WAS REFUSED — THE PRINTER DID NOT TAKE IT.
+  SCAN THE CODE TO GIVE IT.";
+* the instance: the page of the setup says that the device does not talk to
+  the printer until it has a certificate it trusts, and it offers the field
+  where the certificate of the user is given.
+
+The try without a certificate is left for the **bench of the test**
+(`XTOUCH_ALLOW_UNCHECKED_TLS`), which talks to a printer of the test whose
+certificate is not known. It is never set in `platformio.ini`.
+
+The rule is tried on the host: `test/native/certificate_policy_test.cpp`.
+
+### B30 — The plate of the objects on the screen of the device — **done**
+
+The panel of the objects of the plate said that an object was chosen, but the
+plate itself did not tell the user **what** was going to happen: the object
+that the user has touched was the same colour as the others, and the word of
+the button that reads the plate again was **cut in half** by a button that was
+too narrow for it.
+
+The objects are red now:
+
+| the object | the colour of the object | the colour of the edge |
+|---|---|---|
+| the one the user has touched | red (0xd32f2f) | white — it can still be given up |
+| the one the printer has skipped already | red (0xd32f2f) | dark red (0x7a1a1a) — it cannot be taken back |
+| the one that is not touched | grey | muted |
+
+The button of RELOAD is 68 pixels wide and its word is 61 pixels wide in the
+font of the panel: the word is whole and it is in the middle of the button.
+
+The picture of the screen of the chip can be taken **without the network**:
+the pieces of the screen are written to the serial port when the build says so
+(`XTOUCH_DEBUG_SCREEN_DUMP`), band by band, and the machine that is beside
+the device puts the pieces together into a picture
+(`tools/host/screen_dump.py`). The line of the serial port of the chip goes at
+115200 and no faster: the core of the chip ignores the error of the divider of
+the baud, and the line then carries nothing that can be read.
+
+**Measured on the device.** The picture of the real chip (97 % of the pixels)
+shows the object that the user has touched in red with a white edge, the
+object that the printer has skipped already in red with a dark red edge, and
+the object that is not touched in grey. The word of the button of `RELOAD` is
+whole: every one of its six letters is drawn, 31 pixels wide in a button of 68
+pixels. The first picture was only 56 % whole, and the reason was the **reader**
+and not the device: the reading of one line at a time reads one byte per call
+of the system, and the driver of the line threw away what the machine did not
+take in time. The reader takes the line in one go now
+(`tools/host/reset_watch2.py`).
+
+The steps are in [BRING-UP.md](BRING-UP.md) (§6.1).
+
+
 ---
 
 ## B4 — The sign-in to OrcaCloud in the page of the setup

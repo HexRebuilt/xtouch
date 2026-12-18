@@ -32,12 +32,19 @@ static SemaphoreHandle_t xtouchPrinterClientLock = NULL;
 static xtouch_printer_hold_fn xtouchPrinterHold = NULL;
 static xtouch_printer_resume_fn xtouchPrinterResume = NULL;
 
-// True when the connection with the printer is on hold.
+// The number of holds on the connection with the printer.
 //
 // The connection is on hold while a question to the internet is made: the
 // room of the connection of the printer is wanted by the question, and the
 // two of them do not fit in the memory of the chip at the same time.
-static bool xtouchPrinterHeld = false;
+//
+// The hold is counted, and not a yes or a no, because a question can be made
+// inside another question: the reading of the plate of the objects asks the
+// instance of BambuBuddy twice, and the printer must not be given back in the
+// middle of the two questions. The device found it the hard way: the
+// connection of the printer then came and went every thirty seconds, and the
+// page of the setup did not come at all.
+static int xtouchPrinterHeld = 0;
 
 // Makes the lock.
 //
@@ -198,42 +205,48 @@ void xtouch_client_lock_set_printer_hold(xtouch_printer_hold_fn hold,
 // The connection is therefore closed while the question is made, and made
 // again after it.
 //
-// The lock is held by the caller, so nothing else may touch the connection
-// while it is closed.
-//
-// Returns true when there was a connection to put on hold.
-bool xtouch_client_lock_hold_printer(void)
+// The hold is counted: a question that is made inside another question adds
+// one to the count and does not close the connection again, and the connection
+// is given back when the last one gives it back.
+void xtouch_client_lock_hold_printer(void)
 {
-    if (xtouchPrinterHeld)
+    if (xtouchPrinterHeld > 0)
     {
         // The connection is already on hold: there is nothing to do.
-        return false;
+        xtouchPrinterHeld++;
+
+        return;
     }
 
     if (xtouchPrinterHold == NULL)
     {
-        return false;
+        return;
     }
 
-    bool had = xtouchPrinterHold();
+    xtouchPrinterHold();
 
-    xtouchPrinterHeld = true;
-
-    return had;
+    xtouchPrinterHeld = 1;
 }
 
 // Gives the connection with the printer back.
 //
-// The connection is made again in the background: the try takes seconds, and
-// the screen of the device must go on being drawn while it is made.
+// The connection is made again in the background when the last hold is given
+// back: the try takes seconds, and the screen of the device must go on being
+// drawn while it is made.
 void xtouch_client_lock_resume_printer(void)
 {
-    if (!xtouchPrinterHeld)
+    if (xtouchPrinterHeld <= 0)
     {
         return;
     }
 
-    xtouchPrinterHeld = false;
+    xtouchPrinterHeld--;
+
+    if (xtouchPrinterHeld > 0)
+    {
+        // Another question is still being made: the connection stays on hold.
+        return;
+    }
 
     if (xtouchPrinterResume != NULL)
     {

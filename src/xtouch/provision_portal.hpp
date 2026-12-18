@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include "provision_fields.h"
+#include "version_number.hpp"
 
 // The names of the sections that can be tried.
 //
@@ -1790,6 +1791,16 @@ static size_t xtouch_portal_page_into(XTouchPortalPage *page,
     xtouch_portal_add(page,
                       "<p class=\"note\">The screen of the device is <a class=\"again\" href=\"/mirror\">"
                       "here</a>. It is a picture of the device, not a part of the setup.</p>\n");
+
+    // The version of the software of the device.
+    //
+    // The device shows it in the settings of its own screen, but the page is
+    // where the user asks what the device is running, and a page that cannot
+    // answer that sends the user to a screen of three inches.
+    xtouch_portal_add(page,
+                      "<p class=\"note\">The software of the device is <b>XTOUCH ");
+    xtouch_portal_add(page, XTOUCH_FIRMWARE_VERSION);
+    xtouch_portal_add(page, "</b>.</p>\n");
 
     xtouch_portal_scripts(page);
 

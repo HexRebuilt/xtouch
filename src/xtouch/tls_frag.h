@@ -3,35 +3,48 @@
 
 // The ask of the small pieces of TLS.
 //
-// The report of a printer is one piece of about nine kilobytes. The room of
-// the chip for one piece of TLS is five kilobytes, so the report does not
-// fit in it: the library of TLS says that the record is not good, the
-// connection dies with it, and the device tries again every ten seconds for
-// ever without ever reading a single word of the printer.
+// The ask is the size of the records that the other side is allowed to send.
+// The library of the chip can put the ask on a connection, and the other side
+// has to honour it.
 //
-// The protocol of TLS has the answer. The client may ask the other side to
-// cut the records in smaller pieces, and the broker of the printer does cut
-// them when the client asks (proved with a probe against the broker itself:
-// with the ask of two kilobytes it cuts its reports into pieces of 2 072
-// bytes, and without the ask it sends them whole - 9 528 bytes).
+// THE ASK IS NOT MADE TO THE BROKER OF THE PRINTER, and the reason was
+// measured against the broker itself:
 //
-// The ask of two kilobytes answers to two rules, and both of them were
-// measured on the chip and on the broker:
+// - the report of a printer is one piece of about nine and a half kilobytes,
+//   and the broker sends it in ONE record of TLS: 9 528 bytes for a report of
+//   9 504 bytes;
+// - when the device asked for records of 2 048 bytes, the broker did not
+//   split the report into five records of 2 048 bytes. It wrote the report in
+//   one record and kept only 2 048 bytes of it, and the rest of the report
+//   never came. The reader of MQTT then waited for the rest of the report
+//   for ten seconds on every message, the screen of the device was frozen for
+//   those ten seconds, and the state of the printer was never read: the
+//   message came short and the reader said "IncompleteInput (2014 bytes)".
+//
+// The room of the connection of the chip now holds the whole report (see
+// include/mbedtls/esp_config.h), so the broker is left alone: it sends the
+// report whole, and the device reads it whole.
+//
+// The ask is still here, because the library of the chip can do it and
+// because a place of the internet may want it. The two rules of the library
+// are the rules of the ask, and they were measured on the chip and on the
+// broker:
 //
 // - the ask cannot be bigger than the smaller of the inward and the outward
 //   length of the room, or the library refuses it in silence (the ask is
-//   then not on the wire, and the broker sends its records whole);
+//   then not on the wire, and the other side sends its records whole);
 // - the ask has to be bigger than the biggest message of the handshake of
 //   the other side, or the library cannot read the handshake (the error is
 //   -28 800). The certificate of the broker is 1 608 bytes.
 //
-// The ask is put on the connection of the printer only: the places of the
-// internet do not answer the ask, and the ask is of no use to them.
+// The ask is put on the connection of the printer only: the page of the setup
+// is a server, and a server does not ask. The places of the internet do not
+// answer the ask, and the ask is of no use to them.
 //
 // The ask is put on the room of the connection of TLS, and the room is known
 // by its address: the connection of the printer and the connection of the
-// bridge of BambuBuddy that stands in its place are the two rooms that ask
-// for it.
+// bridge of BambuBuddy that stands in its place are the two rooms that could
+// ask for it.
 
 extern "C"
 {

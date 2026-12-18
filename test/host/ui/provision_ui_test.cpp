@@ -22,6 +22,28 @@
 #include "xtouch/objects.h"
 #include "xtouch/status_publish.h"
 
+// The place of the pictures of the screens.
+//
+// The pictures are written in the work folder of the project and not in the
+// temporary folder of the machine: a cut of the power takes the temporary
+// folder away, and the pictures of the screens are the proof of what the
+// screens look like.
+static const char *xtouch_host_picture(const char *name)
+{
+    static char path[512];
+
+    const char *folder = getenv("XT_HOST_PICTURE_FOLDER");
+
+    if (folder == NULL || folder[0] == '\0')
+    {
+        folder = ".out/host";
+    }
+
+    snprintf(path, sizeof(path), "%s/%s", folder, name);
+
+    return path;
+}
+
 // The way the device makes the panels of the top layer and the way it
 // changes the screen.
 //
@@ -3290,7 +3312,7 @@ static void test_the_screen_of_the_filament(void)
     // The picture of the screen is taken while the screen is still there.
     lv_timer_handler();
     lv_refr_now(lv_disp_get_default());
-    harness_save("/tmp/xtouch-filament.ppm");
+    harness_save(xtouch_host_picture("xtouch-filament.ppm"));
 
     forgetScreen(&ui_filamentScreen);
 }
@@ -3323,7 +3345,7 @@ static void test_the_objects_of_the_plate(void)
 
     // The picture of the home screen is taken while it is still there.
     lv_refr_now(lv_disp_get_default());
-    harness_save("/tmp/xtouch-home-objects.ppm");
+    harness_save(xtouch_host_picture("xtouch-home-objects.ppm"));
 
     // The button of the objects is on the home screen.
     lv_obj_t *button = findByText(ui_homeComponent, "OBJECTS");
@@ -3375,7 +3397,7 @@ static void test_the_objects_of_the_plate(void)
 
     lv_timer_handler();
     lv_refr_now(lv_disp_get_default());
-    harness_save("/tmp/xtouch-objects.ppm");
+    harness_save(xtouch_host_picture("xtouch-objects.ppm"));
 
     if (plate == NULL)
     {
@@ -3392,6 +3414,43 @@ static void test_the_objects_of_the_plate(void)
     check(harness_pixel(plateArea.x1 + 4, plateArea.y1 + 4, &pixel) && pixel.full == bed.full,
           "the plate of the printer is drawn");
 
+    // The colours of the objects of the plate.
+    //
+    // Three colours, three meanings: an object that the user has touched is
+    // red with a white edge, an object that the printer has skipped already
+    // is red with a dark red edge, and an object that is not touched is grey.
+    // The user has to see at a glance what is going to be skipped and what has
+    // been skipped already.
+    {
+        // The place of an object on the plate, in pixels.
+        //
+        // The bed of the printer is 256 by 256 millimetres and the plate is
+        // drawn in UI_OBJ_PLATE_SIZE pixels: the places of the objects are
+        // the same places that the panel draws them in.
+        const int plateSize = 176;
+        const int centreX = plateArea.x1 + 1 + (int)(64.0f / 256.0f * (plateSize - 2));
+        const int centreY = plateArea.y1 + 1 + (int)((256.0f - 64.0f) / 256.0f * (plateSize - 2));
+
+        // The colour of the object, the edge of the object, and the colour of
+        // the plate beside it.
+        lv_color_t fill;
+        lv_color_t edge;
+        lv_color_t beside;
+
+        check(harness_pixel(centreX + 7, centreY, &fill),
+              "the object on the plate can be read");
+        check(harness_pixel(centreX - 10, centreY, &edge),
+              "the edge of the object on the plate can be read");
+        check(harness_pixel(centreX + 14, centreY, &beside),
+              "the plate beside the object can be read");
+
+        // The object is not touched yet: it is grey.
+        check(fill.full == lv_color_hex(0x3a3a3c).full,
+              "the object that is not touched is grey");
+        check(edge.full == lv_color_hex(0x8e8e93).full,
+              "the edge of the object that is not touched is muted");
+    }
+
     // The front of the printer is at the bottom of the plate: an object that
     // is near the front of the plate (a small y in millimetres) is near the
     // bottom of the drawing (a big y in pixels).
@@ -3407,6 +3466,33 @@ static void test_the_objects_of_the_plate(void)
 
     check(xtouch_objects_selected(0), "the object under the finger is chosen");
     check(!xtouch_objects_selected(1), "the other object is not chosen");
+
+    // The object that the user has touched is red, with a white edge.
+    //
+    // The red is the red of the skip: the user has to see at a glance what is
+    // going to be skipped. The white edge says that it can still be given up.
+    {
+        const int plateSize = 176;
+        const int centreX = plateArea.x1 + 1 + (int)(64.0f / 256.0f * (plateSize - 2));
+        const int centreY = plateArea.y1 + 1 + (int)((256.0f - 64.0f) / 256.0f * (plateSize - 2));
+
+        lv_color_t fill;
+        lv_color_t edge;
+
+        lv_timer_handler();
+        lv_refr_now(lv_disp_get_default());
+
+        check(harness_pixel(centreX + 7, centreY, &fill) &&
+                  fill.full == lv_color_hex(0xd32f2f).full,
+              "the object that the user has touched is red");
+        check(harness_pixel(centreX - 10, centreY, &edge) &&
+                  edge.full == lv_color_hex(0xffffff).full,
+              "the edge of the object that is going to be skipped is white");
+
+        // The picture of the panel with the object that is going to be
+        // skipped.
+        harness_save(xtouch_host_picture("xtouch-objects-skipping.ppm"));
+    }
 
     // The panel says which object was chosen.
     check(findByText(lv_layer_top(), "1 object504.stl") != NULL,
@@ -3453,6 +3539,77 @@ static void test_the_objects_of_the_plate(void)
 
         check(findByText(lv_layer_top(), "THE PRINTER SKIPPED IT ALREADY") != NULL,
               "the panel says that the printer skipped the object already");
+
+        // The object that the printer has skipped is red as well, with a dark
+        // red edge: the dark edge says that it cannot be taken back.
+        {
+            const int plateSize = 176;
+            const int centreX = plateArea.x1 + 1 + (int)(64.0f / 256.0f * (plateSize - 2));
+            const int centreY = plateArea.y1 + 1 + (int)((256.0f - 64.0f) / 256.0f * (plateSize - 2));
+
+            lv_color_t fill;
+            lv_color_t edge;
+
+            lv_timer_handler();
+            lv_refr_now(lv_disp_get_default());
+
+            check(harness_pixel(centreX + 7, centreY, &fill) &&
+                      fill.full == lv_color_hex(0xd32f2f).full,
+                  "the object that the printer has skipped is red");
+            check(harness_pixel(centreX - 10, centreY, &edge) &&
+                      edge.full == lv_color_hex(0x7a1a1a).full,
+                  "the edge of the object that is skipped already is dark red");
+
+            // The picture of the panel with the object that is skipped
+            // already.
+            harness_save(xtouch_host_picture("xtouch-objects-skipped.ppm"));
+        }
+    }
+
+    // The word of the button of RELOAD fits in the button.
+    //
+    // The button was too narrow for the word: the word was cut and the user
+    // could not read what the button does.
+    {
+        lv_obj_t *word = findExactText(lv_layer_top(), "RELOAD");
+
+        check(word != NULL, "the panel has the button that reads the plate again");
+
+        if (word != NULL)
+        {
+            // The button is the father of the word.
+            lv_obj_t *button = lv_obj_get_parent(word);
+
+            check(button != NULL, "the word of RELOAD is in a button");
+
+            if (button != NULL)
+            {
+                lv_area_t wordArea;
+                lv_area_t buttonArea;
+                lv_point_t textSize;
+
+                lv_obj_update_layout(word);
+                lv_obj_get_content_coords(word, &wordArea);
+                areaOf(button, &buttonArea);
+
+                // The size of the word itself, with the font of the panel.
+                lv_txt_get_size(&textSize, "RELOAD", &lv_font_montserrat_14, 0, 0,
+                                LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+
+                printf("  the word of RELOAD is %d pixels wide, the button is %d pixels wide\n",
+                       (int)textSize.x, (int)(buttonArea.x2 - buttonArea.x1 + 1));
+
+                check(textSize.x <= buttonArea.x2 - buttonArea.x1 + 1,
+                      "the word of RELOAD is not wider than its button");
+
+                // The word is in the middle of the button, and it does not go
+                // over the edge of it.
+                check(wordArea.x1 >= buttonArea.x1 && wordArea.x2 <= buttonArea.x2,
+                      "the word of RELOAD is inside its button");
+                check(textSize.x <= wordArea.x2 - wordArea.x1 + 1,
+                      "the word of RELOAD fits in the place it is drawn in");
+            }
+        }
     }
 
     // The panel closes and the home screen comes back.

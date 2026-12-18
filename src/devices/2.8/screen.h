@@ -76,6 +76,7 @@ TFT_eSPI tft = TFT_eSPI(screenWidth, screenHeight); /* TFT instance */
 #include "touch.h"
 #include "xtouch/globals.h"
 #include "xtouch/mirror.h"
+#include "xtouch/screen_dump.h"
 
 bool xtouch_screen_touchFromPowerOff = false;
 
@@ -197,6 +198,15 @@ void xtouch_screen_dispFlush(lv_disp_drv_t *disp, const lv_area_t *area, lv_colo
     // the device is more important than the picture in the browser.
     xtouch_mirror_push((int)area->x1, (int)area->y1, (int)w, (int)h,
                        (const uint16_t *)&color_p->full);
+
+#ifdef XTOUCH_DEBUG_SCREEN_DUMP
+    // The piece goes to the serial port as well, so that the picture of the
+    // screen of the chip can be put together on the machine that is beside
+    // it. This is only in the build of the test: the line of the serial port
+    // is the task of the network of the chip.
+    xtouch_screen_dump_piece((int)area->x1, (int)area->y1, (int)w, (int)h,
+                              (const uint16_t *)&color_p->full);
+#endif
 
     lv_disp_flush_ready(disp);
 }

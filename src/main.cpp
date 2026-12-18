@@ -28,13 +28,16 @@
 #include "xtouch/connection.h"
 #include "xtouch/coldboot.h"
 #include "xtouch/materials.h"
+#include "xtouch/certificate.h"
 #include "xtouch/materials.hpp"
 #include "xtouch/cloud.h"
 #include "xtouch/datasource.h"
 #include "xtouch/datasource_bambuddy.hpp"
+#include "xtouch/objects.h"
 #include "xtouch/settings_apply.hpp"
 #include "xtouch/provisioning.h"
 #include "xtouch/mirror.h"
+#include "xtouch/screen_dump.h"
 #include "xtouch/heap.h"
 #include "xtouch/panic.h"
 #include "xtouch/tls_room.hpp"
@@ -43,6 +46,25 @@
 #include "xtouch/command_result.h"
 #include "ui/components/ui_comp_objectskip.h"
 #include "ui/components/ui_comp_provision.h"
+
+// The stack of the task of the user interface.
+//
+// The task of the user interface reads the message of the printer and reads
+// it as JSON, and the reader of the JSON walks the message with a recursion
+// that is as deep as the message is nested. The eight kilobytes that the
+// framework of the chip gives were not enough: the reader went past the end
+// of the stack of the task and into the memory of the tasks of the system,
+// and the memory of the tasks of the system is the memory of the lists of
+// the tasks. The device stopped with "LoadProhibited" in the clock of the
+// system, and the backtrace of the stop was rubbish.
+//
+// The stack is taken when the device starts, while the memory of the chip is
+// still in one piece, so the room of it is not a problem.
+//
+// The macro gives the core of the chip the number: it makes the function
+// `getArduinoLoopTaskStackSize()` that the core of the chip asks before it
+// makes the task.
+SET_LOOP_TASK_STACK_SIZE(12288)
 
 // The diagnosis of the memory of the device.
 //
@@ -146,6 +168,18 @@ static void xtouch_problem_check(void)
   // answer is a printer the device cannot talk to.
   if (xtouch_mqtt_printer_ready())
   {
+    // The certificate of the printer was refused.
+    //
+    // The device does not talk to a printer whose certificate it cannot
+    // check, and the user has to know that the certificate is the reason and
+    // not the printer: the page of the setup is where the certificate is
+    // given.
+    if (xtouch_certificate_refused(XTOUCH_CERTIFICATE_PRINTER, XTOUCH_CERTIFICATE_SLOT_USER))
+    {
+      ui_provision_problem("THE CERTIFICATE WAS REFUSED",
+                           "THE PRINTER DID NOT TAKE IT. SCAN THE CODE TO GIVE IT.");
+      return;
+    }
     // The connection of the printer belongs to one task at a time.
     //
     // The library of the MQTT closes the connection when it is asked whether
@@ -211,16 +245,50 @@ static void xtouch_problem_check(void)
   ui_provision_problem_clear();
 }
 
+#ifdef XTOUCH_DEBUG_MIRROR
+// Says what the room of the pieces of the screen did.
+//
+// The room is plain C and does not know the chip, so it is given the call
+// that says it. The call is made in the task of the user interface, and the
+// line of the serial port is the task of the network of the chip: a trace
+// that says one piece at a time slows the network down more than the piece it
+// talks about. The trace is therefore only in the build of the test.
+static void xtouch_mirror_trace_say(const char *text)
+{
+  ConsoleInfo.printf("[TRACE][MIRROR] %s\n", text);
+}
+#endif
+
 void setup()
 {
 
 #if XTOUCH_USE_SERIAL == true || XTOUCH_DEBUG_ERROR == true || XTOUCH_DEBUG_DEBUG == true || XTOUCH_DEBUG_INFO == true
+  // The line of the serial port of the chip goes at 115200.
+  //
+  // A faster line was tried for the build that writes the screen of the
+  // device to the serial port, and the chip cannot do it: the core of the
+  // chip ignores the error of the divider of the baud, and the line then
+  // carries nothing that can be read.
   Serial.begin(115200);
 #endif
+
+  // The version of the software of the device.
+  //
+  // The device shows it in the settings of its own screen and the page of the
+  // setup shows it in her foot, but the line of the serial port is the place
+  // that says which build is running when something goes wrong.
+  ConsoleInfo.printf("[XTouch] The software of the device is XTOUCH %s\n", XTOUCH_FIRMWARE_VERSION);
 
   // The handler of the stop of the device is in place from the first moment
   // of the program: the link puts it in front of the one of the chip.
   xtouch_panic_install();
+
+#ifdef XTOUCH_DEBUG_MIRROR
+  // The room of the pieces of the screen says what it does, when the build
+  // asks for it: the room is plain C and does not know the chip, so the call
+  // that says it is given to it here.
+  xtouch_mirror_set_trace(xtouch_mirror_trace_say);
+#endif
 
   // The room of the small pieces of mbedTLS is in place before anything else.
   //
@@ -537,16 +605,88 @@ void loop()
   bambuStatus.print_status = XTOUCH_PRINT_STATUS_RUNNING;
 
   {
-    static uint32_t openedAt = 0;
+    // The stack of the task of the screen.
+    //
+    // The task of the screen draws everything that the user sees, and the
+    // panel of the objects draws more than the other panels: the plate, the
+    // objects on it and their numbers.
+    static uint32_t lastTrace = 0;
 
-    if (openedAt == 0)
+    if ((int32_t)(millis() - lastTrace) > 2000)
     {
-      openedAt = millis();
+      lastTrace = millis();
+
+      ConsoleInfo.printf("[TRACE] the stack of the task of the screen has %d bytes left\n",
+                          (int)uxTaskGetStackHighWaterMark(NULL));
     }
-    else if ((int32_t)(millis() - openedAt) > 8000 && ui_objectSkip_plate() == NULL)
+  }
+
+  {
+    // The panel of the objects opens itself after a while, so that the panel
+    // can be looked at from the page of the portal.
+    //
+    // The clock of the chip says how long the device has been up, and the
+    // panel opens when the device has been up for eight seconds. The clock is
+    // asked every time, and no room of the memory of the program is needed
+    // for the answer: the memory of the program must not move, or the radio
+    // of the chip breaks the memory of the chip in another way.
+    if (millis() > 8000 && ui_objectSkip_plate() == NULL)
     {
       ConsoleInfo.println(F("[TRACE] The build of the test opens the panel of the objects"));
       ui_objectSkip_open();
+    }
+  }
+#endif
+
+#ifdef XTOUCH_DEBUG_SCREEN_DUMP
+  // The screen of the chip is written to the serial port, so that the
+  // picture of the screen of the device can be put together on the machine
+  // that is beside it.
+  //
+  // The picture is taken when the plate of the objects is there: a picture of
+  // the panel that waits for the plate says nothing about the objects.
+  //
+  // The picture is taken band by band, one band in every turn of the loop:
+  // the line of the serial port is the task of the network of the chip, and
+  // the device has to keep working while the picture is written.
+  {
+    static bool dumped = false;
+    static uint32_t arrived = 0;
+    static int line = -1;
+
+    if (!dumped && arrived == 0 && xtouch_objects_count() > 0)
+    {
+      arrived = millis();
+    }
+
+    // The panel is given a moment to show the objects that came: the panel
+    // reads them with its own clock, and the picture is taken after it has
+    // had its turn.
+    if (!dumped && line < 0 && arrived != 0 && (int32_t)(millis() - arrived) > 2500)
+    {
+      line = 0;
+
+      xtouch_screen_dump_arm();
+    }
+
+    if (line >= 0)
+    {
+      xtouch_screen_draw_band(line);
+
+      line += XTOUCH_MIRROR_BAND_LINES;
+
+      if (line >= XTOUCH_MIRROR_SCREEN_HEIGHT)
+      {
+        xtouch_screen_dump_disarm();
+
+        // The picture is done. The device must not begin it again: the line
+        // of the serial port is the task of the network of the chip, and a
+        // picture that begins again and again says nothing new.
+        dumped = true;
+        line = -1;
+
+        ConsoleInfo.println(F("[SCREEN] the screen of the device is written"));
+      }
     }
   }
 #endif

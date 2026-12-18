@@ -13,6 +13,7 @@
 #include "certificate.h"
 #include "client_lock.h"
 #include "clock_of_day.h"
+#include "datasource.h"
 #include "heap.h"
 #include "internet_client.h"
 #include "secure_client.h"
@@ -254,6 +255,23 @@ inline bool xtouch_http_ask(const char *url, const char *apiKey, const char *met
     }
 
     xtouch_heap_trace("the question to the internet is done");
+
+    // The room of the connection to the internet goes back to the chip.
+    //
+    // The connection is kept open only when the status comes from the
+    // instance: that connection is asked again and again, and a handshake of
+    // TLS for every question would be too slow for a small chip.
+    //
+    // When the status comes from somewhere else, the connection of the
+    // instance is made for the question and given back after it. The room of
+    // the chip is too small for the connection of the printer, the connection
+    // of the instance and the connection of the browser of the page of the
+    // setup at the same time, and the arithmetic of a key of four thousand
+    // bits wants four kilobytes in one piece while it runs.
+    if (!xtouch_datasource_uses_bambuddy_rest())
+    {
+        xtouch_internet_close();
+    }
 
     // The connection with the printer is made again. It is made in the
     // background, so the question of the next one does not wait for it.

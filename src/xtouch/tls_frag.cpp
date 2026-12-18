@@ -124,9 +124,10 @@ extern "C" int xtouch_tls_put_small_pieces(void *room)
     // The ask is the size of the records that the other side is allowed to
     // send. The other side has to honour it, or the records come in pieces
     // that are too big for the room of the connection. The broker of the
-    // printer does honour it: with the ask of two kilobytes it cuts its
-    // reports of nine kilobytes into pieces of 2 072 bytes, and without the
-    // ask it sends them whole (9 528 bytes), which do not fit in the room.
+    // The broker of the printer does NOT honour it: it writes the report of
+    // the printer in one record and keeps only the first 2 048 bytes of it.
+    // That is why the ask is not made to it any more (see tls_frag.h), and
+    // why the inward length of the room of the chip holds the whole report.
     //
     // The ask has to answer to two rules, and both of them were measured on
     // the chip and on the broker:
@@ -136,8 +137,7 @@ extern "C" int xtouch_tls_put_small_pieces(void *room)
     //    MBEDTLS_TLS_EXT_ADV_CONTENT_LEN). The library refuses a bigger ask,
     //    and it refuses it in silence: the ask is not on the wire, the
     //    broker sends its records whole, and the room refuses them with
-    //    -28 928. The outward length is 2 048 bytes here, so the ask of two
-    //    kilobytes is the biggest that can be asked for.
+    //    -28 928.
     //
     // 2. The ask has to be BIGGER than the biggest message of the handshake
     //    of the other side. This is not a matter of taste: the library of the

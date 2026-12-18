@@ -202,13 +202,11 @@ not two hundred small ones.
 **How fast the page opens.** The page opens as soon as the device is on the
 network. The portal serves the page and the connection of the printer talk at
 the same time, and the page does not wait for anything else.
-
 The one thing the page used to wait for was the look for the networks around
 the device. **The radio cannot receive anything while it is looking around**,
 so the look took the radio away from the browser that was already waiting for
 an answer: the page came after the look was over, and every page after it took
 two seconds.
-
 The look around is now only made when the radio is carrying nothing:
 
 - the device has **no network of its own**: it opens one, the radio carries
@@ -231,6 +229,25 @@ page has to wait: the page was measured at **fourteen seconds** in that case.
 The connection of the printer is made in the background and the page does not
 wait for it on purpose — but the two cannot be at the same place at the same
 time.
+
+**The machine that is beside the device cannot always reach the device.** The
+device is a client of the wireless network of the router, and the machine of
+the bench is often on the **wire** of the same router. Many routers keep the
+clients of the wire and the clients of the radio apart from one another
+(the setting is called *client isolation* or *AP isolation*), and the machine
+then cannot even ask the device who it is:
+
+```sh
+# The answer is 000 and the address of the device is not in the table of the
+# neighbours:
+curl -sk -m 5 https://192.168.0.83/
+arp -an | grep 192.168.0.83
+```
+
+Nothing is wrong with the device: a phone on the **wireless** network opens the
+page at once. The ways out are the phone, the setting of the router, or a
+machine that is on the same wireless network. The address of the device is on
+the screen of the setup, under `PAGE`.
 
 ### 1.1.1 The filament of the slots (the section `filament`)
 
@@ -1055,6 +1072,57 @@ not every printer can do it:
 
 The panel says where the list comes from when Bambuddy is not set:
 `THE LIST OF THE OBJECTS COMES FROM BAMBUBUDDY. SET IT IN THE SETTINGS`.
+
+### 6.1 The picture of the screen of the device
+
+The screen of the device can be looked at **without the network and without a
+camera**: the build of the test writes the pieces of the screen to the line of
+the serial port, and the machine that is beside the device puts the pieces
+together into a picture.
+
+```sh
+# The build of the test has to be made with the flag of the picture:
+#   -D XTOUCH_DEBUG_SCREEN_DUMP=1
+pio run -e xtouch28-ota
+# ... and flashed over USB ...
+
+# The reading of the line (the machine writes the log in .out/device):
+~/.platformio/penv/bin/python tools/host/reset_watch2.py .out/device/serial.log 90
+
+# The pieces become a picture:
+python3 tools/host/screen_dump.py .out/device/serial.log .out/host/device.ppm
+```
+
+The picture is **the screen of the real chip**: the pixels that are in it are
+the pixels the panel shows, and the colours are the colours of the device
+(five bits of red, six of green and five of blue).
+
+**The reading of the line must be in pieces.** The reading of one line at a
+time reads one byte per call of the system, and the device writes the picture
+of its screen in one long burst: the driver of the line then throws away what
+the machine did not take in time, and the log loses the ends of the lines. The
+first picture was only 56 % whole for that reason, and the pieces that were
+lost looked like pieces that the device never wrote. The reader takes the line
+in one go now, and the picture of the whole screen is 97 % whole (the rest is
+the few pixels that fall between two bands).
+
+**The line of the serial port of the chip goes at 115200 and no faster.** A
+faster line was tried (921600) and the chip cannot do it: the core of the chip
+ignores the error of the divider of the baud, and the line then carries
+nothing that can be read.
+
+**What was measured on the device** (the build with the three objects of the
+test, `XTOUCH_DEBUG_OBJECTS=1`):
+
+| the object | what the picture shows |
+|---|---|
+| the one the user has touched | **red** (`#d32f2f`) with a **white** edge — it can still be given up |
+| the one the printer has skipped already | **red** (`#d32f2f`) with a **dark red** edge (`#7a1a1a`) — it cannot be taken back |
+| the one that is not touched | grey (`#3a3a3c`) with a muted edge |
+| the button of `RELOAD` | the word is **whole**: every letter of the six is drawn, 31 pixels wide in a button of 68 pixels |
+
+The count of the panel (`1 OF 2 CHOSEN`) is written on the same line, and the
+button of `SKIP` holds its four letters in the same way.
 
 ---
 

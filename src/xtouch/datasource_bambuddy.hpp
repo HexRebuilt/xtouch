@@ -57,6 +57,14 @@ static WiFiClient xtouch_datasource_network;
 // comes up: it restarts again and again, and the screen says nothing. The
 // connection is therefore made when the device is awake and the room is
 // there, and the device says so when there is no room.
+//
+// The CLIENT of the connection is a different thing: it holds the room of the
+// connection of TLS inside it, and that room is two thousand two hundred
+// bytes in one piece. It is made when the connection is needed, and the
+// memory of the chip is in pieces by then: the room comes from the room of
+// the pieces of TLS when the memory of the chip cannot serve it (see
+// room_allocator.cpp), and the question that asks for it is caught, so that
+// the device says that there was no room instead of stopping itself.
 static XtouchSecureClient *xtouch_datasource_secure = NULL;
 static uint32_t xtouch_datasource_lastConnect = 0;
 static int xtouch_datasource_printerId = 0;
@@ -955,30 +963,47 @@ static bool xtouch_datasource_connect_locked(void)
         // see the note on the connection itself.
         if (xtouch_datasource_secure == NULL)
         {
-            // The room is asked for without a fuss: a `new` that throws
-            // takes the device down, and a device that is set up wrong must
-            // say what is wrong and go on.
-            xtouch_datasource_secure = new (std::nothrow) XtouchSecureClient();
+            // The room is asked for with a question that is caught: a `new`
+            // that throws takes the device down, and a device that is set up
+            // wrong must say what is wrong and go on.
+            //
+            // The room of the connection of TLS is inside the client, and the
+            // memory of the chip is in pieces by now: the room comes from the
+            // room of the pieces of TLS when the memory of the chip cannot
+            // serve it (see room_allocator.cpp).
+            XtouchSecureClient *client = NULL;
 
-            if (xtouch_datasource_secure == NULL)
+            try
+            {
+                client = new (std::nothrow) XtouchSecureClient();
+            }
+            catch (...)
+            {
+                client = NULL;
+            }
+
+            if (client == NULL)
             {
                 ConsoleError.println(F("[XTouch][Source] There is no room for the secure connection to the broker"));
                 return false;
             }
+
+            xtouch_datasource_secure = client;
         }
 
         xtouch_datasource_secure->setTimeout(10);
         xtouch_datasource_secure->setHandshakeTimeout(15);
 
-        // The bridge is asked to cut the pieces of the records in smaller
+        // The bridge is NOT asked to cut the pieces of the records in smaller
         // ones.
         //
-        // The report of the bridge is one piece of about nine kilobytes, and
-        // the room of the chip for one piece of TLS is eight: the report does
-        // not fit in it and the connection dies with it. The bridge does cut
-        // the pieces when the device asks. See tls_frag.h for the story of
-        // the ask.
-        xtouch_datasource_secure->setSmallPieces(true);
+        // The report of the bridge is one piece of about nine and a half
+        // kilobytes. The bridge does not cut the report when the device asks
+        // for small pieces: it CUTS THE REPORT, and the rest of it never
+        // comes. The room of the connection of the chip now holds the whole
+        // report (see include/mbedtls/esp_config.h), so the bridge is left
+        // alone and sends the report whole.
+        xtouch_datasource_secure->setSmallPieces(false);
 
         // The connection is named in the log of the device: when a record of
         // TLS is refused, the log says that it was the connection with the
@@ -1055,12 +1080,23 @@ static bool xtouch_datasource_connect_locked(void)
                                         XTOUCH_CERTIFICATE_SLOT_USER) &&
             xtouch_certificate_present())
         {
+            // The bridge did not take the certificate of the user.
+            //
+            // The device does not talk to a bridge whose certificate it
+            // cannot check: see the rule in certificate_policy.hpp. The user
+            // gives the certificate that the bridge has, and the device talks
+            // to it.
+            xtouch_certificate_set_refused(XTOUCH_CERTIFICATE_PRINTER,
+                                           XTOUCH_CERTIFICATE_SLOT_USER, true);
+
+#if XTOUCH_UNCHECKED_TLS_IS_ALLOWED
+            // The way of the test bench: the connection is made without
+            // checking the certificate. The firmware that ships does not come
+            // here.
             ConsoleError.println(F("[XTouch][Source] The broker did not take the certificate; "
                                    "the connection is made without checking it"));
 
             xtouch_datasource_secure->setInsecure();
-            xtouch_certificate_set_refused(XTOUCH_CERTIFICATE_PRINTER,
-                                           XTOUCH_CERTIFICATE_SLOT_USER, true);
 
             if (xtouch_datasource_client.connect(clientId.c_str(),
                                                  xTouchConfig.xTouchBrokerUser,
@@ -1074,6 +1110,10 @@ static bool xtouch_datasource_connect_locked(void)
                                    xtouch_datasource_topic().c_str());
                 return true;
             }
+#else
+            ConsoleError.println(F("[XTouch][Source] The broker did not take the certificate; "
+                                   "the device does not talk to it without a certificate it trusts"));
+#endif
         }
 
         ConsoleError.printf("[XTouch][Source] Broker connection failed: %d\n", xtouch_datasource_client.state());

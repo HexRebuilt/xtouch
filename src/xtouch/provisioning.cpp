@@ -43,6 +43,7 @@
 #include "xtouch/mirror.h"
 #include "xtouch/heap.h"
 #include "xtouch/loop_state.h"
+#include "xtouch/objects.h"
 #include "xtouch/cloud.h"
 #include "xtouch/datasource.h"
 #include "xtouch/filesystem.h"
@@ -2110,13 +2111,15 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
             if (xtouch_certificate_refused(XTOUCH_CERTIFICATE_PRINTER,
                                            XTOUCH_CERTIFICATE_SLOT_USER))
             {
-                // The printer did not accept the certificate. The device
-                // went on without it, so the connection works but nobody
-                // knows who is on the other side: the user has to know.
+                // The printer did not accept the certificate. The device does
+                // not talk to a printer whose certificate it cannot check, so
+                // the printer is away: the user has to know, and the user has
+                // to know that the certificate is the reason.
                 size_t used = strlen(certificateState);
 
                 snprintf(certificateState + used, sizeof(certificateState) - used,
-                         " The printer did not take it: the device went on without it.");
+                         " The printer did not take it: the device does not talk to the "
+                         "printer until it has a certificate it trusts.");
             }
             else if (xtouch_certificate_taken(XTOUCH_CERTIFICATE_PRINTER,
                                               XTOUCH_CERTIFICATE_SLOT_USER))
@@ -2142,8 +2145,9 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
         else
         {
             snprintf(certificateState, sizeof(certificateState),
-                     "The device has no certificate: it takes every certificate for "
-                     "the right one.");
+                     "The device has no certificate: it does not talk to the printer "
+                     "until it has one it trusts. Give it the certificate of your "
+                     "printer below.");
         }
 
         bool pageWritten = provision_write_page(context, "text/html; charset=utf-8") &&
@@ -3150,23 +3154,30 @@ bool xtouch_provision_prepare(void)
 
     xtouch_heap_trace("after the text of the certificate goes back");
 
-    // The room of the connection of the browser is taken now, while the
-    // memory of the chip is still in one piece.
+    // The room of the connection of the browser is NOT taken here.
     //
-    // The two pieces of 5453 bytes of the handshake are wanted in one piece
-    // each. They are made here, and they are kept for as long as the portal
-    // lives: the memory of the chip is never in one piece again, and the next
-    // browser would not find the pieces it needs.
-    int opened = xtouch_tls_open(&context->session);
-
-    if (opened != 0)
-    {
-        ConsoleError.printf("[XTouch][Provision] The room of the connection could not be taken: %d\n", opened);
-        provision_free_context(context);
-        return false;
-    }
-
-    xtouch_heap_trace("after the room of the connection");
+    // The room of the chip is the scarce thing of the device, and it holds
+    // three secure connections that want it at the same time: the connection
+    // of the printer (about eighteen kilobytes with its certificates), the
+    // connection of the instance of BambuBuddy (about fifteen) and the
+    // connection of the browser of the page of the setup (about fifteen). The
+    // arithmetic of a key of four thousand bits wants four kilobytes in one
+    // piece while it runs, and the room has forty-nine kilobytes.
+    //
+    // The device found this the hard way: the room of the browser was taken at
+    // the start of the device and was kept for the life of the portal, and the
+    // question to the instance of BambuBuddy then found no room for the
+    // arithmetic of its key. The answer of the instance was "the certificate is
+    // not good", and the truth was that the chip had no room left.
+    //
+    // So the room of the browser is taken when a browser comes and given back
+    // when the browser is gone (xtouch_tls_disconnect). The pieces of the
+    // connection come from the room of the chip, so they are in one piece each
+    // even when the memory of the chip is in bits.
+    //
+    // The test of the room of the chip says the same thing: the test reads this
+    // file and makes sure that the room of the browser is not taken here.
+    xtouch_heap_trace("after the room of the connection is left to the browsers");
 
     // The room where the pieces of the page wait before they go out.
     //
@@ -3367,6 +3378,30 @@ static void provision_task(void *parameter)
     // was still in one piece.
     while (provisionRunning)
     {
+        // The plate of the objects is read here, in the task of the portal.
+        //
+        // The question needs a stack of twelve kilobytes for the handshake of
+        // TLS to the instance of BambuBuddy, and the task of the portal has
+        // one: it makes the same handshake for the list of the filaments of
+        // the AMS. A task of its own cannot be made: the memory of the chip
+        // is in pieces once the radio is up, and the biggest piece of it is
+        // then smaller than the stack of the task.
+        //
+        // The question is made before the portal waits for a browser, so that
+        // the panel of the objects does not wait for a browser that is not
+        // there. The question of the instance takes up to thirty seconds, and
+        // the browser waits for it: the browser of the user is on the network
+        // of the user, and the page of the setup is not the thing that the
+        // user is doing at that moment.
+        {
+            bool reload = false;
+
+            if (xtouch_objects_take_the_work(&reload))
+            {
+                xtouch_objects_read_the_plate(reload);
+            }
+        }
+
 #ifdef XTOUCH_PROVISION_TRACE
         // The memory of the chip while the portal waits.
         //
@@ -3394,6 +3429,15 @@ static void provision_task(void *parameter)
 
         uint32_t waited = millis();
 
+        // The reason of a refusal of the network is asked for.
+        //
+        // The core of the chip says nothing when the door of the portal does
+        // not open: the door is opened by the core, and the core says nothing
+        // about the reason. The number of the last failure of the network is
+        // the only thing that is left, and it is asked for before the door is
+        // tried, so that the number belongs to the door.
+        errno = 0;
+
         WiFiClient client = server->available();
 
 #ifdef XTOUCH_PROVISION_TRACE
@@ -3401,6 +3445,20 @@ static void provision_task(void *parameter)
         {
             ConsoleError.printf("[TRACE] the portal waited %d ms for a browser\n",
                                 (int)(millis() - waited));
+        }
+
+        if (!client)
+        {
+            static uint32_t lastAcceptTrace = 0;
+
+            if ((int32_t)(millis() - lastAcceptTrace) > 2000)
+            {
+                lastAcceptTrace = millis();
+
+                ConsoleError.printf("[TRACE] the portal found no browser: the network says %d, "
+                                    "the door is %d\n",
+                                    errno, (int)server->hasClient());
+            }
         }
 #endif
 

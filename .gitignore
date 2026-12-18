@@ -22,6 +22,17 @@ test/host/site/out
 # for. It is made by the build, so it is not part of the sources.
 compile_commands.json
 
+# The secrets of the user are never in the files of the program.
+.env
+.env.local
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+
 # The library the host tests are built against. It is downloaded and built
 # by the script of the tests, so it is not part of the sources.
 test/host/.cache

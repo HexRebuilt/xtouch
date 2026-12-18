@@ -200,6 +200,15 @@ uint32_t xtouch_mirror_drops(void);
 // device is more important than the picture in the browser.
 uint32_t xtouch_mirror_taken(void);
 
+// The call that is made when the room of the pieces says something.
+//
+// The room is plain C and knows nothing about the chip, so the call is given
+// to it by the program of the chip. The call may be nothing, and then the
+// room says nothing.
+typedef void (*XTouchMirrorTraceCallback)(const char *text);
+
+void xtouch_mirror_set_trace(XTouchMirrorTraceCallback callback);
+
 #ifdef __cplusplus
 }
 #endif

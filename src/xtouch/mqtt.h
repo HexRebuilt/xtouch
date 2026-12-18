@@ -1226,6 +1226,21 @@ void xtouch_mqtt_parseMessage(const uint8_t *payload, size_t length)
         auto deserializeError = deserializeJson(*xtouch_mqtt_document, payload, length,
                                                 DeserializationOption::Filter(*xtouch_mqtt_filter));
 
+#ifdef XTOUCH_DEBUG_STACK
+        // How much of the stack of the task was left after the reader of the
+        // message.
+        //
+        // The reader walks the message with a recursion that is as deep as the
+        // message is nested, and the stack of the task is not big. The device
+        // stopped with "LoadProhibited" in the clock of the system right after
+        // a message that did not fit in the reader, and the number of bytes
+        // that were left is the number that says whether the reader went past
+        // the end of the stack.
+        ConsoleError.printf("[TRACE][STACK] the reader of the message: %d bytes of the stack of "
+                            "the task are left\n",
+                            (int)uxTaskGetStackHighWaterMark(NULL));
+#endif
+
         if (!deserializeError)
         {
 #ifdef XTOUCH_MQTT_TRACE
@@ -1426,16 +1441,34 @@ bool xtouch_mqtt_connect()
     // The certificate of the user is the one of his own BambuBuddy: the
     // printer proves who it is with a certificate of Bambu, and a printer
     // that BambuBuddy fronts proves who it is with a certificate of that
-    // BambuBuddy. The device tries with the certificate of the user, and a
-    // printer that does not take it is asked without it.
+    // BambuBuddy.
     //
     // The certificate is put on the connection here and not once at the
     // start: the connection of the device is shared with the questions to
     // the internet, and those questions leave the connection in the state of
     // their own.
     //
-    // A device without a certificate takes every certificate for the right
-    // one. That is how the device was before the certificate could be given.
+    // The device does not take every certificate for the right one: it talks
+    // to the printer only with a certificate it can check.
+    // The device talks to the printer only when it can check the certificate
+    // of the printer: see the rule in certificate_policy.hpp. A printer whose
+    // certificate the device cannot check is a printer the device does not
+    // talk to, and the user is told why.
+    if (!xtouch_certificate_present())
+    {
+        // There is no certificate to check the printer with.
+        //
+        // The device says it and goes on: the printer is away, the page of
+        // the setup is still there, and the user can give the certificate
+        // that the printer has.
+        ConsoleError.println(F("[XTouch][MQTT] The device has no certificate for the printer; "
+                               "it does not talk to a printer whose certificate it cannot check"));
+
+        xtouch_mqtt_connect_give();
+
+        return false;
+    }
+
     xtouch_certificate_apply(xtouch_wiFiClientSecure, XTOUCH_CERTIFICATE_PRINTER);
 
     // The certificate of a printer has the serial of the printer in it and
@@ -1489,19 +1522,33 @@ bool xtouch_mqtt_connect()
         //
         // The certificate of the user is the one of his own BambuBuddy, and the
         // printer of Bambu proves who it is with a certificate of Bambu. A
-        // printer that does not take the certificate of the user is then asked
-        // without it: the device keeps working, and the page of the setup says
-        // that the certificate is not used for the printer.
+        // printer that does not take the certificate of the user is a printer
+        // whose certificate the device cannot check, and the device does not
+        // talk to a printer whose certificate it cannot check: see the rule
+        // in certificate_policy.hpp.
+        //
+        // The device says it and goes on: the printer is away, the page of
+        // the setup is still there, and the user can give the certificate
+        // that the printer has.
+        xtouch_certificate_set_refused(XTOUCH_CERTIFICATE_PRINTER, XTOUCH_CERTIFICATE_SLOT_USER,
+                                       true);
+
+#if XTOUCH_UNCHECKED_TLS_IS_ALLOWED
+        // The way of the test bench: the connection is made without checking
+        // the certificate, so that a bench without certificates can talk to a
+        // thing. The firmware that ships does not come here.
         ConsoleError.println(F("[XTouch][MQTT] The printer did not take the certificate; "
                                "the connection is made without checking it"));
 
         xtouch_wiFiClientSecure.setInsecure();
-        xtouch_certificate_set_refused(XTOUCH_CERTIFICATE_PRINTER, XTOUCH_CERTIFICATE_SLOT_USER,
-                                       true);
 
         connected = xtouch_pubSubClient.connect(clientId.c_str(), "bblp", xTouchConfig.xTouchAccessCode);
 
         withCertificate = false;
+#else
+        ConsoleError.println(F("[XTouch][MQTT] The printer did not take the certificate; "
+                               "the device does not talk to it without a certificate it trusts"));
+#endif
     }
 
     if (connected)
@@ -1740,13 +1787,22 @@ void xtouch_mqtt_setup()
     xtouch_wiFiClientSecure.setHandshakeTimeout(5);
     xtouch_pubSubClient.setSocketTimeout(10);
 
-    // The printer is asked to cut the pieces of the records in smaller ones.
+    // The broker is NOT asked to cut its records in smaller pieces.
     //
-    // The report of a printer is one piece of about nine kilobytes, and the
-    // room of the chip for one piece of TLS is five: the report does not fit
-    // in it and the connection dies with it. The printer does cut the pieces
-    // when the device asks. See tls_frag.h for the story of the ask.
-    xtouch_wiFiClientSecure.setSmallPieces(true);
+    // The ask was made because the report of a printer is one piece of about
+    // nine and a half kilobytes and the room of the chip for one piece of TLS
+    // was five. The broker does not cut the report: it CUTS THE REPORT. It
+    // writes the report in one record and keeps only 2 048 bytes of it, and
+    // the rest of the report never comes. The reader of MQTT then waits for
+    // the rest of the report for ten seconds on every message, the screen of
+    // the device is frozen for those ten seconds, and the state of the
+    // printer is never read: the message comes short and the reader says
+    // "IncompleteInput (2014 bytes)".
+    //
+    // The room of the connection of the chip now holds the whole report (see
+    // include/mbedtls/esp_config.h), so the broker is left alone and sends
+    // the report whole.
+    xtouch_wiFiClientSecure.setSmallPieces(false);
 
     // The connection is named in the log of the device: when a record of TLS
     // is refused, the log says that it was the connection with the printer.
