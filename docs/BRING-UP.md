@@ -200,8 +200,10 @@ kilobytes before they go out, so the page is a handful of records of TLS and
 not two hundred small ones.
 
 **How fast the page opens.** The page opens as soon as the device is on the
-network. The portal serves the page and the connection of the printer talk at
-the same time, and the page does not wait for anything else.
+network. The chip holds **one** secure connection at a time, so the printer is
+put on hold while a browser is on the page and is made again when the browser is
+gone: the page and the printer do not talk at the same time, and the page does
+not wait for the printer to be made.
 The one thing the page used to wait for was the look for the networks around
 the device. **The radio cannot receive anything while it is looking around**,
 so the look took the radio away from the browser that was already waiting for
@@ -223,12 +225,19 @@ The look around is now only made when the radio is carrying nothing:
 | the rest of a third of a second | the page itself goes out in ten pieces |
 
 The page opens in **two and a half seconds** when the connection of the
-printer is quiet. When the device is trying to reach the printer at the same
-time, the two want the same radio and the same memory of the chip, and the
-page has to wait: the page was measured at **fourteen seconds** in that case.
-The connection of the printer is made in the background and the page does not
-wait for it on purpose — but the two cannot be at the same place at the same
-time.
+printer is quiet, and in **about four seconds** when the printer is connected:
+the printer is put on hold for the handshake of the page, and the page is
+served in the memory of the chip that the hold frees (measured: the page of
+27 239 bytes in 4.2 s while the printer was connected).
+
+Before the printer was put on hold, the page opened the **first** time and not
+after. The open connection of the printer left the biggest piece of the memory
+of the chip at **2292 bytes**, and the handshake of the browser could not be
+made in that memory: every browser after the printer connected waited ten
+seconds and was sent away. The printer was made again when the browser was
+gone, so that only one connection of TLS lives in the memory of the chip at a
+time. The measure and the reason are in [TLS-MEMORY.md](TLS-MEMORY.md), under
+*The page that would not open after the printer connected*.
 
 **The machine that is beside the device cannot always reach the device.** The
 device is a client of the wireless network of the router, and the machine of

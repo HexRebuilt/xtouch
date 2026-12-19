@@ -609,6 +609,30 @@ take in time. The reader takes the line in one go now
 
 The steps are in [BRING-UP.md](BRING-UP.md) (§6.1).
 
+### B31 — The page of the setup opens after the printer connected — **done**
+
+The page of the setup opened the **first** time and not after. The open
+connection of the printer left the biggest piece of the memory of the chip at
+**2292 bytes**, and the handshake of the browser could not be made in that
+memory: every browser after the printer connected waited ten seconds and was
+sent away, and the printer itself could not make the connection again.
+
+The portal now puts the printer **on hold for the whole visit** of a browser:
+the connection of the printer is closed, the memory of the chip that it kept is
+free, and the handshake of the browser is made in the memory that is free. The
+printer is made again when the browser is gone, so that only **one** connection
+of TLS lives in the memory of the chip at a time. The hold is the counted hold
+of the printer that the questions to the internet already use
+(`xtouch_client_lock_hold_printer`).
+
+**Measured on the device.** The browser that came while the printer was
+connected was put on hold at the moment it came ("The connection with the
+printer is put on hold"), and the page of **27 239 bytes** was served in
+**4.2 s** — and not the ten seconds of the wait that ended in nothing.
+
+The measure and the reason are in [TLS-MEMORY.md](TLS-MEMORY.md), under *The
+page that would not open after the printer connected*.
+
 
 ---
 
@@ -648,3 +672,43 @@ switched on is swallowed on purpose (`xtouch_screen_touchFromPowerOff`).
 
 - A touch on the device opens the screen it points at, and the answer is seen
   on the device and not only in the log.
+
+---
+
+## B32 — The commands of the page of the setup reach the printer
+
+**Wanted by:** the user of the device, who sets the filaments and the material
+from the page of the setup.
+
+### What
+
+The chip holds **one** secure connection at a time (B31): the printer is put on
+hold while a browser is on the page, and it is made again when the browser is
+gone. So a command of the page — the filament of a slot, the material, the
+light — **cannot reach the printer while the page is open**. The command is left
+to the main loop of the device, the main loop tries to send it over the
+connection of the printer, and the sending fails because the printer is on hold.
+
+The page says all the same that the command went: the page of the filament says
+that the filament "was written to the printer", and the answer of the page is
+made from the fact that the device *took* the command, and not from the fact
+that the printer *heard* it. A button that changes when nothing happened is a
+lie, and the user has to know.
+
+This was true before B31 as well — the page only opened while the printer was
+not connected, so the command failed as well — but B31 makes the page open at
+every time and the printer silent for the whole visit, so the command now fails
+in a steady way and the page has to tell the truth about it.
+
+### Done when
+
+- The page does not say that a command was written to the printer when it was
+  not. The choice is between:
+  - **the queue**: the command is kept and is sent when the printer is made
+    again after the browser is gone, and the page says that the command is kept
+    and will be sent to the printer; or
+  - **the honest refusal**: the page says that the printer is put on hold for
+    the page, that the command did not go out, and that the user has to use the
+    screen of the device or open the page again when the printer is reachable.
+- The truth is measured on the device: a command of the page that did not go out
+  is not said to have gone out, in the log and in the page.

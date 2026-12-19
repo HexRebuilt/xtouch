@@ -1362,14 +1362,17 @@ bool xtouch_mqtt_connect()
 
     // The room of the connection of the printer is its own.
     //
-    // The portal has its room since the start of the device, so the two of
-    // them fit in the memory of the chip at the same time: the page of the
-    // setup and the printer talk at the same time, and neither of them has
-    // to wait for the other.
+    // The room of the chip holds the pieces of the printer and the pieces of
+    // the browser, but the memory of the chip does not hold two handshakes at
+    // once: an open connection of the printer leaves the biggest piece of the
+    // memory of the chip at 2292 bytes, and the handshake of a browser needs a
+    // great deal more in one piece. So the two of them do not talk at the same
+    // time: the printer is put on hold while a browser is on the page of the
+    // setup, and it is made again when the browser is gone.
     //
-    // The only thing that waits is the try itself while a browser is on the
-    // page: the handshake of TLS wants room that the page is using at that
-    // moment. The check is made before the try, in the loop below.
+    // The watch makes no try at the printer while the page is being served
+    // (the check is in the loop of the watch), so a try made here is a try
+    // made when no browser is on the page.
 
     // The connection belongs to this task until it is done.
     //

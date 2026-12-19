@@ -822,8 +822,70 @@ There are **two** locks now (`src/xtouch/client_lock.cpp`):
 | the lock of the **connection to the printer** | the connection itself: two tasks that drive a connection of TLS at the same time break it in ways that nobody can explain | the task of the user interface (which reads the messages of the printer) and the task of the try (which makes the connection) |
 
 The reading of the messages of the printer wants the second lock and **not**
-the first: the printer keeps talking while the page of the setup holds the
-room of the chip.
+the first: the reading of a message does not want the room of the chip, and it
+must go on while the page holds the room. (The page of the setup puts the
+printer on hold for the whole visit of a browser, and that is a different
+thing, told in [The page that would not open after the printer
+connected](#the-page-that-would-not-open-after-the-printer-connected).)
+
+## The page that would not open after the printer connected
+
+The page of the setup opened the **first** time and not after. The measure is
+in the log of the device:
+
+```
+   9.3 | the browser: 16784 of 49152 bytes out ... the chip has 56620 bytes free, 7924 in one piece
+  13.2 | ---- CONNECTED ----
+  13.2 | the printer: 20536 of 49152 bytes out ... the chip has 48024 bytes free, 2292 in one piece
+  24.0 | The secure connection was not made in time
+  34.6 | The secure connection was not made in time
+  50.4 | start_ssl_client: -1
+```
+
+The first browser came **before** the printer connected, and the chip had 7924
+bytes in one piece: the handshake of the browser was made in good time. The
+printer connected at 13.2 s, and the biggest piece of the memory of the chip
+fell to **2292 bytes** — and it did not come back. Every browser after that
+waited ten seconds and was sent away, and the printer itself could not make the
+connection again (`start_ssl_client: -1`, forever).
+
+### The room of the chip was not the problem
+
+The pieces of the browser and of the printer both fit in the room of the chip:
+the two of them together were **38104 of 49152 bytes, 0 refused**. The room
+served every piece of TLS. The problem is the **memory of the chip** and not
+the room: an open connection of the printer keeps the pieces of the network and
+of the socket, and the biggest piece of the memory of the chip falls below what
+the handshake of the browser needs. The handshake of the browser wants a piece
+of the memory of the chip that the room does not serve, and 2292 bytes is too
+small for it. The measure of the memory of the chip is the number that matters,
+and not the number of the room.
+
+### The fix: one connection of TLS at a time
+
+The portal therefore puts the printer **on hold for the whole visit** of a
+browser: the connection of the printer is closed, the memory of the chip that it
+kept is free, and the handshake of the browser is made in the memory that is
+free. The printer is made again when the browser is gone, so that only **one**
+connection of TLS lives in the memory of the chip at a time.
+
+This is the hold of the printer (`xtouch_client_lock_hold_printer`) that the
+questions to the internet already use; the portal of the page of the setup uses
+it too now (`src/xtouch/provisioning.cpp`, in the task of the portal). The hold
+is counted, so a question that is already asking does not fight the browser for
+the printer. The hold is made while the room of the chip is held, and that is
+safe: the rule of the device is that the room of the chip is taken **before**
+the lock of the connection everywhere (`src/xtouch/mqtt.h`), so the two of them
+are never waited for in the wrong order, and the hold cannot meet the try at
+the printer in a knot.
+
+### The measure after the fix
+
+The browser that came **while the printer was connected** was put on hold at the
+moment it came ("The connection with the printer is put on hold"), and the page
+was served in **4.2 s** with the answer of **27239 bytes** — and not the ten
+seconds of the wait that ended in nothing. The printer was made again when the
+browser was gone.
 
 ## The two teardowns of the same connection
 

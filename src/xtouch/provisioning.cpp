@@ -286,8 +286,9 @@ static volatile bool provisionServing = false;
 // The portal takes the room of the chip when a browser comes, so that the
 // questions of the device to the internet wait for the browser to be gone.
 // The room is given back as soon as the secure connection is made: the page
-// needs nothing more from the memory of the chip, and the printer has to keep
-// talking while the page is on its way.
+// needs nothing more from the memory of the chip. The connection with the
+// printer is not tied to this flag: the printer is on hold for the whole
+// visit and given back when the browser is gone (see the task of the portal).
 static volatile bool provisionRoomHeld = false;
 
 // The filament the portal chose for a slot.
@@ -1433,7 +1434,7 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
 // Sends the pieces of the page that wait in the buffer.
 static bool provision_page_flush(XTouchProvisionContext *provision);
 
-// Gives the room of the chip back to the printer.
+// Gives the room of the chip back.
 //
 // The room of the chip belongs to the printer and to the questions of the
 // device to the internet. The portal takes it for the handshake of a browser,
@@ -1442,14 +1443,16 @@ static bool provision_page_flush(XTouchProvisionContext *provision);
 //
 // The room is given back as soon as the connection is made. The page of the
 // portal needs nothing more from the memory of the chip: its socket is the
-// only thing it uses from now on.
+// only thing it uses from now on. The questions of the device to the internet
+// can take the room again while the page is still open.
 //
-// The printer has to keep talking while the page is on its way. The reports
-// of the printer are the information about the filaments, and the radio of
-// the device needs its pieces free as well: the network of the device copies
-// every message it receives into a piece of its own, and a piece that does
-// not fit is a message that is lost. A portal that holds the room for the
-// whole visit makes the printer silent and the radio blind.
+// The connection with the printer is a different matter, and it is not given
+// back here. The printer is on hold for the whole visit (see the hold in the
+// task of the portal): an open connection of the printer and the handshake of
+// a browser do not fit in the memory of the chip at the same time, so the
+// printer is closed while a browser is here and made again when it is gone.
+// The room of the chip and the connection of the printer are two different
+// things, and they are given back at two different moments.
 static void provision_room_give(void)
 {
     if (!provisionRoomHeld)
@@ -1524,12 +1527,17 @@ static void provision_serve_browser(XTouchProvisionContext *context, WiFiClient 
 
     ConsoleInfo.println(F("[XTouch][Provision] The browser is there"));
 
-    // The room of the chip goes back to the printer.
+    // The room of the chip is given back.
     //
     // The secure connection is made, and the page needs nothing more from the
-    // memory of the chip. The printer takes the room back and keeps talking:
-    // the reports of the printer are the information about the filaments, and
-    // they must not wait for the page to be on its way.
+    // memory of the chip. The room goes back so that the questions of the
+    // device to the internet do not wait for the whole visit.
+    //
+    // The printer does not take the room back here: the printer is on hold for
+    // the whole visit (an open connection of the printer and the handshake of
+    // the browser do not fit in the memory of the chip at the same time), and
+    // it is made again when the browser is gone. See the hold and the resume
+    // in the task of the portal.
     provision_room_give();
 
     // What the room of the chip did during the handshake of the browser.
@@ -1594,17 +1602,21 @@ static void provision_serve(XTouchProvisionContext *context, WiFiClient &client)
     }
 #endif
 
-    // The printer keeps its connection while the page is open.
+    // The printer is on hold while the page is open.
     //
-    // The room of the connection of the browser was taken at the start of
-    // the device, while the memory of the chip was still in one piece, and
-    // every browser after that uses it again. So the browser needs no room
-    // of its own, and the printer does not have to give its room up: the
-    // page of the setup and the printer talk at the same time.
+    // The connection of the printer and the handshake of the browser do not
+    // fit in the memory of the chip at the same time: an open connection of
+    // the printer leaves the biggest piece of the memory of the chip at 2292
+    // bytes, and the handshake of a browser needs a great deal more in one
+    // piece. The printer was therefore closed when the browser came (see the
+    // hold in the task of the portal), and it is made again when the browser
+    // is gone.
     //
-    // The only thing that has to wait is the *next* try at the printer: the
-    // handshake of TLS wants room that the page is using at that moment.
-    // The printer waits for the page to be done, and tries again after it.
+    // This flag says the same thing to the watch of the printer from the
+    // other side: while the page is being served, the watch does not make a
+    // try at the printer, because the try would want the room of the chip
+    // that the browser is using. The printer is quiet on purpose, and the
+    // page is served in the memory that the quiet leaves.
     provisionServing = true;
 
     provision_serve_browser(context, client);
@@ -3506,14 +3518,27 @@ static void provision_task(void *parameter)
         // browser that arrives in the middle of a question finds the memory
         // of the chip in bits, and the page does not come.
         //
-        // The connection of the printer is not touched: it was made when the
-        // memory of the chip was still in one piece, and it is not made
-        // again for every browser.
+        // The connection of the printer is put on hold for the whole visit.
         //
-        // The wait has a time of its own. The try at the printer keeps the
-        // room while it makes its handshake, and a printer that is not there
-        // takes its whole time: the browser must not be left waiting for
-        // ever. When the room does not come in time, the browser is sent
+        // The connection of the printer and the handshake of the browser both
+        // want the memory of the chip, and the chip does not have it twice:
+        // the measured fact is that an open connection of the printer leaves
+        // the biggest piece of the memory of the chip at 2292 bytes, and a
+        // handshake of a browser needs a great deal more than that in one
+        // piece. The first browser of the device came while the printer was
+        // not yet connected, and it was served in good time; every browser
+        // after the printer connected waited ten seconds and was sent away.
+        //
+        // So the printer is closed while a browser is here, and it is made
+        // again when the browser is gone: only one connection of TLS lives in
+        // the room at a time. The hold is counted (see client_lock.cpp), so a
+        // question to the internet that is already asking does not fight the
+        // browser for the printer.
+        //
+        // The wait for the room has a time of its own. The try at the printer
+        // keeps the room while it makes its handshake, and a printer that is
+        // not there takes its whole time: the browser must not be left waiting
+        // for ever. When the room does not come in time, the browser is sent
         // away and it comes back a moment later.
         if (!xtouch_client_lock_wait_for(XTOUCH_PROVISION_LOCK_WAIT))
         {
@@ -3525,9 +3550,20 @@ static void provision_task(void *parameter)
         }
 
         // The room of the chip is the room of the browser now. It is given
-        // back as soon as the secure connection is made, so that the printer
-        // keeps talking while the page is on its way.
+        // back as soon as the secure connection is made, so that the questions
+        // of the device to the internet do not wait for the whole visit.
         provisionRoomHeld = true;
+
+        // The printer is put on hold: its connection is closed, and the memory
+        // of the chip it kept is the browser's own for the handshake. The
+        // printer is made again when the browser is gone, below.
+        //
+        // This is made while the room of the chip is held, and that is safe:
+        // the hold takes the lock of the connection with the printer, and the
+        // rule of the device is that the room of the chip is always taken
+        // before the lock of the connection (see mqtt.h), so the two of them
+        // are never waited for in the wrong order.
+        xtouch_client_lock_hold_printer();
 
         provision_serve(context, client);
 
@@ -3556,6 +3592,13 @@ static void provision_task(void *parameter)
         client.stop();
 
         provision_room_give();
+
+        // The printer is given back: it is made again in the background now
+        // that the browser is gone and the memory of the chip is the
+        // printer's own. The room of the chip was given back first, so the
+        // try at the printer finds the room free and does not wait behind the
+        // page.
+        xtouch_client_lock_resume_printer();
 
         xtouch_heap_trace("the browser is gone");
 
