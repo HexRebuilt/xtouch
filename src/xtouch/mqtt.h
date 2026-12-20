@@ -1350,35 +1350,23 @@ void xtouch_mqtt_parseMessage(const uint8_t *payload, size_t length)
 // before the body is read.
 void xtouch_pubSubClient_streamCallback(char *topic, byte *payload, unsigned int length)
 {
-    // The room of the message is not there.
+    // The message is read where the library hands it over: the room of the
+    // buffer holds the whole of the report (see the setup of the client),
+    // and the message comes whole — with the head of it, the brace and the
+    // new line that the bridge of the printer puts where the number of the
+    // message goes (the note of the QoS 2 above). The stream of bytes, one
+    // at a time, is gone: it took two hundred and fourteen milliseconds a
+    // report, and the screen waited for every byte of it.
     //
-    // The room is made when the MQTT of the printer is used, and a message
-    // that comes when the room is not there is a message the device cannot
-    // read. It is thrown away, and the printer sends the next one in a
-    // moment anyway.
-    if (xtouchMqttStream == NULL)
-    {
-        return;
-    }
-
-    // A message that does not fit in the memory of the chip is thrown away.
+    // A message that does not fit in the room of the buffer is thrown away
+    // by the library before it comes here, and a message with a hole in it
+    // never reaches the reader.
     //
-    // The message would have a hole in it, and a message with a hole in it
-    // looks like a message and says something that is not true. The printer
-    // sends the next one in a moment anyway.
-    if (xtouchMqttStream->overflowed())
-    {
-        ConsoleError.printf("[XTouch][MQTT] The message of the printer does not fit in the memory "
-                            "(%d bytes, %d bytes free, %d in one piece)\n",
-                            (int)xtouchMqttStream->current_length(), (int)ESP.getFreeHeap(),
-                            (int)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
-        xtouchMqttStream->flush();
-        return;
-    }
+    // The name of the topic is not read: the device watches one printer, and
+    // the printer has one report.
+    (void)topic;
 
-    xtouch_mqtt_parseMessage((const uint8_t *)xtouchMqttStream->get_buffer(), xtouchMqttStream->current_length());
-
-    xtouchMqttStream->flush();
+    xtouch_mqtt_parseMessage(payload, length);
 }
 
 const char *xtouch_mqtt_generateRandomKey(int keyLength)
@@ -1929,7 +1917,25 @@ void xtouch_mqtt_setup()
     xtouch_wiFiClientSecure.setRoomName("printer");
 
     xtouch_pubSubClient.setServer(xtouch_mqtt_printer_host(), 8883);
-    xtouch_pubSubClient.setBufferSize(2048); // 2KB for mqtt message JWT output
+
+    // The room of the buffer holds the whole of the report of the printer.
+    //
+    // The report is thirteen thousand seven hundred bytes and more. The room
+    // of two kilobytes made the library write every byte of the report into
+    // a stream, one at a time, and the stream took two hundred and fourteen
+    // milliseconds a report (the measure of the device) while the screen of
+    // the device waited for every byte of it. The room of fifteen kilobytes
+    // holds the report whole, the callback reads it where it stands, and the
+    // byte-at-a-time stream is gone.
+    //
+    // A message bigger than the room is thrown away by the library (a report
+    // of three AMS units would need a bigger room), and the failure of the
+    // room is said out loud.
+    if (!xtouch_pubSubClient.setBufferSize(15360))
+    {
+        ConsoleError.println(F("[XTouch][MQTT] The room of the buffer could not be made; "
+                               "the reports of the printer will be thrown away"));
+    }
     // The ping of the library waits sixty seconds, and not ten.
     //
     // The measure of the device: every connection died at twenty seconds by
@@ -1986,7 +1992,12 @@ void xtouch_mqtt_setup()
         // buffer and read by the reader.
         if (xtouch_mqtt_take_the_room())
         {
-            xtouch_pubSubClient.setStream(*xtouchMqttStream);
+            // The stream is not given to the library: the room of the buffer
+            // holds the whole of the report now (see the setup of the
+            // client), and the callback reads the message where the library
+            // hands it over. The stream of bytes, one at a time, took two
+            // hundred and fourteen milliseconds a report — the measure of
+            // the device — and the screen waited for every byte of it.
             xtouch_pubSubClient.setCallback(xtouch_pubSubClient_streamCallback);
 
             xtouch_mqtt_task_start();
@@ -2084,7 +2095,10 @@ static void xtouch_mqtt_apply_settings(void)
     {
         if (xtouch_mqtt_take_the_room())
         {
-            xtouch_pubSubClient.setStream(*xtouchMqttStream);
+            // The stream is not given to the library: the room of the buffer
+            // holds the whole of the report (see the setup of the client),
+            // and the callback reads the message where the library hands it
+            // over — not one byte at a time.
             xtouch_pubSubClient.setCallback(xtouch_pubSubClient_streamCallback);
         }
     }
@@ -2288,19 +2302,14 @@ void xtouch_mqtt_loop()
                           answered ? "yes — the road is open and the reports stopped"
                                    : "no — the road is closed");
 
+            // The connection is cut with the word of goodbye (MQTT DISCONNECT
+            // goes out in disconnect()), and the road is left alone: the
+            // measure of the device says the radio that is given up without
+            // the TCP goodbye leaves the bridge with a socket that is still
+            // open, and the connections that come after are not served. The
+            // road that is closed is mended by the watch of the deaf link
+            // (main.cpp), which asks for the network again in its own time.
             xtouch_pubSubClient.disconnect();
-
-            // The road that is closed is not mended by a new connection over
-            // the same road: the measure of the device says the tries after a
-            // closed road time out at the TCP connect, for minutes. The radio
-            // is therefore given up and asked for again — the whole road, not
-            // only the connection over it. The configuration is not touched:
-            // the device only lets the network go and the watch of the network
-            // (xtouch_wifi_keep_alive) asks for it again in its own time.
-            if (!answered)
-            {
-                WiFi.disconnect();
-            }
         }
     }
     else
