@@ -185,13 +185,13 @@ static portMUX_TYPE xtouchTlsRoomMux = portMUX_INITIALIZER_UNLOCKED;
 // heap that is in bits, and the memory of the chip does not have one.
 //
 // The number follows the inward length of include/mbedtls/esp_config.h: the
-// buffer is the length plus 333 bytes of the record (13 312 + 333 = 13 645,
-// and the room rounds it to 13 648), and the old margin of 179 bytes is kept
-// (13 645 + 179 = 13 824). When the inward length changes, this number has
+// buffer is the length plus 333 bytes of the record (14 336 + 333 = 14 669,
+// and the room rounds it to 14 672), and the old margin of 179 bytes is kept
+// (14 669 + 179 = 14 848). When the inward length changes, this number has
 // to change with it, or the buffer goes to the memory of the chip and the
 // connection of the printer dies with "Memory allocation failed" (-32 512)
 // at the very moment the radio is up.
-#define XTOUCH_TLS_ROOM_PIECE 13824
+#define XTOUCH_TLS_ROOM_PIECE 14848
 
 // The room of the chip.
 static XTouchTlsRoom xtouchTlsRoom;

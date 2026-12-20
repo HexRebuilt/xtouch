@@ -8,9 +8,13 @@
 // A message of the printer is a few kilobytes, so the buffer is made big
 // enough for the biggest of them in one go. The measure of the chip: a
 // printer with one AMS unit sends a report of about nine and a half
-// kilobytes, and the second unit made it **12 591 bytes** (21 records
-// measured). The buffer is sixteen kilobytes: the report of two and of three
-// AMS units fits in it with room to spare.
+// kilobytes; the second unit made it 12 591 bytes, and the material that
+// was filled in after that made it **13 761 bytes** (the records of the
+// measure: 13 761 to 13 763). The buffer is fourteen kilobytes and three
+// hundred and thirty-six: the report of the printer as it stands, with five
+// hundred and seventy-five bytes to spare. A third AMS unit (a report of
+// about fifteen and a half kilobytes) does not fit, and the wall is the
+// memory of the chip: see docs/TLS-MEMORY.md.
 //
 // The room is not made later, when the first big message comes: the memory
 // of the chip is in pieces by then, and a buffer that has to grow leaves a
@@ -26,7 +30,7 @@
 // radio is up and the memory of the chip is in pieces (the stack of eight
 // kilobytes must fit in what is left at the setup of the MQTT). The four
 // kilobytes above the report of three units are what the budget leaves.
-#define BUFFER_START 16384
+#define BUFFER_START 14336
 
 // The biggest size the buffer may have.
 //

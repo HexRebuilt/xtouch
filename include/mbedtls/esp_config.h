@@ -16,7 +16,7 @@
  * It decides the size of the two buffers that every secure connection holds:
  *
  *   16 384 (the default)   2 x 16 717 = 33 434 bytes for one connection
- *   13 312 / 1 024 (here)  13 645 + 1 357 = 15 002 bytes for one connection
+ *   14 336 / 1 024 (here)  14 669 + 1 357 = 16 026 bytes for one connection
  *   10 240 / 2 048         10 573 + 2 381 = 12 954 bytes for one connection
  *
  * The inward length is the size of the report of the printer.
@@ -29,11 +29,13 @@
  * printer that has more material in it.
  *
  * The report grew with the material of the printer: one AMS unit is a report
- * of about nine and a half kilobytes, and a second unit was measured at
- * **12 586 to 12 591 bytes** (21 records, all of them refused at the old
- * inward length of 10 240, and the connection with the printer died on every
- * one of them). The inward length is therefore **13 312**: the report of two
- * AMS units with about seven hundred bytes to spare.
+ * of about nine and a half kilobytes; a second unit was measured at 12 586 to
+ * 12 591 bytes (21 records, all of them refused at the old inward length of
+ * 10 240, and the connection with the printer died on every one of them);
+ * and the report grew again as the material was filled in: **13 761 bytes**
+ * (the records of the measure: 13 761, 13 762, 13 763). The inward length is
+ * therefore **14 336**: the report of the printer as it stands, with five
+ * hundred and seventy-five bytes to spare.
  *
  * The wall above that is the room of the chip, and not the report: the two
  * buffers of a connection are pieces of the room of 49 152 bytes, and the
@@ -67,17 +69,22 @@
  * 512 was measured not to be enough for that handshake; 1 024 has room.
  *
  * The room of the chip holds the pieces of these buffers: 49 152 bytes.
- * One connection asks for 15 002 bytes of them (the inward buffer of 13 645
+ * One connection asks for 16 026 bytes of them (the inward buffer of 14 669
  * and the outward buffer of 1 357), plus the room of its handshake and the
- * arithmetic of a key on top of it. The measure of the chip, with the old
- * buffers: the connection of the printer holds 20 536 bytes (its peak is
- * 27 400) and the page of the setup holds 16 784 bytes and does not let them
- * go (its peak is 23 456). The bigger buffers add 2 048 bytes to every
- * connection, so the worst moment at the same time — the page of the setup
- * held and the handshake of the printer at its peak — is about 48 280 bytes,
- * and the room has 49 152. The two connections never make their handshake at
- * the same time: the printer is put on hold while a browser is on the page
- * of the setup (see docs/TLS-MEMORY.md).
+ * arithmetic of a key on top of it. The measure of the chip with these
+ * buffers: the connection of the printer holds **23 608 bytes, its peak is
+ * 30 472, and nothing is refused**. The page of the setup holds about
+ * 19 853 bytes and does not let them go once it is made.
+ *
+ * The worst moment at the same time — the page of the setup held and the
+ * handshake of the printer at its peak — is about **50 325 bytes**, which is
+ * about 1 170 more than the room has. Those pieces fall back to the memory
+ * of the chip, and the library of TLS goes on working: the fallback is a
+ * rule of the room (docs/TLS-MEMORY.md), and the moment is rare — it comes
+ * only when the printer makes its connection again after a browser has been
+ * on the page. The two connections never make their handshake at the same
+ * time: the printer is put on hold while a browser is on the page of the
+ * setup.
  */
 
 #ifndef XTOUCH_MBEDTLS_CONFIG_H
@@ -112,10 +119,10 @@
  * is -28 800).
  */
 #undef MBEDTLS_SSL_MAX_CONTENT_LEN
-#define MBEDTLS_SSL_MAX_CONTENT_LEN 13312
+#define MBEDTLS_SSL_MAX_CONTENT_LEN 14336
 
 #undef MBEDTLS_SSL_IN_CONTENT_LEN
-#define MBEDTLS_SSL_IN_CONTENT_LEN 13312
+#define MBEDTLS_SSL_IN_CONTENT_LEN 14336
 
 #undef MBEDTLS_SSL_OUT_CONTENT_LEN
 #define MBEDTLS_SSL_OUT_CONTENT_LEN 1024

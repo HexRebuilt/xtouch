@@ -127,31 +127,43 @@ String xtouch_mqtt_report_topic;
 #include "cloud.h"
 
 #define XTOUCH_MQTT_SERVER_TIMEOUT 20
-#define XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT 15
+// The watch of the quietness: a printer that says nothing for thirty seconds
+// is a printer that is not there, and the connection is made again. The
+// bridge of the printer pushes its report every second when it is healthy
+// (the measure of the computer against the bridge: one report of thirteen
+// thousand bytes every second, and the answer of the ping in a millisecond),
+// so thirty seconds is thirty missed reports — a printer that is gone.
+#define XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT 30
 #define XTOUCH_MQTT_SERVER_JSON_PARSE_SIZE 8192
 
 // The room of the document that reads the message of the printer.
 //
 // The message of the printer is seven kilobytes and more, and the device
 // reads a handful of keys out of it. The filter below keeps those keys and
-// leaves the rest of the message alone, so the document stays small — but
-// the filter keeps the whole of the AMS, and the AMS grows with the material
-// of the printer: a second unit was measured to need more than the eight
-// kilobytes that used to be enough.
+// leaves the rest of the message alone, so the document stays small — even
+// with the whole of the AMS in it: the measure of the device says the report
+// of two AMS units (13 761 bytes) is read whole by the eight kilobytes, with
+// no error and no growing. The report that grew is the report of the TLS
+// record (the inward length, include/mbedtls/esp_config.h), and not the
+// document of the reader.
 //
 // The document is made once, when the device starts: the memory of the chip
 // is in one piece then. A document that is made for every message leaves a
 // hole behind every time it is given back, and a hole is where the memory
 // of the printer goes to die.
 //
+// The room is eight kilobytes, and the measure of the device says it is
+// enough: the report of two AMS units (13 761 bytes whole) is filtered down
+// to the keys the device reads, and the filtered document is read whole by
+// the eight kilobytes with no error and no growing (the log of the device
+// says the number of the AMS units changed, and nothing else).
+//
 // The doubling of the room (in the reader of the message) is a last resort
 // and not a way of life: the doubled document is asked for at run time, from
-// a memory of the chip that is in pieces, and it does not find its room. The
-// document has to hold the biggest message from the start, so the room is
-// twelve kilobytes: half again more than the eight that held the report of
-// one AMS unit, and a budget like the buffer of the message — every byte of
-// it is a byte the stack of the task of the try does not have later.
-#define XTOUCH_MQTT_DOCUMENT_ROOM 12288
+// a memory of the chip that is in pieces, and it does not find its room. A
+// printer of three AMS units (a filtered document above eight kilobytes)
+// needs this room to be re-thought, and that is a work of its own.
+#define XTOUCH_MQTT_DOCUMENT_ROOM 8192
 
 // The room of the filter. The filter holds every key the device reads, so
 // it has to be big enough for all of them: a filter that does not fit keeps
@@ -1289,6 +1301,30 @@ void xtouch_mqtt_parseMessage(const uint8_t *payload, size_t length)
                         (int)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
 }
 
+// The report of the printer arrives with the head of it in the stream, and
+// the head is not a mistake: it is the reason the report can be read.
+//
+// The bridge of the printer sends the report as a message of QoS 2, and the
+// message of the bridge has no room for the number of the message: the two
+// bytes where the number goes carry the head of the document itself — the
+// byte { and the byte of the new line (the number reads 31498, and 31498 is
+// { and a new line). The body of the message is the document without its
+// outer braces.
+//
+// The library of MQTT that this firmware uses knows QoS 0 and QoS 1, and it
+// takes a message of QoS 2 for a message of QoS 0: it does not skip the two
+// bytes of the number, and it does not answer the number. So the two bytes
+// of the head of the document stay in the stream in front of the body, and
+// the document is read whole: { and the new line, and then the body with its
+// keys. The measure of the device says the reader reads the report of two AMS
+// units this way (13 700 bytes in the stream, the document has the keys of
+// the print and of the AMS).
+//
+// **A QoS 2 that is answered and skipped would break the status of the
+// device**: the body without its head is a document without its opening
+// brace, and the reader would refuse it. Whoever gives the library of MQTT a
+// QoS 2 must give it the head of the document back, or must add the brace
+// before the body is read.
 void xtouch_pubSubClient_streamCallback(char *topic, byte *payload, unsigned int length)
 {
     // The room of the message is not there.

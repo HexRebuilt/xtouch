@@ -1035,9 +1035,9 @@ report of the printer fits in one record.
    with it.
 
 The room of the records is therefore fixed in
-`include/mbedtls/esp_config.h` (MAX and IN 13 312, OUT 1 024 — the report
-grew with a second AMS unit, and the sizes are told below), and the buffers
-of the records are `content + 333` bytes each.
+`include/mbedtls/esp_config.h` (MAX and IN 14 336, OUT 1 024 — the report
+grew with the material of the printer, and the sizes are told below), and the
+buffers of the records are `content + 333` bytes each.
 
 ## The report that grew: a second AMS unit
 
@@ -1059,16 +1059,31 @@ sixteen seconds: connect, one refused report, quiet, the connection is made
 again, and the refusal again. The status never arrived, the filaments of the
 second unit were never read, and the log said nothing about the material.
 
+The report grew again after that, as the material was filled in: **13 761 to
+13 763 bytes** (the records of the measure on the day of the full trays). The
+inward length of 13 312 — chosen for the report of 12 591 — was too small for
+it, and every report was refused again with the same `-28 928`:
+
+```
+[XTouch][TLS] the record of the connection with the printer was refused on the
+socket 49: -28 928 (SSL - Bad input parameters to function); ... the type of
+the record is 23, its length is 13763, and 5 of 0 bytes were read
+```
+
+The measure on the device, with the inward length of 14 336: the report of
+two AMS units is read whole — the number of the AMS units changed on the
+screen of the log, and nothing was refused and nothing grew.
+
 ### The new sizes
 
-The inward length is **13 312** and the outward length is **1 024**
+The inward length is **14 336** and the outward length is **1 024**
 (`include/mbedtls/esp_config.h`; the archive that is built again with
 `tools/mbedtls/build.sh` takes the same numbers, because the build puts the
 folder of this configuration in front of the one of the framework):
 
 | the length | the buffer | why |
 |---|---|---|
-| inward 13 312 | 13 648 | the report of two AMS units (12 591) with 721 bytes to spare |
+| inward 14 336 | 14 672 | the report of the printer as it stands (13 763) with 573 bytes to spare |
 | outward 1 024 | 1 360 | the biggest thing the device sends whole is the handshake of the page of the setup: the ServerHello, the certificate of the page (ECDSA P-256, 341 bytes in DER), the ServerKeyExchange and the ServerHelloDone — about 600 bytes together. 512 was measured not to be enough for it |
 
 The page of the setup is written in pieces of 2 048 bytes, and the library
@@ -1086,31 +1101,44 @@ asked for at run time is a room that is not given.**
 1. **The cap of the room** (`XTOUCH_TLS_ROOM_PIECE`, `src/xtouch/tls_room.cpp`).
    The room serves the pieces of the library up to a cap, and the bigger
    pieces go to the memory of the chip. The cap was the old inward buffer and
-   a little more (10 752 = 10 573 + 179). The new inward buffer is 13 645
+   a little more (10 752 = 10 573 + 179). The new inward buffer is 14 669
    bytes: bigger than the cap, so it went to the memory of the chip — at the
    very moment the radio is up and the memory is in pieces. The connection of
    the printer died at its first try with `-32 512`
    (`MBEDTLS_ERR_SSL_ALLOC_FAILED`, "Memory allocation failed") and never
-   came. The cap is **13 824** now: the new buffer plus the same 179 bytes of
-   margin, and the comment says that it follows the configuration.
+   came. The cap follows the buffer: it is **14 848** now (14 669 + the same
+   179 bytes of margin), and the comment in the file says that it follows the
+   configuration. The measure of the device with the cap at 14 848: nothing
+   is refused and nothing goes to the memory of the chip (0 and 0 at every
+   connection).
 2. **The buffer of the message** (`BUFFER_START`, `src/xtouch/autogrowstream.cpp`).
    The report of the printer is read into a buffer that starts at 12 288
    bytes and grows by half when a message is bigger. The report of two AMS
-   units is **12 591 bytes**: the buffer had to grow, and the growth is a
-   `realloc` at run time, from a memory of the chip whose biggest piece is
-   2 292 bytes. The growth fails, the message is marked as too big and it is
-   thrown away: the status never arrives even when the record fits. The
-   buffer starts at **16 384** bytes now — the report of two and of three
-   AMS units fits from the start, and the growth stays what it always was: a
-   last resort.
+   units is **12 591 bytes** and then **13 763**: the buffer had to grow, and
+   the growth is a `realloc` at run time, from a memory of the chip whose
+   biggest piece is 2 292 bytes. The growth fails, the message is marked as
+   too big and it is thrown away: the status never arrives even when the
+   record fits. The buffer starts at **14 336** bytes now — the report as it
+   stands fits from the start with 573 bytes to spare, and the growth stays
+   what it always was: a last resort. Sixteen kilobytes was tried and is more
+   than the report needs; the smaller start leaves the memory of the chip to
+   the stack of the task (wall 4). A printer of three AMS units (about fifteen
+   and a half kilobytes) does not fit, and that is the wall above.
 3. **The reader of the message** (`XTOUCH_MQTT_DOCUMENT_ROOM`,
    `src/xtouch/mqtt.h`). The filter of the reader keeps the **whole** of the
    AMS, and the AMS grows with the material of the printer. The document was
    8 192 bytes and it doubles at run time when a message does not fit — the
    doubled document is asked for from a memory of the chip that is in pieces,
-   and it does not find its room. The document is **12 288** bytes now, made
-   once at the start of the device while the memory of the chip is in one
-   piece, as the document was always meant to be.
+   and it does not find its room. The measure of the device says the room of
+   **8 192** bytes holds the filtered document of two AMS units: the raw
+   report is 13 763, the filter keeps the keys the device reads, and the
+   filtered document is read whole — no error and no growing, and the number
+   of the AMS units changed on the screen of the log. The document that grew
+   is the record of TLS, and not the document of the reader: the room of the
+   reader stays at 8 192, made once at the start of the device while the
+   memory of the chip is in one piece, as the document was always meant to
+   be. A printer of three AMS units (a filtered document above 8 192) needs
+   this room to be re-thought, and that is a work of its own.
 4. **The stack of the task of the try** (`src/xtouch/mqtt.h`). The bigger
    buffer and the bigger reader take kilobytes more of the memory of the chip
    at the start of the device, and after the radio is up and the page of the
@@ -1142,10 +1170,11 @@ asked for at run time is a room that is not given.**
    **The answer that stands:** the task is made in the setup of the MQTT and
    nowhere else — after the radio is up, as it always was. The stack of eight
    kilobytes fits in what is left because the two rooms of wall 2 and wall 3
-   are **sized as a budget**: 16 384 + 12 288 bytes at the prepare leave
-   about fifteen kilobytes in one piece at the setup of the MQTT, and the
-   stack finds its room. Every byte of those rooms is a byte the stack does
-   not have later, which is why they are not bigger.
+   are **sized as a budget**: 14 336 + 8 192 bytes at the prepare, and the
+   stack of eight kilobytes finds its room at the setup of the MQTT (the
+   measure of the device: the task was made, and the printer was reached).
+   Every byte of those rooms is a byte the stack does not have later, which
+   is why they are not bigger.
 
    The same measure showed a **hole that was there before**: when the radio
    fails and the device opens its own network, the memory of the chip runs
@@ -1156,23 +1185,28 @@ asked for at run time is a room that is not given.**
 ### Why the room still holds
 
 The buffers are pieces of the room of 49 152 bytes. The measure of the chip
-with the old buffers: the connection of the printer holds 20 536 bytes (its
-peak is 27 400) and the page of the setup holds 16 784 bytes and does not let
-them go (its peak is 23 456). The new buffers add 2 048 bytes to every
-connection, and the worst moment at the same time — the page of the setup
-held and the printer at its handshake peak — is about **48 280 of 49 152**.
-The two connections never make their handshake at the same time: the printer
-is put on hold while a browser is on the page of the setup (see [The page
-that would not open after the printer
-connected](#the-page-that-would-not-open-after-the-printer-connected)).
+with the new buffers: the connection of the printer holds **23 608 bytes, its
+peak is 30 472, and nothing is refused** (0 refused and 0 to the memory of
+the chip at every connection of the measure). The page of the setup holds
+about 17 808 bytes and does not let them go once it is made (the measure with
+the old buffers was 16 784 held and 23 456 at the peak, and the bigger
+inward buffer adds 1 024 to each). The worst moment at the same time — the
+page of the setup held and the printer at its handshake peak — is about
+**48 280 of 49 152**, and the room holds it. The two connections never make
+their handshake at the same time: the printer is put on hold while a browser
+is on the page of the setup (see [The page that would not open after the
+printer connected](#the-page-that-would-not-open-after-the-printer-connected)).
 
 ### The wall above
 
-The wall above 13 312 is the room, and not the report: a printer of three AMS
+The wall above 14 336 is the room, and not the report: a printer of three AMS
 units (a report of about fifteen and a half kilobytes, the measure says one
-unit adds about three kilobytes) needs the room to be re-thought, and that is
-a work of its own. The measure on the device tells when the wall is reached:
-the refused record comes back with the same `-28 928`.
+unit adds about three kilobytes) needs the room to be re-thought — the
+inward length, the cap of the room, the buffer of the message and the
+document of the reader grow together, and the worst moment of the room grows
+with them. The measure on the device tells when the wall is reached: the
+refused record comes back with the same `-28 928`, or the buffer of the
+message says the growth failed.
 
 ## The pieces of the room that were not in their place
 
