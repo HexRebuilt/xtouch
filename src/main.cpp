@@ -616,10 +616,16 @@ static void xtouch_link_watch()
 
   unsigned long long deafFor = millis() - xtouch_mqtt_lastRealPush;
 
-  if (deafFor < XTOUCH_LINK_DEAF_MS)
+  // The road is closed: the tries fail at the TCP connect, and the streak of
+  // the failures says so sooner than the silence of the reports does. The
+  // watch mends the road on either sign.
+  bool deaf = deafFor >= XTOUCH_LINK_DEAF_MS;
+  bool triesFailing = xtouch_mqtt_failStreak >= 2;
+
+  if (!deaf && !triesFailing)
   {
-    // The printer speaks again: the ladder is given up, and the next deafness
-    // starts at its first step.
+    // The printer speaks again (or the tries go on): the ladder is given up,
+    // and the next deafness starts at its first step.
     healStage = 0;
     return;
   }
@@ -629,11 +635,13 @@ static void xtouch_link_watch()
     healStage = 1;
     healAt = millis();
 
-    Serial.printf("[XTouch][Link] the printer is deaf: no report for %u s; the radio "
-                  "is made (the signal is %d), the task of the network of the chip beat "
-                  "%u times (the last ask said %d), the chip has %d bytes free and %d in "
-                  "one piece; the radio is asked for the network again\n",
-                  (unsigned)(deafFor / 1000), WiFi.RSSI(), (unsigned)xtouchTcpipBeats,
+    Serial.printf("[XTouch][Link] the printer is deaf: no report for %u s, the tries "
+                  "failed %u times in a row; the radio is made (the signal is %d), the "
+                  "task of the network of the chip beat %u times (the last ask said %d), "
+                  "the chip has %d bytes free and %d in one piece; the radio is asked "
+                  "for the network again\n",
+                  (unsigned)(deafFor / 1000), (unsigned)xtouch_mqtt_failStreak,
+                  WiFi.RSSI(), (unsigned)xtouchTcpipBeats,
                   xtouchTcpipAsk, ESP.getFreeHeap(),
                   heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
 

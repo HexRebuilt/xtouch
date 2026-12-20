@@ -174,6 +174,14 @@ String xtouch_mqtt_report_topic;
 bool xtouch_mqtt_firstConnectionDone = false;
 unsigned long long xtouch_mqtt_lastPushStatus = 0;
 
+// The number of the tries at the printer that failed in a row. The watch of
+// the deaf link (main.cpp) mends the road sooner on this number than on the
+// silence of the reports: the measure of the device says the tries fail at
+// the TCP connect when the road is closed, and two failures in a row are the
+// road saying so — the watch does not wait for the silence of two minutes
+// and a half when the road is already closed.
+uint32_t xtouch_mqtt_failStreak = 0;
+
 // The time of the last report that was really read, and whether the
 // connection with the printer was made at all since the start.
 //
@@ -1681,6 +1689,7 @@ bool xtouch_mqtt_connect()
         xtouch_mqtt_heardThePrinter = true;
 
         // The screen comes up in the task of the user interface.
+        xtouch_mqtt_failStreak = 0;
         xtouch_mqtt_ready = true;
         xtouch_mqtt_away = false;
 
@@ -1690,6 +1699,10 @@ bool xtouch_mqtt_connect()
     }
 
     ConsoleError.printf("[XTouch][MQTT] ---- CONNECTION FAIL ----: %d\n", xtouch_pubSubClient.state());
+
+    // The try failed: the streak of the failures grows, and the watch of the
+    // deaf link mends the road sooner when the streak is long.
+    xtouch_mqtt_failStreak++;
 
     // The printer said no, and the page of the setup must say the same. The
     // number of the answer is kept: the user has to know whether the code
@@ -1893,7 +1906,13 @@ void xtouch_mqtt_setup()
     // point. A printer that does not answer in five seconds is not there,
     // and the room of the chip is wanted by the page of the setup.
     xtouch_wiFiClientSecure.setHandshakeTimeout(5);
-    xtouch_pubSubClient.setSocketTimeout(10);
+    // The TCP connect waits five seconds, and not ten: the measure of the
+    // device says a connect that is answered comes in under a second, and a
+    // connect that is not answered (the road is closed) wastes ten seconds
+    // of the device and of the watch before the failure is told. Five
+    // seconds halves the wasted time, and the handshake has its own time
+    // above (it is the bridge that is slow there, not the road).
+    xtouch_pubSubClient.setSocketTimeout(5);
 
     // The broker is NOT asked to cut its records in smaller pieces.
     //

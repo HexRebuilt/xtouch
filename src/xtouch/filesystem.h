@@ -140,6 +140,16 @@ inline void xtouch_filesystem_writeJson(fs::FS &fs, const char *filename, Dynami
     File configFile = fs.open(filename, FILE_WRITE, false);
     if (!configFile)
     {
+        // The measure of the device says the open fails now and then right
+        // after the store of the secrets is written: the flash of the chip is
+        // busy with one write while the other asks for it. A moment of
+        // patience and a second ask: the file is kept, and the settings of
+        // the user do not go away with a busy flash.
+        delay(150);
+        configFile = fs.open(filename, FILE_WRITE, false);
+    }
+    if (!configFile)
+    {
         ConsoleError.print(F("[XTouch][SD] Failed to write json file: "));
         ConsoleError.println(filename);
         return;
