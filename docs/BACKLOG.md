@@ -766,3 +766,95 @@ the printer is not reached until the device starts again.
   a restart, or the page says plainly that the device starts itself again for
   it (the device does restart for a change of the place of the status —
   docs/TLS-MEMORY.md — so the plain way may be the right one).
+
+---
+
+## B35 — The socket of the device hears nothing after the handshake
+
+**Found by:** the measure of the device and of the computer against the
+bridge, in the week of the second AMS unit (the hunt of the comms that would
+not stay made).
+
+### What
+
+The device makes the connection with the bridge of the printer: the TCP
+connect, the handshake of TLS and the CONNACK of MQTT all work, at every
+start of the device. Then the socket of the device hears **nothing**: the
+reading waits and says "nothing" (the select of the wrapper times out, the
+question of the room of the socket says 0 bytes), and the report of the
+printer never comes — while the bridge pushes the whole report (thirteen
+thousand seven hundred bytes) **every second** to every other client.
+
+The bridge was watched from the computer with `tools/host/bridge_observe.py`
+and it is healthy: the whole report every second, the answer of the ping in
+a millisecond, the answer of the version, the connection that never closes —
+to a client of TLS 1.2 and of TLS 1.3, with a room of four kilobytes (smaller
+than the window of the device), with the name of the device and its commands,
+and in the same window in which the device heard nothing (29 reports to the
+observer, none to the device).
+
+What is known about the device in the same window:
+
+- the handshake of the device works: about five kilobyte of records come in
+  (the certificate, the finished, the ticket of the session) — the reading of
+  the device works at that moment;
+- the device sends after the handshake (the subscription, the commands, the
+  ping — the counter of the bytes that went out grows), and the pings get no
+  answer, so the library of MQTT cuts the connection at twenty seconds;
+- the device is not reachable from the computer at all: the computer cannot
+  ask the device for its address (no answer to the question of the address),
+  although the device and the bridge are on the same network of the user;
+- after a few connections that die, the TCP connects of the device time out
+  (ten seconds, no answer), for minutes at a time, and then work again;
+- the heap of the chip is in bits while the printer is connected (44 thousand
+  bytes free and 236 to 2 400 in one piece), and the window of the device is
+  5 760 bytes.
+
+The places left for the hunt: the router of the user (it stops answering for
+the device, and it may stop forwarding for it), the bridge (a connection that
+is cut in a strange way may leave it in a state for that client), and the
+radio of the device (the reading that works at the handshake and stops after
+it).
+
+### Done when
+
+- The device reads the report of the printer every second (or at the pace of
+  the bridge) for as long as the bridge pushes: the log of the device shows
+  the reader of the message at that pace, and the status on the screen moves.
+- The connection stays made for minutes (the ping is answered, the quietness
+  does not cut it), and the connects of the device do not time out.
+- The place of the fault is named: the router, the bridge or the device — with
+  the measure that says so.
+
+---
+
+## B36 — The settings of the device are not kept
+
+**Found by:** the log of the device, in the week of the second AMS unit (the
+write that came with the number of the AMS units).
+
+### What
+
+When the number of the AMS units changes, the device keeps the new number in
+the settings, and the settings are written to the file:
+
+```
+[XTouch][SD] Writting JSON file: /xtouch/settings.json
+[  E][Preferences.cpp:96] remove(): nvs_erase_key fail: brokerPassword NOT_FOUND
+[  E][vfs_api.cpp:301] VFSFileImpl(): fopen(/littlefs/xtouch/settings.json) failed
+[XTouch][SD] Failed to write json file: /xtouch/settings.json
+```
+
+The write fails (`fopen` of the file under `/littlefs/`), so the settings are
+**not kept**: what the user changes with the page of the setup, and what the
+device learns (the number of the AMS units), is gone at the next start. The
+reading of the file works at the start (the file is read), so the file and the
+folder are there — the write takes another path (`/littlefs/` in front of the
+path that works for the reading).
+
+### Done when
+
+- The settings that the page of the setup stores are there at the next start
+  of the device, measured: the number of the AMS units (or a setting of the
+  page) is kept without the device being told again.
+- The write is made once and the log does not carry the failure.
