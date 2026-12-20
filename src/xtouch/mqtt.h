@@ -1132,8 +1132,19 @@ void xtouch_mqtt_build_filter()
 // The room is made when the MQTT of the printer is really used. A device that
 // watches the printer through the API of BambuBuddy never reads a message of
 // the printer over MQTT, and the room of it would be the memory of the chip
-// for nothing: the room of the buffer of the message is sixteen kilobytes,
-// the room of the reader is twelve and the room of the filter is two.
+// for nothing: the room of the reader is eight kilobytes and the room of the
+// filter is two.
+//
+// The stream of the message is not made any more. The room of the buffer of
+// the library holds the whole of the report (fifteen kilobytes, at the setup
+// of the client), and the callback reads the message where the library hands
+// it over. The stream took fourteen kilobytes of the memory of the chip and
+// wrote every byte of the report into it, one at a time — two hundred and
+// fourteen milliseconds a report, and the screen waited for every byte of
+// it. The fourteen kilobytes are the room that the task of the try stands
+// on: the measure of the device says the task of eight kilobytes could not
+// be made while the stream stood in the way, and the device came up with a
+// page and no printer at all.
 //
 // The room is taken while the memory of the chip is still in one piece, which
 // is at the start of the device.
@@ -1141,17 +1152,6 @@ void xtouch_mqtt_build_filter()
 // Returns false when the memory of the chip did not give the room.
 static bool xtouch_mqtt_take_the_room()
 {
-    if (xtouchMqttStream == NULL)
-    {
-        xtouchMqttStream = new (std::nothrow) XtouchAutoGrowBufferStream();
-
-        if (xtouchMqttStream == NULL)
-        {
-            ConsoleError.println(F("[XTouch][MQTT] There is no room for the buffer of the message of the printer"));
-            return false;
-        }
-    }
-
     xtouch_mqtt_build_filter();
 
     if (xtouch_mqtt_filter == NULL)
@@ -2256,7 +2256,13 @@ void xtouch_mqtt_loop()
     // The watch is here instead, where the device looks at the connection
     // anyway: a printer that says nothing for thirty seconds is a printer
     // that is not there, and the connection is made again.
-    if ((millis() - xtouch_mqtt_lastPushStatus) > (XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT * 1000))
+    // The watch of the quietness watches a connection that is made. The
+    // measure of the device said the watch fired at the start of the device
+    // (the last report is the zero of the clock), asked a question of a
+    // socket that was not there, and said the road was closed when the road
+    // was never opened.
+    if (xtouch_pubSubClient.connected()
+        && (millis() - xtouch_mqtt_lastPushStatus) > (XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT * 1000))
     {
 #ifdef XTOUCH_PROVISION_TRACE
         ConsoleError.printf("[TRACE] the printer is quiet: the last status is %u ms old, "
