@@ -4,6 +4,8 @@
 #include <esp_heap_caps.h>
 #include <freertos/task.h>
 #include <lwip/tcpip.h>
+#include "xtouch/net_room.hpp"
+#include "xtouch/tls_room.hpp"
 #include "xtouch/debug.h"
 #include "xtouch/paths.h"
 #include "xtouch/eeprom.h"
@@ -635,6 +637,14 @@ static void xtouch_link_watch()
                   xtouchTcpipAsk, ESP.getFreeHeap(),
                   heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
 
+    // The state of the two rooms and the number of the pieces that every
+    // source refused: the device that starves of pieces says so here, and
+    // the log names the place where the frames of the network stop.
+    xtouch_net_room_report();
+    xtouch_tls_room_report("the deaf link");
+    Serial.printf("[XTouch][Link] every source refused %u pieces since the start\n",
+                  (unsigned)xtouch_net_room_starved());
+
     WiFi.reconnect();
     return;
   }
@@ -643,7 +653,9 @@ static void xtouch_link_watch()
   {
     healStage = 0;
 
-    Serial.println("[XTouch][Link] the network again did not bring the printer; the device starts again");
+    Serial.printf("[XTouch][Link] the network again did not bring the printer; every source "
+                  "refused %u pieces since the start; the device starts again\n",
+                  (unsigned)xtouch_net_room_starved());
 
     ESP.restart();
   }
@@ -679,6 +691,40 @@ void loop()
   // deaf link looks at it: a device that hears nothing must heal itself.
   xtouch_net_heart();
   xtouch_link_watch();
+
+#ifdef XTOUCH_HEAP_TRACE
+  // The trend of the memory during the hunt of the leak: every five seconds
+  // the memory of the chip is said, with the number of the pieces that every
+  // source refused; every thirty seconds the two rooms say their state. The
+  // decay names the place of the leak while the device hears the printer.
+  {
+    static uint32_t lastTrend = 0;
+    static uint32_t lastRooms = 0;
+    uint32_t nowTrend = millis();
+
+    if ((uint32_t)(nowTrend - lastTrend) >= 5000)
+    {
+      lastTrend = nowTrend;
+
+      lv_mem_monitor_t pool;
+      lv_mem_monitor(&pool);
+
+      Serial.printf("[TREND] %u ms: %d free, %d in one piece, %u pieces starved; "
+                    "the memory of the screen has %u free of %u\n",
+                    (unsigned)nowTrend, ESP.getFreeHeap(),
+                    heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
+                    (unsigned)xtouch_net_room_starved(),
+                    (unsigned)pool.free_size, (unsigned)pool.total_size);
+    }
+
+    if ((uint32_t)(nowTrend - lastRooms) >= 30000)
+    {
+      lastRooms = nowTrend;
+      xtouch_net_room_report();
+      xtouch_tls_room_report("the trend");
+    }
+  }
+#endif
 
   xtouch_loop_stage = 0;
 

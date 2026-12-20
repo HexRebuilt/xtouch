@@ -20,6 +20,14 @@ extern "C" {
 
     void ui_amsEditor_close(void);
 
+    // The number of the objects the editor refused to make, because the
+    // memory of the screen had no room for them. Every refusal is a hole in
+    // the screen. The harness reads it, and the log of the device says it.
+    uint32_t ui_amsEditor_refusals(void);
+
+    // Gives the number of the refusals back, so a new opening starts at zero.
+    void ui_amsEditor_forget_refusals(void);
+
 #ifdef __cplusplus
 } /*extern "C"*/
 #endif

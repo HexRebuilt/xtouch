@@ -1904,7 +1904,27 @@ void xtouch_mqtt_setup()
 
     xtouch_pubSubClient.setServer(xtouch_mqtt_printer_host(), 8883);
     xtouch_pubSubClient.setBufferSize(2048); // 2KB for mqtt message JWT output
-    xtouch_pubSubClient.setKeepAlive(10);
+    // The ping of the library waits sixty seconds, and not ten.
+    //
+    // The measure of the device: every connection died at twenty seconds by
+    // the hand of the library itself — the ping at ten seconds got no answer
+    // (the radio of the device hears nothing of the answer, or the ping does
+    // not come through), and the library cut the connection at the second
+    // ping. That cut gives the connection away without the word of goodbye
+    // (MQTT DISCONNECT), and the bridge of the printer is left with a session
+    // that is a zombie: the reports of the printer come no more to the
+    // connections that follow.
+    //
+    // The watch of the quietness (thirty seconds) is the one that must cut a
+    // connection that is deaf, and it cuts it with the word of goodbye. The
+    // ping at sixty seconds is then a ping of the library that only matters
+    // when the printer speaks every second and the watch never cuts.
+    //
+    // The bridge takes the sixty: the measure of the computer against the
+    // bridge says the bridge does not cut a client that asks for sixty (the
+    // observer of tools/host ran a hundred and twenty seconds on sixty, and
+    // the bridge answered its ping in a millisecond).
+    xtouch_pubSubClient.setKeepAlive(60);
 
     // The task of the try is made here, and this is the only place it is
     // made. The stack of eight kilobytes must fit in the memory of the chip
@@ -2180,7 +2200,7 @@ void xtouch_mqtt_loop()
     // at the printer would never be seen.
     //
     // The watch is here instead, where the device looks at the connection
-    // anyway: a printer that says nothing for fifteen seconds is a printer
+    // anyway: a printer that says nothing for thirty seconds is a printer
     // that is not there, and the connection is made again.
     if ((millis() - xtouch_mqtt_lastPushStatus) > (XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT * 1000))
     {
@@ -2197,7 +2217,33 @@ void xtouch_mqtt_loop()
         {
             xtouch_mqtt_quietBroken = true;
 
-            Serial.println(F("[XTouch][MQTT] The printer is quiet: the connection is made again"));
+            // The question before the cut: the device sends a ping of its own
+            // and waits a moment for the answer. The answer says whether the
+            // road was open when the reports stopped coming: a ping that is
+            // answered is a bridge that stopped the reports while the road
+            // goes on; a ping that is not answered is a road that stopped the
+            // bytes. The two are different faults and they need different
+            // hands to mend them.
+            uint8_t ping[2] = {0xC0, 0x00};
+            xtouch_wiFiClientSecure.write(ping, 2);
+
+            uint32_t waitUntil = millis() + 3000;
+            bool answered = false;
+
+            while ((int32_t)(millis() - waitUntil) < 0)
+            {
+                if (xtouch_wiFiClientSecure.available() > 0)
+                {
+                    answered = true;
+                    break;
+                }
+                delay(25);
+            }
+
+            Serial.printf("[XTouch][MQTT] The printer is quiet: the connection is made again; "
+                          "the ping of the question was answered: %s\n",
+                          answered ? "yes — the road is open and the reports stopped"
+                                   : "no — the road is closed");
 
             xtouch_pubSubClient.disconnect();
         }

@@ -122,6 +122,8 @@ extern "C" {
     void ui_filamentScreen_screen_init(void);
     void ui_amsEditor_open(void);
     void ui_amsEditor_close(void);
+    uint32_t ui_amsEditor_refusals(void);
+    void ui_amsEditor_forget_refusals(void);
 
     // The screen of the home.
     void ui_homeScreen_screen_init(void);

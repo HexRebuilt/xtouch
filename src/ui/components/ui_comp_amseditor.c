@@ -554,6 +554,24 @@ static uint32_t ui_amsEditor_free(void)
     return monitor.free_size;
 }
 
+// The number of the objects the editor refused to make, because the memory
+// of the screen had no room for them. Every refusal is a hole in the screen
+// where an object should stand: a text that is not there, a tile that is
+// empty. The number says how many holes the screen carries, and the log and
+// the harness of the test read it: a screen that is cut is a screen with
+// refusals, and a screen that is cut without refusals is cut by the layout.
+static uint32_t ui_amsEditor_refused = 0;
+
+uint32_t ui_amsEditor_refusals(void)
+{
+    return ui_amsEditor_refused;
+}
+
+void ui_amsEditor_forget_refusals(void)
+{
+    ui_amsEditor_refused = 0;
+}
+
 // Makes an object, when there is room for it.
 //
 // The framework gives back nothing when the memory is full, and the
@@ -568,6 +586,7 @@ static lv_obj_t *ui_amsEditor_create(lv_obj_t *parent)
 
     if (ui_amsEditor_free() < UI_AMS_ROOM_PER_OBJECT)
     {
+        ui_amsEditor_refused++;
         return NULL;
     }
 
@@ -587,6 +606,7 @@ static lv_obj_t *ui_amsEditor_makeLabel(lv_obj_t *parent)
 
     if (ui_amsEditor_free() < UI_AMS_ROOM_PER_OBJECT)
     {
+        ui_amsEditor_refused++;
         return NULL;
     }
 
@@ -1516,7 +1536,12 @@ static void ui_amsEditor_buildManager(lv_obj_t *parent)
 
     bool isExternalPage = (ui_amsManagerPage >= unitCount);
 
-    lv_obj_t *card = ui_amsEditor_createCard(parent, 300, 92);
+    // The card is taller than the tiles are deep, and the row is deeper
+    // than the tiles: the tiles of the slots stand in their own place, and
+    // they are not cut by the card nor do they stand on the pager below.
+    // The measure: the header of the unit is about 16 lines, the tiles are
+    // 78 lines deep, and the room of the row is 80.
+    lv_obj_t *card = ui_amsEditor_createCard(parent, 300, 110);
 
     if (card == NULL)
     {
@@ -1544,7 +1569,7 @@ static void ui_amsEditor_buildManager(lv_obj_t *parent)
     }
     lv_obj_t *headerLabel = ui_amsEditor_createLabel(card, header, UI_AMS_MUTED);
 
-    lv_obj_t *row = ui_amsEditor_createRow(card, 292, 62, &ui_amsStyleRowStart);
+    lv_obj_t *row = ui_amsEditor_createRow(card, 292, 80, &ui_amsStyleRowStart);
 
     if (row == NULL)
     {
@@ -3095,9 +3120,51 @@ static void ui_amsEditor_throw_the_screen_away(void)
 //
 // The manager shows the units of the AMS, a slot shows what is in one slot
 // and what can be put in it.
+// Counts an object and every object under it.
+static uint32_t ui_amsEditor_countObjects(const lv_obj_t *obj)
+{
+    if (obj == NULL)
+    {
+        return 0;
+    }
+
+    uint32_t count = 1;
+    uint32_t children = lv_obj_get_child_cnt(obj);
+
+    for (uint32_t i = 0; i < children; i++)
+    {
+        count += ui_amsEditor_countObjects(lv_obj_get_child(obj, i));
+    }
+
+    return count;
+}
+
 static void ui_amsEditor_show(int unit, int tray, int view)
 {
     ui_amsEditor_destroy();
+
+    // The room that is left when the editor is asked for, and the number of
+    // the objects the editor refused when it was last here: the log of the
+    // device says both, so a screen that is cut names its cause — the memory
+    // that was not there, or the layout that was.
+    {
+        lv_mem_monitor_t monitor;
+        lv_mem_monitor(&monitor);
+        printf("[XTouch][AMS] the editor is asked for: the memory of the screen "
+               "has %u free of %u; the last opening refused %u objects\n",
+               (unsigned)monitor.free_size, (unsigned)monitor.total_size,
+               (unsigned)ui_amsEditor_refused);
+
+        // What stands in the memory of the screen at the ask: the objects of
+        // every layer, so a screen that is cut by the memory names the holder
+        // of the memory.
+        printf("[XTouch][AMS] the layers at the ask: the screen (%d) holds %u objects, "
+               "the top layer holds %u, the system layer holds %u\n",
+               (int)xTouchConfig.currentScreenIndex,
+               (unsigned)ui_amsEditor_countObjects(lv_scr_act()),
+               (unsigned)ui_amsEditor_countObjects(lv_layer_top()),
+               (unsigned)ui_amsEditor_countObjects(lv_layer_sys()));
+    }
 
     // The screen under the editor is thrown away before the editor is
     // built: the room the editor needs comes out of the screen it covers.

@@ -110,7 +110,12 @@ def read_packet(sock, buf):
     return (hdr, body), buf[i + length:]
 
 
+DUMP_PATH = None
+LED_STATE = {"want": None, "sent": False, "last": None}
+
+
 def describe(hdr, body, t0):
+    global DUMP_PATH
     typ = hdr & 0xF0
     when = time.time() - t0
     if hdr == MQTT_CONNACK:
@@ -131,6 +136,21 @@ def describe(hdr, body, t0):
             rest = rest[2:]
         print(f"[{when:7.2f}] PUBLISH topic={topic} qos={qos} pid={pid} payload={len(rest)} bytes "
               f"head={rest[:60]!r}", flush=True)
+        if DUMP_PATH is not None and not os.path.exists(DUMP_PATH):
+            with open(DUMP_PATH, "wb") as f:
+                f.write(rest)
+            print(f"the whole of the first report is in {DUMP_PATH}", flush=True)
+        if LED_STATE["want"] is not None and topic.endswith("/report"):
+            import json as _json
+            try:
+                doc = _json.loads("{" + rest.decode("utf-8", "replace"))
+                lr = doc.get("print", {}).get("lights_report")
+                mode = lr[0].get("mode") if lr else None
+                if mode != LED_STATE["last"]:
+                    LED_STATE["last"] = mode
+                    print(f"[{when:7.2f}] lights_report is now: {mode}", flush=True)
+            except Exception:
+                pass
         return None
     if hdr == MQTT_PINGRESP:
         print(f"[{when:7.2f}] PINGRESP  <-- the bridge answers the ping", flush=True)
@@ -161,6 +181,12 @@ def main():
     ap.add_argument("--tls12", action="store_true",
                     help="speaks TLS 1.2 only, the way the library of the chip does (mbedTLS 2.28 "
                          "does not know TLS 1.3)")
+    ap.add_argument("--dump", default=None,
+                    help="writes the whole of the first report to this file, so the keys of it "
+                         "can be looked for")
+    ap.add_argument("--led", default=None, choices=["on", "off"],
+                    help="sends the command of the chamber light (ledctrl) three seconds after "
+                         "the subscription, and watches whether lights_report changes")
     args = ap.parse_args()
 
     # The chain of the bridge was checked against this very CA from the
@@ -173,6 +199,9 @@ def main():
     if args.tls12:
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+
+    global DUMP_PATH
+    DUMP_PATH = args.dump
 
     client_id = args.id_prefix + "-" + "".join(random.choices(string.ascii_uppercase + string.digits, k=10))
     print(f"connecting to {args.host}:{args.port} as {client_id} user={args.user!r} pass={args.password!r}", flush=True)
@@ -241,6 +270,16 @@ def main():
                 else:
                     describe(hdr, body, t0)
         now = time.time()
+        if args.led and not LED_STATE["sent"] and rc == 0 and (now - t0) >= 3.0:
+            LED_STATE["sent"] = True
+            LED_STATE["want"] = args.led
+            request_topic = args.topic.replace("/report", "/request")
+            led = ('{"system":{"command":"ledctrl","led_node":"chamber_light",'
+                   '"sequence_id":"900003","led_mode":"%s","led_on_time":500,'
+                   '"led_off_time":500,"loop_times":0,"interval_time":0},'
+                   '"user_id":"123456789"}' % args.led).encode()
+            sock.sendall(build_publish(request_topic, led))
+            print(f"[{now - t0:7.2f}] PUBLISH ledctrl {args.led} -> {request_topic}", flush=True)
         if args.poke and not poked and rc == 0 and (now - t0) >= args.poke_at:
             poked = True
             request_topic = args.topic.replace("/report", "/request")

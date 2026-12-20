@@ -2626,9 +2626,16 @@ static void test_the_choice_of_the_material(void)
     lv_timer_handler();
     memoryMark("the filament screen");
 
+    ui_amsEditor_forget_refusals();
     ui_amsEditor_open();
     lv_timer_handler();
     memoryMark("the editor, manager");
+
+    // The refusals of the editor say whether a cut screen is the memory of
+    // the screen or the layout: no refusals and a cut screen is the layout;
+    // refusals and a cut screen is the memory.
+    printf("  the editor of the AMS refused %u objects, the memory of the screen\n",
+           (unsigned int)ui_amsEditor_refusals());
 
     // The first unit of the AMS is on the screen, with the humidity and the
     // temperature of the unit.
@@ -2654,15 +2661,29 @@ static void test_the_choice_of_the_material(void)
 
     checkTheLayout(lv_layer_top(), 0x1c1c1e, "the list of the units");
 
+    // The picture of the first page of the units, so the screen can be
+    // looked at and not only counted.
+    lv_timer_handler();
+    lv_refr_now(lv_disp_get_default());
+    harness_save(xtouch_host_picture("xtouch-ams-manager-1.ppm"));
+
     // The next page is the second unit, the one after that the external
     // spool.
     pressButton(lv_layer_top(), ">");
     check(findByText(lv_layer_top(), "2/3") != NULL, "the second unit is on the screen");
 
+    lv_timer_handler();
+    lv_refr_now(lv_disp_get_default());
+    harness_save(xtouch_host_picture("xtouch-ams-manager-2.ppm"));
+
     pressButton(lv_layer_top(), ">");
     check(findByText(lv_layer_top(), "3/3") != NULL, "the third page is on the screen");
     check(findByText(lv_layer_top(), "EXTERNAL SPOOL") != NULL,
           "the external spool has a page of its own");
+
+    lv_timer_handler();
+    lv_refr_now(lv_disp_get_default());
+    harness_save(xtouch_host_picture("xtouch-ams-manager-3.ppm"));
 
     checkTheLayout(lv_layer_top(), 0x1c1c1e, "the page of the external spool");
 

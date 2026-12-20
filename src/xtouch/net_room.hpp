@@ -491,6 +491,12 @@ const XTouchNetRoom *xtouch_net_room_state(void);
 // of the chip wants its piece of 1536 bytes in one piece.
 void xtouch_net_room_report(void);
 
+// The number of the pieces that every source refused: the room of the
+// network, the room of the pieces of TLS and the memory of the chip. The
+// watch of the deaf link says it out loud: a number that grows while the
+// device is deaf is the device starving of pieces for its network.
+uint32_t xtouch_net_room_starved(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -107,6 +107,15 @@ static portMUX_TYPE xtouchNetRoomMux = portMUX_INITIALIZER_UNLOCKED;
 #define XTOUCH_NET_ROOM_LOCK() portENTER_CRITICAL(&xtouchNetRoomMux)
 #define XTOUCH_NET_ROOM_UNLOCK() portEXIT_CRITICAL(&xtouchNetRoomMux)
 
+// The number of the pieces that every source refused: the room of the
+// network, the room of the pieces of TLS and the memory of the chip.
+static volatile uint32_t xtouchNetStarved = 0;
+
+uint32_t xtouch_net_room_starved(void)
+{
+    return xtouchNetStarved;
+}
+
 // The memory of the room lives in the slow memory of the clock of the chip.
 //
 // That memory is not part of the memory of the chip: the radio of the chip
@@ -159,6 +168,17 @@ extern "C" void *__wrap_mem_malloc(mem_size_t size)
         // The room had no room for the piece: the memory of the chip is asked
         // for it, the way it was asked for before the room was there.
         answer = __real_mem_malloc(size);
+
+        if (answer == NULL)
+        {
+            // Every source refused the piece: the room, the room of TLS and
+            // the memory of the chip. The network of the chip goes on without
+            // the piece, and a message that wants it is dropped. The number
+            // of the refusals is kept: it is the number that says whether the
+            // device starves of pieces, and the watch of the deaf link says
+            // it out loud.
+            xtouchNetStarved++;
+        }
 
 #if defined(XTOUCH_DEBUG_NET) || defined(XTOUCH_NET_ROOM_TRACE)
         {
