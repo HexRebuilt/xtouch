@@ -1258,8 +1258,18 @@ void xtouch_mqtt_parseMessage(const uint8_t *payload, size_t length)
 
         // The message is read as it is: a reader that may change the
         // message would leave a message that is not a message behind.
+        uint32_t readingStart = millis();
+
         auto deserializeError = deserializeJson(*xtouch_mqtt_document, payload, length,
                                                 DeserializationOption::Filter(*xtouch_mqtt_filter));
+
+        uint32_t readingTook = millis() - readingStart;
+
+        if (readingTook > 100)
+        {
+            Serial.printf("[XTouch][MQTT] the reading of the message took %u ms (%u bytes)\n",
+                          (unsigned)readingTook, (unsigned)length);
+        }
 
 #ifdef XTOUCH_DEBUG_STACK
         // How much of the stack of the task was left after the reader of the
@@ -1760,7 +1770,19 @@ static void xtouch_mqtt_connect_task(void *parameter)
         xtouch_mqtt_connectWanted = false;
         xtouch_mqtt_connecting = true;
 
+        // The time of the try: on the one core of the chip, the handshake of
+        // TLS is time the screen does not have. The slow tries are said out
+        // loud, so a slow screen can be told apart from a slow printer.
+        uint32_t tryStart = millis();
+
         xtouch_mqtt_connect();
+
+        uint32_t tryTook = millis() - tryStart;
+
+        if (tryTook > 1000)
+        {
+            Serial.printf("[XTouch][MQTT] the try took %u ms\n", (unsigned)tryTook);
+        }
 
         xtouch_mqtt_connecting = false;
 
@@ -1831,7 +1853,11 @@ void xtouch_mqtt_task_start()
 
     xtouch_heap_trace("before the task of the printer");
 
-    if (xTaskCreate(xtouch_mqtt_connect_task, "mqtt_connect", 8192, NULL, 1, &xtouch_mqtt_connectTask) != pdPASS)
+    // The task of the try stands below the task of the screen: the handshake
+    // of TLS is seconds of the one core of the chip, and the screen must
+    // answer the finger while the handshake is made. The try waits for the
+    // screen, and not the other way about.
+    if (xTaskCreate(xtouch_mqtt_connect_task, "mqtt_connect", 8192, NULL, 0, &xtouch_mqtt_connectTask) != pdPASS)
     {
         ConsoleError.println(F("[XTouch][MQTT] The task of the try at the printer could not be made"));
         xtouch_mqtt_connectTask = NULL;
@@ -2174,7 +2200,21 @@ void xtouch_mqtt_loop()
         return;
     }
 
+    // The time of the reading: the library reads the socket and the callback
+    // reads the message, and both stand in the task of the screen. The slow
+    // readings are said out loud, so the hunt of a slow screen knows whether
+    // the printer or the screen is the slow one.
+    uint32_t readingStart = millis();
+
     xtouch_pubSubClient.loop();
+
+    uint32_t readingTook = millis() - readingStart;
+
+    if (readingTook > 200)
+    {
+        Serial.printf("[XTouch][MQTT] the reading of the printer took %u ms\n",
+                      (unsigned)readingTook);
+    }
 
     // A message that was not read whole is thrown away.
     //
@@ -2227,7 +2267,10 @@ void xtouch_mqtt_loop()
             uint8_t ping[2] = {0xC0, 0x00};
             xtouch_wiFiClientSecure.write(ping, 2);
 
-            uint32_t waitUntil = millis() + 3000;
+            // One second is enough: the bridge answers the ping in a
+            // millisecond when it is there, and the wait is a wait of the
+            // task of the screen — it is kept short on purpose.
+            uint32_t waitUntil = millis() + 1000;
             bool answered = false;
 
             while ((int32_t)(millis() - waitUntil) < 0)
@@ -2246,6 +2289,18 @@ void xtouch_mqtt_loop()
                                    : "no — the road is closed");
 
             xtouch_pubSubClient.disconnect();
+
+            // The road that is closed is not mended by a new connection over
+            // the same road: the measure of the device says the tries after a
+            // closed road time out at the TCP connect, for minutes. The radio
+            // is therefore given up and asked for again — the whole road, not
+            // only the connection over it. The configuration is not touched:
+            // the device only lets the network go and the watch of the network
+            // (xtouch_wifi_keep_alive) asks for it again in its own time.
+            if (!answered)
+            {
+                WiFi.disconnect();
+            }
         }
     }
     else

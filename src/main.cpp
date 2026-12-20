@@ -665,17 +665,40 @@ void loop()
 {
   xtouch_loop_beats++;
 
+  // The time of every section of the round: the screen answers the finger
+  // between these sections, and a section that takes a second takes the
+  // answer of the finger with it. A slow section is said out loud, so the
+  // hunt of a slow screen names the section instead of guessing.
+  uint32_t sectionStart = millis();
+
+  auto slowSection = [&sectionStart](const char *what) {
+    uint32_t now = millis();
+
+    if ((uint32_t)(now - sectionStart) > 200)
+    {
+      Serial.printf("[XTouch][Loop] the section of %s took %u ms\n", what,
+                    (unsigned)(now - sectionStart));
+    }
+
+    sectionStart = now;
+  };
+
   xtouch_loop_stage = 1;
   lv_timer_handler();
   xtouch_loop_stage = 2;
   lv_task_handler();
+  slowSection("the screen");
   xtouch_loop_stage = 3;
   xtouch_mqtt_loop();
+  slowSection("the printer");
   xtouch_loop_stage = 4;
   xtouch_datasource_loop();
+  slowSection("the datasource");
   xtouch_loop_stage = 5;
   ui_provision_update();
+  slowSection("the page of the setup");
   xtouch_problem_check();
+  slowSection("the problem");
   xtouch_loop_stage = 6;
 
   // The network of the user may go away while the device is on: the router
@@ -691,6 +714,7 @@ void loop()
   // deaf link looks at it: a device that hears nothing must heal itself.
   xtouch_net_heart();
   xtouch_link_watch();
+  slowSection("the watch");
 
 #ifdef XTOUCH_HEAP_TRACE
   // The trend of the memory during the hunt of the leak: every five seconds

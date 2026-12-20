@@ -76,7 +76,15 @@ extern "C" int lwip_ioctl(int socket, long command, void *argument);
 // The socket is therefore waited for, the way the library of mbedTLS waits
 // for it. The wait is short: the device has other things to do, and the
 // report of the printer is not lost, it waits in the socket.
-#define XTOUCH_NET_WAIT_MICROSECONDS 200000
+//
+// The measure of the device named the wait of two hundred milliseconds as a
+// wound on the screen: every read of a quiet socket held the task of the
+// screen for two hundred milliseconds, and a round of the loop asked for
+// several of them — the section of the printer took five hundred and
+// eighty-five milliseconds a round, and the finger waited for the round.
+// Twenty-five milliseconds is still a wait, and not a spin: the library of
+// TLS asks again, and the socket is asked again, and the screen goes on.
+#define XTOUCH_NET_WAIT_MICROSECONDS 25000
 
 // Says what the socket did.
 //
