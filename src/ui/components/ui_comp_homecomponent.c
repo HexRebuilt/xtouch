@@ -407,14 +407,18 @@ void onXTouchIPCam(lv_event_t *e)
     }
 }
 
-// The light of the chamber in the top bar of the home screen.
+// The button of the light of the chamber, in the column at the right of the
+// home screen.
 //
-// The mark shows the light as the printer says it is, and not as the finger
-// says it should be: a touch sends the command of the light, and the mark
-// changes only when the printer answers. A mark that changes its own colour
-// at the touch is a mark that lies — the button of the light that used to be
-// on this screen was taken away for that reason, and the mark that is here
-// is its honest replacement.
+// The button shows the light as the printer says it is, and not as the finger
+// says it should be: a touch sends the command of the light, and the button
+// changes only when the printer answers. The button that used to be here
+// changed its own colour at the touch of the finger, before the printer had
+// said anything; that was the lie the button was taken away for. It is back
+// in its place, and the place is the same: the column at the right of the
+// screen, the bulb in the middle of it, the green edge when the light is on.
+// The only thing that changed is the truth: the printer is the one that says
+// what the light is.
 static void onXTouchHomeLightMessage(lv_event_t *e)
 {
     lv_obj_t *target = lv_event_get_target(e);
@@ -427,9 +431,18 @@ static void onXTouchHomeLightMessage(lv_event_t *e)
 
     struct XTOUCH_MESSAGE_DATA *message = (struct XTOUCH_MESSAGE_DATA *)m->payload;
 
-    lv_label_set_text(target, "w");
-    lv_obj_set_style_text_color(target, message->data == 1 ? lv_color_hex(0x2aff00) : lv_color_hex(0x888888),
-                                LV_PART_MAIN | LV_STATE_DEFAULT);
+    // The colour of the away word is taken away first: the printer talks
+    // again, and the button is the button of the light, not of the away.
+    lv_obj_set_style_text_color(target, lv_color_hex(0x888888), LV_PART_MAIN | LV_STATE_DEFAULT);
+
+    if (message->data == 1)
+    {
+        lv_obj_add_state(target, LV_STATE_CHECKED);
+    }
+    else
+    {
+        lv_obj_clear_state(target, LV_STATE_CHECKED);
+    }
 }
 
 static void onXTouchHomePrinterAway(lv_event_t *e)
@@ -443,13 +456,14 @@ static void onXTouchHomePrinterAway(lv_event_t *e)
     }
 
     // The printer is away: the light cannot be changed and the command
-    // cannot go out. The mark is red, the way the mark of the settings is.
-    lv_label_set_text(target, "w");
+    // cannot go out. The button is red, the way the mark of the settings
+    // is, and the green edge is not on it.
+    lv_obj_clear_state(target, LV_STATE_CHECKED);
     lv_obj_set_style_text_color(target, lv_color_hex(0xff3b30), LV_PART_MAIN | LV_STATE_DEFAULT);
 }
 
-// A touch on the mark sends the command of the light. The mark itself does
-// not change here: the printer is the one that says what the light is.
+// A touch on the button sends the command of the light. The button itself
+// does not change here: the printer is the one that says what the light is.
 static void ui_home_light_on_clicked(lv_event_t *e)
 {
     if (lv_event_get_code(e) == LV_EVENT_CLICKED)
@@ -641,29 +655,6 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_style_pad_right(cui_mainScreenCameraIcon, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_top(cui_mainScreenCameraIcon, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_bottom(cui_mainScreenCameraIcon, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-
-    // The mark of the light of the chamber.
-    //
-    // The mark shows the light as the printer reports it: green when the
-    // printer says the light is on, grey when it says it is off, and red
-    // when the printer is away and the command cannot go out. A touch on
-    // the mark sends the command of the light, and the mark changes only
-    // when the printer answers (see the handlers above).
-    lv_obj_t *cui_mainScreenLightIcon;
-    cui_mainScreenLightIcon = lv_label_create(cui_mainScreenStatusBar);
-    lv_obj_set_width(cui_mainScreenLightIcon, LV_SIZE_CONTENT);  /// 16
-    lv_obj_set_height(cui_mainScreenLightIcon, LV_SIZE_CONTENT); /// 16
-    lv_label_set_text(cui_mainScreenLightIcon, "w");
-    lv_obj_set_style_text_font(cui_mainScreenLightIcon, &ui_font_xlcdmin, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_color(cui_mainScreenLightIcon, lv_color_hex(0x888888), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_clear_flag(cui_mainScreenLightIcon, LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SNAPPABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_CHAIN); /// Flags
-    lv_obj_set_scrollbar_mode(cui_mainScreenLightIcon, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_add_flag(cui_mainScreenLightIcon, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(cui_mainScreenLightIcon, ui_home_light_on_clicked, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(cui_mainScreenLightIcon, onXTouchHomeLightMessage, LV_EVENT_MSG_RECEIVED, NULL);
-    lv_obj_add_event_cb(cui_mainScreenLightIcon, onXTouchHomePrinterAway, LV_EVENT_MSG_RECEIVED, NULL);
-    lv_msg_subsribe_obj(XTOUCH_ON_LIGHT_REPORT, cui_mainScreenLightIcon, NULL);
-    lv_msg_subsribe_obj(XTOUCH_ON_PRINTER_AWAY, cui_mainScreenLightIcon, NULL);
 
     // The mark of the code of the page.
     //
@@ -1165,9 +1156,65 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_style_text_color(cui_mainScreenRight, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_opa(cui_mainScreenRight, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
 
+    // The button of the light of the chamber: the first thing in the column
+    // at the right of the screen, the way it always was, with the bulb in
+    // the middle of it and the temperatures under it.
+    //
+    // The button is honest: a touch sends the command of the light, and the
+    // button changes only when the printer answers. The button that used to
+    // be here changed its own colour at the touch of the finger, before the
+    // printer had said anything; that was the lie it was taken away for.
+    // The place is back, and the lie is not.
+    lv_obj_t *cui_mainScreenLightButton;
+    cui_mainScreenLightButton = lv_obj_create(cui_mainScreenRight);
+    lv_obj_set_width(cui_mainScreenLightButton, lv_pct(100));
+    lv_obj_set_flex_grow(cui_mainScreenLightButton, 1);
+    lv_obj_set_x(cui_mainScreenLightButton, 386);
+    lv_obj_set_y(cui_mainScreenLightButton, 178);
+    lv_obj_set_flex_flow(cui_mainScreenLightButton, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(cui_mainScreenLightButton, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_clear_flag(cui_mainScreenLightButton, LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SNAPPABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_CHAIN); /// Flags
+    lv_obj_set_scrollbar_mode(cui_mainScreenLightButton, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_bg_color(cui_mainScreenLightButton, lv_color_hex(0x555555), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(cui_mainScreenLightButton, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(cui_mainScreenLightButton, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_left(cui_mainScreenLightButton, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_right(cui_mainScreenLightButton, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_top(cui_mainScreenLightButton, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_bottom(cui_mainScreenLightButton, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_row(cui_mainScreenLightButton, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_column(cui_mainScreenLightButton, 1, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(cui_mainScreenLightButton, lv_color_hex(0x888888), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_opa(cui_mainScreenLightButton, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_border_color(cui_mainScreenLightButton, lv_color_hex(0x2aff00), LV_PART_MAIN | LV_STATE_CHECKED);
+    lv_obj_set_style_border_opa(cui_mainScreenLightButton, 255, LV_PART_MAIN | LV_STATE_CHECKED);
+    lv_obj_set_style_border_width(cui_mainScreenLightButton, 3, LV_PART_MAIN | LV_STATE_CHECKED);
+    lv_obj_set_style_text_color(cui_mainScreenLightButton, lv_color_hex(0x2aff00), LV_PART_MAIN | LV_STATE_CHECKED);
+    lv_obj_set_style_text_opa(cui_mainScreenLightButton, 255, LV_PART_MAIN | LV_STATE_CHECKED);
+
+    lv_obj_t *cui_mainScreenLightButtonIcon;
+    cui_mainScreenLightButtonIcon = lv_label_create(cui_mainScreenLightButton);
+    lv_obj_set_width(cui_mainScreenLightButtonIcon, LV_SIZE_CONTENT);  /// 1
+    lv_obj_set_height(cui_mainScreenLightButtonIcon, LV_SIZE_CONTENT); /// 1
+    lv_obj_set_align(cui_mainScreenLightButtonIcon, LV_ALIGN_CENTER);
+    lv_label_set_text(cui_mainScreenLightButtonIcon, "w");
+    lv_obj_clear_flag(cui_mainScreenLightButtonIcon, LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SNAPPABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_CHAIN); /// Flags
+    lv_obj_set_scrollbar_mode(cui_mainScreenLightButtonIcon, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_text_font(cui_mainScreenLightButtonIcon, &ui_font_xlcd, LV_PART_MAIN | LV_STATE_DEFAULT);
+
+    lv_obj_add_flag(cui_mainScreenLightButton, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(cui_mainScreenLightButton, ui_home_light_on_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(cui_mainScreenLightButton, onXTouchHomeLightMessage, LV_EVENT_MSG_RECEIVED, NULL);
+    lv_obj_add_event_cb(cui_mainScreenLightButton, onXTouchHomePrinterAway, LV_EVENT_MSG_RECEIVED, NULL);
+    lv_msg_subsribe_obj(XTOUCH_ON_LIGHT_REPORT, cui_mainScreenLightButton, NULL);
+    lv_msg_subsribe_obj(XTOUCH_ON_PRINTER_AWAY, cui_mainScreenLightButton, NULL);
+
     lv_obj_t *cui_mainScreenTemps;
     cui_mainScreenTemps = lv_obj_create(cui_mainScreenRight);
-    lv_obj_set_height(cui_mainScreenTemps, lv_pct(100));
+    // The heights of the column are the ones they always were: the
+    // temperatures take their 180 lines, and the button of the light takes
+    // the room that is left above them.
+    lv_obj_set_height(cui_mainScreenTemps, 180);
     lv_obj_set_width(cui_mainScreenTemps, lv_pct(100));
     lv_obj_set_x(cui_mainScreenTemps, 386);
     lv_obj_set_y(cui_mainScreenTemps, 178);
