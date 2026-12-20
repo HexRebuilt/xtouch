@@ -816,6 +816,22 @@ is cut in a strange way may leave it in a state for that client), and the
 radio of the device (the reading that works at the handshake and stops after
 it).
 
+**The device does not stay deaf any more.** The watch of the deaf link
+(main.cpp) sees the made radio and the silence of two minutes and a half: it
+says in the log the strength of the radio, the beats of the task of the
+network of the chip and the heap, it asks the radio for the network again
+(the configuration is not touched), and one minute later it starts the device
+again if the printer did not come back. The task of the network of the chip
+is asked of itself every second (the heart): a heart that stops says the task
+is held, and a heart that goes on with the socket empty says the device does
+not receive the frames of the network. The log of the next deafness names the
+place.
+
+The old watch of the network (xtouch_wifi_keep_alive) only acts when the
+radio says it left the network, and the deaf device says that it is made —
+that is why the new watch looks at the silence of the printer and not only at
+the radio.
+
 ### Done when
 
 - The device reads the report of the printer every second (or at the pace of

@@ -611,6 +611,32 @@ address of the device again — and on a new address if the router gave the
 device a new one. The QR code on the screen of the device and the address in
 the log follow the new address.
 
+### 1.3.1 The radio is made and the device hears nothing
+
+There is a failure the watch of 1.3 cannot see: the radio says that it is
+made — no "the network was left" is said — and yet the device hears nothing:
+the printer does not answer and the page of the setup does not load. The old
+watch acts only when the radio says that it left the network, so a device
+whose radio is made and whose ear is gone stays deaf for ever.
+
+The device watches its own deafness now. When the printer is heard of no
+more for two minutes and a half, while the radio is made and the printer was
+heard of at least once since the start, the device says what it sees, asks
+the radio for the network again — the configuration is not touched — and
+starts itself one minute later when the printer did not come back:
+
+```
+[XTouch][Link] the printer is deaf: no report for 150 s; the radio is made
+(the signal is -52), the task of the network of the chip beat 143 times (the
+last ask said 0), the chip has 44820 bytes free and 2292 in one piece; the
+radio is asked for the network again
+```
+
+The beats are the heart of the task of the network of the chip: a heart that
+stops while the device is deaf says that the task is held, and a heart that
+goes on while the socket is empty says that the device does not receive the
+frames of the network. The log names the place.
+
 ### 1.4 The radio of the device does not go to sleep
 
 The radio of the device goes to sleep between the beacons of the network when

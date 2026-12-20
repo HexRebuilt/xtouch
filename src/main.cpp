@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 #include <esp_heap_caps.h>
 #include <freertos/task.h>
+#include <lwip/tcpip.h>
 #include "xtouch/debug.h"
 #include "xtouch/paths.h"
 #include "xtouch/eeprom.h"
@@ -532,6 +533,122 @@ volatile uint32_t xtouch_loop_beats = 0;
 static bool xtouch_restartPending = false;
 static uint32_t xtouch_restartAt = 0;
 
+// ---------------------------------------------------------------------------
+// The heart of the network of the chip, and the watch of the deaf link.
+//
+// The device was seen made to the network of the user and hearing nothing
+// any more: the page of the setup did not answer, the printer did not answer,
+// and the radio said that it was made — with no report of the network being
+// left. The task of the network of the chip is asked of itself every second,
+// so the log can say whether that task was alive when the silence came: a
+// heart that stops is a task that is held, and a heart that goes on with the
+// socket empty is a device that the network of the user does not reach.
+//
+// The watch of the deaf link heals it. The printer is heard of no more for
+// two minutes and a half, and the radio says that it is made: the radio is
+// asked for the network again — the configuration is not touched, the device
+// only asks the network of the user to take it again. When that does not
+// bring the printer back, the device starts itself again. A device that is
+// deaf must not stay deaf until a hand restarts it.
+// ---------------------------------------------------------------------------
+
+static volatile uint32_t xtouchTcpipBeats = 0;
+static volatile int xtouchTcpipAsk = 0;
+
+static void xtouch_tcpip_beat(void *ctx)
+{
+  (void)ctx;
+  xtouchTcpipBeats++;
+}
+
+// Asks the task of the network of the chip to say that it is alive, once a
+// second. The ask that is not taken (the mailbox of the task is full) is
+// kept: it says the task does not take its work any more.
+static void xtouch_net_heart()
+{
+  static uint32_t lastAsk = 0;
+
+  if ((int32_t)(millis() - lastAsk) < 1000)
+  {
+    return;
+  }
+  lastAsk = millis();
+
+  err_t ask = tcpip_try_callback(xtouch_tcpip_beat, NULL);
+
+  if (ask != ERR_OK)
+  {
+    xtouchTcpipAsk = (int)ask;
+  }
+}
+
+// The deafness the device must not live with: two minutes and a half without
+// a report of the printer, while the radio is made and the printer was heard
+// of at least once. One minute after the radio has asked for the network
+// again, the device starts itself again.
+#define XTOUCH_LINK_DEAF_MS 150000
+#define XTOUCH_LINK_HEAL_WAIT_MS 60000
+
+static void xtouch_link_watch()
+{
+  static uint32_t healAt = 0;
+  static int healStage = 0;
+
+  // The radio that is not made is the work of the old watch (the device
+  // asks for the network again by itself). The ladder of the healing is NOT
+  // given up here: the radio asks for the network again and the radio is
+  // away for a moment, and the ladder waits for the radio to come back —
+  // a ladder that is given up at every flap never reaches its last step.
+  if (WiFi.status() != WL_CONNECTED)
+  {
+    return;
+  }
+
+  // A device that never made the connection with the printer has no deaf
+  // link: the printer may be off, and the radio must not be touched.
+  if (!xtouch_mqtt_heardThePrinter)
+  {
+    healStage = 0;
+    return;
+  }
+
+  unsigned long long deafFor = millis() - xtouch_mqtt_lastRealPush;
+
+  if (deafFor < XTOUCH_LINK_DEAF_MS)
+  {
+    // The printer speaks again: the ladder is given up, and the next deafness
+    // starts at its first step.
+    healStage = 0;
+    return;
+  }
+
+  if (healStage == 0)
+  {
+    healStage = 1;
+    healAt = millis();
+
+    Serial.printf("[XTouch][Link] the printer is deaf: no report for %u s; the radio "
+                  "is made (the signal is %d), the task of the network of the chip beat "
+                  "%u times (the last ask said %d), the chip has %d bytes free and %d in "
+                  "one piece; the radio is asked for the network again\n",
+                  (unsigned)(deafFor / 1000), WiFi.RSSI(), (unsigned)xtouchTcpipBeats,
+                  xtouchTcpipAsk, ESP.getFreeHeap(),
+                  heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+
+    WiFi.reconnect();
+    return;
+  }
+
+  if ((int32_t)(millis() - healAt) > XTOUCH_LINK_HEAL_WAIT_MS)
+  {
+    healStage = 0;
+
+    Serial.println("[XTouch][Link] the network again did not bring the printer; the device starts again");
+
+    ESP.restart();
+  }
+}
+
 void loop()
 {
   xtouch_loop_beats++;
@@ -557,6 +674,11 @@ void loop()
   // The function does not wait for the network: the radio asks for it and
   // says when it is there.
   xtouch_wifi_keep_alive();
+
+  // The heart of the network of the chip beats here, and the watch of the
+  // deaf link looks at it: a device that hears nothing must heal itself.
+  xtouch_net_heart();
+  xtouch_link_watch();
 
   xtouch_loop_stage = 0;
 

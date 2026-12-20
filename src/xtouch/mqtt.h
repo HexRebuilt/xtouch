@@ -174,6 +174,18 @@ String xtouch_mqtt_report_topic;
 bool xtouch_mqtt_firstConnectionDone = false;
 unsigned long long xtouch_mqtt_lastPushStatus = 0;
 
+// The time of the last report that was really read, and whether the
+// connection with the printer was made at all since the start.
+//
+// The watch of the quietness (xtouch_mqtt_lastPushStatus) is given a moment
+// when the connection is made, so a connection that is young is not cut
+// before its first report. The watch of the deaf link (main.cpp) must not
+// have that moment: it asks when the device last heard of the printer, and
+// a connection that is made and then hears nothing is the deafness it looks
+// for. The two watches therefore keep their own times.
+unsigned long long xtouch_mqtt_lastRealPush = 0;
+bool xtouch_mqtt_heardThePrinter = false;
+
 // How long the device waits before it tries the printer again.
 //
 // The device does not give up on the printer and does not restart itself
@@ -432,6 +444,7 @@ void xtouch_mqtt_update_slice_info(const char *project_id, const char *profile_i
 void xtouch_mqtt_processPushStatus(JsonDocument &incomingJson)
 {
     xtouch_mqtt_lastPushStatus = millis();
+    xtouch_mqtt_lastRealPush = millis();
 #ifdef XTOUCH_MQTT_TRACE
     // The printer sends its status every second or so. The line is only
     // written when the trace is asked for, so the log of the device stays
@@ -1660,6 +1673,14 @@ bool xtouch_mqtt_connect()
         xtouch_device_flush_pending_filaments();
 
         xtouch_mqtt_lastPushStatus = millis();
+
+        // The device has made the connection with the printer at least once:
+        // the watch of the deaf link (main.cpp) knows there is a printer to
+        // be deaf from. The time of the last real report is NOT given here:
+        // a connection that is made and then hears nothing is the deafness
+        // the watch looks for, and a moment given at the connection would
+        // hide it.
+        xtouch_mqtt_heardThePrinter = true;
 
         // The screen comes up in the task of the user interface.
         xtouch_mqtt_ready = true;
