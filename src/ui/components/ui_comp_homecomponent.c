@@ -407,6 +407,57 @@ void onXTouchIPCam(lv_event_t *e)
     }
 }
 
+// The light of the chamber in the top bar of the home screen.
+//
+// The mark shows the light as the printer says it is, and not as the finger
+// says it should be: a touch sends the command of the light, and the mark
+// changes only when the printer answers. A mark that changes its own colour
+// at the touch is a mark that lies — the button of the light that used to be
+// on this screen was taken away for that reason, and the mark that is here
+// is its honest replacement.
+static void onXTouchHomeLightMessage(lv_event_t *e)
+{
+    lv_obj_t *target = lv_event_get_target(e);
+    lv_msg_t *m = lv_event_get_msg(e);
+
+    if (m == NULL || m->id != XTOUCH_ON_LIGHT_REPORT || m->payload == NULL || target == NULL)
+    {
+        return;
+    }
+
+    struct XTOUCH_MESSAGE_DATA *message = (struct XTOUCH_MESSAGE_DATA *)m->payload;
+
+    lv_label_set_text(target, "w");
+    lv_obj_set_style_text_color(target, message->data == 1 ? lv_color_hex(0x2aff00) : lv_color_hex(0x888888),
+                                LV_PART_MAIN | LV_STATE_DEFAULT);
+}
+
+static void onXTouchHomePrinterAway(lv_event_t *e)
+{
+    lv_obj_t *target = lv_event_get_target(e);
+    lv_msg_t *m = lv_event_get_msg(e);
+
+    if (m == NULL || m->id != XTOUCH_ON_PRINTER_AWAY || target == NULL)
+    {
+        return;
+    }
+
+    // The printer is away: the light cannot be changed and the command
+    // cannot go out. The mark is red, the way the mark of the settings is.
+    lv_label_set_text(target, "w");
+    lv_obj_set_style_text_color(target, lv_color_hex(0xff3b30), LV_PART_MAIN | LV_STATE_DEFAULT);
+}
+
+// A touch on the mark sends the command of the light. The mark itself does
+// not change here: the printer is the one that says what the light is.
+static void ui_home_light_on_clicked(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED)
+    {
+        lv_msg_send(XTOUCH_COMMAND_LIGHT_TOGGLE, NULL);
+    }
+}
+
 int printingLevelToIndex(int lvl)
 {
 
@@ -590,6 +641,29 @@ lv_obj_t *ui_homeComponent_create(lv_obj_t *comp_parent)
     lv_obj_set_style_pad_right(cui_mainScreenCameraIcon, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_top(cui_mainScreenCameraIcon, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_bottom(cui_mainScreenCameraIcon, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+
+    // The mark of the light of the chamber.
+    //
+    // The mark shows the light as the printer reports it: green when the
+    // printer says the light is on, grey when it says it is off, and red
+    // when the printer is away and the command cannot go out. A touch on
+    // the mark sends the command of the light, and the mark changes only
+    // when the printer answers (see the handlers above).
+    lv_obj_t *cui_mainScreenLightIcon;
+    cui_mainScreenLightIcon = lv_label_create(cui_mainScreenStatusBar);
+    lv_obj_set_width(cui_mainScreenLightIcon, LV_SIZE_CONTENT);  /// 16
+    lv_obj_set_height(cui_mainScreenLightIcon, LV_SIZE_CONTENT); /// 16
+    lv_label_set_text(cui_mainScreenLightIcon, "w");
+    lv_obj_set_style_text_font(cui_mainScreenLightIcon, &ui_font_xlcdmin, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(cui_mainScreenLightIcon, lv_color_hex(0x888888), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_clear_flag(cui_mainScreenLightIcon, LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SNAPPABLE | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_CHAIN); /// Flags
+    lv_obj_set_scrollbar_mode(cui_mainScreenLightIcon, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(cui_mainScreenLightIcon, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(cui_mainScreenLightIcon, ui_home_light_on_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(cui_mainScreenLightIcon, onXTouchHomeLightMessage, LV_EVENT_MSG_RECEIVED, NULL);
+    lv_obj_add_event_cb(cui_mainScreenLightIcon, onXTouchHomePrinterAway, LV_EVENT_MSG_RECEIVED, NULL);
+    lv_msg_subsribe_obj(XTOUCH_ON_LIGHT_REPORT, cui_mainScreenLightIcon, NULL);
+    lv_msg_subsribe_obj(XTOUCH_ON_PRINTER_AWAY, cui_mainScreenLightIcon, NULL);
 
     // The mark of the code of the page.
     //
