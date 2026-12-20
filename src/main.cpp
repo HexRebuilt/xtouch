@@ -718,11 +718,63 @@ void loop()
   // The portal chose a filament for a slot. The command goes to the printer
   // from here, because the portal runs in its own task and cannot talk to
   // the framework of the screen itself.
+  //
+  // The command is sent from here and not through the message of the screen:
+  // the message runs the same function in the task that sends it, and the
+  // task of the portal has to know whether the command went to the printer
+  // or was kept for it. The answer is written before the flag is given back,
+  // so the portal reads the answer of its own command.
   if (xtouch_provision_filament_ready)
   {
     xTouchAmsFilamentSetting = xtouch_provision_filament;
+
+    bool sent = xtouch_device_set_ams_filament(
+        xtouch_provision_filament.ams_id,
+        xtouch_provision_filament.slot_id,
+        xtouch_provision_filament.tray_info_idx,
+        xtouch_provision_filament.tray_type,
+        xtouch_provision_filament.tray_color,
+        xtouch_provision_filament.tray_id_name,
+        xtouch_provision_filament.setting_id,
+        xtouch_provision_filament.nozzle_temp_min,
+        xtouch_provision_filament.nozzle_temp_max);
+
+    if (sent)
+    {
+      ConsoleInfo.println(F("[XTouch] The filament command went to the printer"));
+    }
+    else
+    {
+      // The printer is put on hold while a browser is on the page of the
+      // setup, or the printer is away: the command is kept and it goes out
+      // when the printer is reached again. The page says so, and it does not
+      // say that the printer heard of it.
+      xtouch_pending_filament_put(&xtouch_provision_filament);
+
+      ConsoleInfo.println(F("[XTouch] The printer could not take the filament command; it is kept for the printer"));
+    }
+
+    xtouch_provision_filament_sent = sent;
     xtouch_provision_filament_ready = false;
-    lv_msg_send(XTOUCH_COMMAND_AMS_SET_FILAMENT, NULL);
+  }
+
+  // The kept commands go out when the printer is talking and one still waits.
+  //
+  // The flush at the connection is the way that counts: the printer is made
+  // again a moment after the browser is gone, and the kept command goes out
+  // with the connection. This watch is the net under it: a printer that was
+  // already talking when the command was kept makes no new connection, and a
+  // command that waits would wait for ever without it.
+  if (xtouchMqttTalking && xtouch_pending_filament_count() > 0)
+  {
+    static uint32_t lastKeepTry = 0;
+
+    if ((int32_t)(millis() - lastKeepTry) >= 2000)
+    {
+      lastKeepTry = millis();
+
+      xtouch_device_flush_pending_filaments();
+    }
   }
 
   // The number of the AMS units is remembered, so the editor of the AMS is
@@ -731,6 +783,14 @@ void loop()
   if (bambuStatus.ams_unit_count > 0 && bambuStatus.ams_unit_count != xTouchConfig.xTouchAmsUnits)
   {
     xTouchConfig.xTouchAmsUnits = bambuStatus.ams_unit_count;
+
+    // The number is said out loud: it is the proof that the report of the
+    // printer was read whole, and the number of the AMS units the device
+    // knows about changed.
+    ConsoleInfo.printf("[XTouch] The printer has %d AMS unit%s now\n",
+                       bambuStatus.ams_unit_count,
+                       bambuStatus.ams_unit_count == 1 ? "" : "s");
+
     xtouch_settings_save();
   }
 

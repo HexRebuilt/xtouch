@@ -712,3 +712,57 @@ in a steady way and the page has to tell the truth about it.
     screen of the device or open the page again when the printer is reachable.
 - The truth is measured on the device: a command of the page that did not go out
   is not said to have gone out, in the log and in the page.
+
+---
+
+## B33 — The own network of the device does not run dry of memory
+
+**Found by:** the measure of the device, in the week of the second AMS unit
+(the path was walked when the radio refused to start and the device opened
+its own network).
+
+### What
+
+When the device cannot join the network of the user, it opens its own
+network (the page of the setup says so, and the QR code on the screen joins
+it). The measure of the chip showed what happens there: **44 820 bytes of
+memory free and then 152 bytes, in two tenths of a second** — and the device
+stopped ("the device was told to stop", the heap left at 152 bytes) and
+started itself again, in a loop, for as long as the network of the user is
+away.
+
+The device must go on being a device when it has no network: the own network
+is the way the user gives the device a network, and a device that stops in a
+loop on the way cannot be given one.
+
+### Done when
+
+- The own network is opened and the page of the setup is served, with the
+  memory of the chip in one piece or with the rooms of the chip, for as long
+  as the network of the user is away — measured: the device does not stop and
+  does not start again.
+- The place where the memory runs dry is named in the log, and it is taken
+  from a room of the chip or at the start of the device, as the rule of
+  docs/TLS-MEMORY.md asks.
+
+---
+
+## B34 — A printer that is set up after the start is reached after the start
+
+**Found by:** the reading of the code while the task of the try was being
+sized (the week of the second AMS unit).
+
+### What
+
+The task of the try at the printer is made in the setup of the MQTT, at the
+start of the device, when the printer is known. When the printer is **not**
+known at the start and the user sets it up later with the page of the setup,
+the setting asks for a try at once — and there is no task to make the try:
+the printer is not reached until the device starts again.
+
+### Done when
+
+- The printer that is set up after the start of the device is reached without
+  a restart, or the page says plainly that the device starts itself again for
+  it (the device does restart for a change of the place of the status —
+  docs/TLS-MEMORY.md — so the plain way may be the right one).

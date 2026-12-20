@@ -134,13 +134,24 @@ String xtouch_mqtt_report_topic;
 //
 // The message of the printer is seven kilobytes and more, and the device
 // reads a handful of keys out of it. The filter below keeps those keys and
-// leaves the rest of the message alone, so the document stays small.
+// leaves the rest of the message alone, so the document stays small — but
+// the filter keeps the whole of the AMS, and the AMS grows with the material
+// of the printer: a second unit was measured to need more than the eight
+// kilobytes that used to be enough.
 //
 // The document is made once, when the device starts: the memory of the chip
 // is in one piece then. A document that is made for every message leaves a
 // hole behind every time it is given back, and a hole is where the memory
 // of the printer goes to die.
-#define XTOUCH_MQTT_DOCUMENT_ROOM 8192
+//
+// The doubling of the room (in the reader of the message) is a last resort
+// and not a way of life: the doubled document is asked for at run time, from
+// a memory of the chip that is in pieces, and it does not find its room. The
+// document has to hold the biggest message from the start, so the room is
+// twelve kilobytes: half again more than the eight that held the report of
+// one AMS unit, and a budget like the buffer of the message — every byte of
+// it is a byte the stack of the task of the try does not have later.
+#define XTOUCH_MQTT_DOCUMENT_ROOM 12288
 
 // The room of the filter. The filter holds every key the device reads, so
 // it has to be big enough for all of them: a filter that does not fit keeps
@@ -1095,10 +1106,9 @@ void xtouch_mqtt_build_filter()
 //
 // The room is made when the MQTT of the printer is really used. A device that
 // watches the printer through the API of BambuBuddy never reads a message of
-// the printer over MQTT, and the room of it would be twenty-two kilobytes of
-// the memory of the chip for nothing: the room of the buffer of the message
-// is twelve kilobytes, the room of the reader is eight and the room of the
-// filter is two.
+// the printer over MQTT, and the room of it would be the memory of the chip
+// for nothing: the room of the buffer of the message is sixteen kilobytes,
+// the room of the reader is twelve and the room of the filter is two.
 //
 // The room is taken while the memory of the chip is still in one piece, which
 // is at the start of the device.
@@ -1603,6 +1613,16 @@ bool xtouch_mqtt_connect()
 
         xtouch_device_pushall();
         xtouch_device_get_version();
+
+        // The filament commands that the page of the setup kept go out now:
+        // the printer is reached, and the page said that they would be sent.
+        //
+        // The try holds the lock of the room of the chip and the lock of the
+        // connection, and the sending takes the lock of the connection again:
+        // it is a recursive lock of the same task, so it does not wait for
+        // itself.
+        xtouch_device_flush_pending_filaments();
+
         xtouch_mqtt_lastPushStatus = millis();
 
         // The screen comes up in the task of the user interface.
@@ -1721,16 +1741,30 @@ static void xtouch_mqtt_connect_task(void *parameter)
 // the try when it comes. The screen is drawn all the time: a printer that
 // is away must not stop the device from being a device.
 //
-// The stack of the task is five kilobytes. It is made after the network of
-// the user is up, not before: the connection of the printer wants two pieces
-// of sixteen kilobytes in one piece each, and the stack of the task would
-// take a piece of the room that the connection needs. The pieces of the
-// network are small enough for the stack.
+// The stack of the task is eight kilobytes in one piece, and the task is
+// made here — in the setup of the MQTT, after the network of the user is up
+// — and nowhere else. It was tried earlier, in the prepare of the MQTT,
+// while the memory of the chip is still in one piece: the task was then
+// made before the radio, and **the radio then refused to start** — every
+// boot of the device died at "begin(): set config failed!" from
+// WiFiSTA.cpp, fell back to its own network and stopped (four boots
+// measured, and the boots without the early task all connected). Why the
+// task of the try standing before the radio breaks the start of the radio
+// was not found; the measurement is the law: **no task is made before the
+// radio.**
 //
-// Five kilobytes are enough: the task does the handshake of the printer and
+// The stack must then fit in the memory of the chip that is left after the
+// radio is up. It does, because the rooms of the message are taken at the
+// prepare of the MQTT and are sized so that the piece left at the setup of
+// the MQTT holds the stack (the measure of the chip: about 15 kilobytes in
+// one piece with the rooms of sixteen and twelve kilobytes).
+//
+// Eight kilobytes are enough: the task does the handshake of the printer and
 // nothing else, and the handshake of a printer that is watched over the
 // network of the user was made with four kilobytes in the firmware of
 // before.
+//
+// The function does nothing when the task is there.
 void xtouch_mqtt_task_start()
 {
     if (xtouch_mqtt_connectTask != NULL)
@@ -1815,13 +1849,13 @@ void xtouch_mqtt_setup()
     xtouch_pubSubClient.setBufferSize(2048); // 2KB for mqtt message JWT output
     xtouch_pubSubClient.setKeepAlive(10);
 
-    // The task of the try is made now, after the network of the user is up.
-    //
-    // The stack of the task is six kilobytes, and the connection of the
-    // printer wants two pieces of sixteen kilobytes in one piece each. The
-    // stack would take a piece of the room that the connection needs, so it
-    // is made here, where the memory of the chip is already in pieces that
-    // are small enough for it.
+    // The task of the try is made here, and this is the only place it is
+    // made. The stack of eight kilobytes must fit in the memory of the chip
+    // that is left after the radio is up, and the rooms of the message (taken
+    // at the prepare of the MQTT) are sized so that it does fit. The task is
+    // never made before the radio: a task that stands before the radio breaks
+    // the start of the radio (measured: "begin(): set config failed!" at
+    // every boot, and the device stopped in a loop).
     if (xtouch_datasource_uses_bambuddy_rest())
     {
         // The printer is reached through the API of BambuBuddy: the status

@@ -192,7 +192,7 @@ will — the menu at the top of the page is a list of links:
 1. **The network of the screen** — a list of the networks around the screen with a search; pick one or type the name. The password of the network is only needed here. The screen only looks around when the radio is carrying nothing, so the list is there when the screen has no network of its own; when it is already on your network, the link under the list looks for the networks around it.
 2. **The printer** — the address, the access code, the serial number and the model. The button **Read the picture** lets the phone read the label of the printer with its camera and fill these in; the picture never leaves the phone. The account of the Bambu Cloud is filled in here as well, with the printer of the account in a list.
 3. **Where the status comes from** — the printer itself, a Bambuddy instance, a Home Assistant feed or the Bambu Cloud, with the fields of the source that is chosen.
-4. **The filament of the slots** — the address of Bambuddy and its key, the slots of the AMS of the printer, the kind of the material of every slot, the profile and the colour. The choice is written to the printer as soon as it is made.
+4. **The filament of the slots** — the address of Bambuddy and its key, the slots of the AMS of the printer, the kind of the material of every slot, the profile and the colour. The choice is written to the printer as soon as it is made. When the printer is put on hold at that moment — the chip holds one secure connection at a time, and the browser holds it while the page is open — the command is kept and the page says so plainly: the device sends it as soon as the printer is reached again.
 5. **The updates of the screen** — where the screen looks for its updates, and the way out of the cloud.
 
 The section that is open is in the address of the browser, so the button of
@@ -501,6 +501,13 @@ The filament of a slot is written with the address that the API knows:
 The spool **outside** the printer is not a slot of an AMS, and the API has no
 place for it: the command is refused, and the user is told that it is
 refused.
+
+A command of the **page** that could not go out because the printer was put
+on hold for the page is **kept**, and not lost: the device sends it at the
+connection that is made after the browser is gone, and the page says that the
+command is kept. The page says that a command was written to the printer only
+when it really went (the kept row and its rules are in
+`src/xtouch/pending_filament.hpp`, tried without a device).
 
 ## The memory of the screen
 

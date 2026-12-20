@@ -6,6 +6,7 @@
 #include "datasource.h"
 #include "objects.h"
 #include "objects_command.hpp"
+#include "pending_filament.hpp"
 
 #define XTOUCH_DEVICE_CONTROL_MOVE_SPEED_XY 3000
 #define XTOUCH_DEVICE_CONTROL_MOVE_SPEED_Z 1500
@@ -119,7 +120,12 @@ void xtouch_device_get_version()
 // any slot of any connected AMS unit.
 //
 // The addressing is built by xtouch_ams_build_filament_setting.
-void xtouch_device_set_ams_filament(int amsId, int slotId, const char *trayInfoIdx, const char *trayType, const char *trayColor, const char *trayIdName, const char *settingId, int nozzleTempMin, int nozzleTempMax)
+//
+// The answer is whether the command went out. The printer is put on hold
+// while a browser is on the page of the setup, and a command that is made
+// then does not go out: the answer is false and the caller keeps the command
+// for the printer (see xtouch_device_flush_pending_filaments).
+bool xtouch_device_set_ams_filament(int amsId, int slotId, const char *trayInfoIdx, const char *trayType, const char *trayColor, const char *trayIdName, const char *settingId, int nozzleTempMin, int nozzleTempMax)
 {
     char buffer[512];
     String sequence = xtouch_device_next_sequence();
@@ -129,10 +135,60 @@ void xtouch_device_set_ams_filament(int amsId, int slotId, const char *trayInfoI
                                           trayIdName, settingId, nozzleTempMin, nozzleTempMax) == 0)
     {
         ConsoleError.println(F("[XTouch][Device] The filament command did not fit"));
-        return;
+        return false;
     }
 
-    xtouch_device_publish(String(buffer));
+    return xtouch_device_publish(String(buffer));
+}
+
+// Sends the filament commands that the page of the setup kept.
+//
+// The printer is put on hold while a browser is on the page of the setup, and
+// a command of the page cannot go out while the printer is on hold: the
+// command is kept (pending_filament.hpp) and it goes out when the printer is
+// reached again. The flush is made at the connection that is made after the
+// browser is gone, and by the watch of the main loop when the printer is
+// talking and a command still waits.
+//
+// A command that does not go out at the flush is put back at the end of the
+// row: nothing is lost, and the next try takes it again.
+//
+// The answer is the number of the commands that went out.
+int xtouch_device_flush_pending_filaments(void)
+{
+    int sent = 0;
+
+    while (true)
+    {
+        XTouchAmsFilamentSetting setting;
+
+        if (!xtouch_pending_filament_take(&setting))
+        {
+            break;
+        }
+
+        if (!xtouch_device_set_ams_filament(setting.ams_id, setting.slot_id,
+                                            setting.tray_info_idx, setting.tray_type,
+                                            setting.tray_color, setting.tray_id_name,
+                                            setting.setting_id, setting.nozzle_temp_min,
+                                            setting.nozzle_temp_max))
+        {
+            // The command did not go out: it is kept at the end of the row
+            // and the next try takes it again.
+            xtouch_pending_filament_put(&setting);
+            break;
+        }
+
+        sent++;
+    }
+
+    if (sent > 0)
+    {
+        ConsoleInfo.printf("[XTouch][Device] %d kept %s went to the printer\n",
+                           sent, sent == 1 ? "command" : "commands");
+    }
+
+    return sent;
 }
 
 // Publishes the pending filament assignment. The UI fills in

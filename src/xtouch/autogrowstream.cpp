@@ -6,13 +6,27 @@
 // The room the buffer has when it is made.
 //
 // A message of the printer is a few kilobytes, so the buffer is made big
-// enough for the biggest of them in one go.
+// enough for the biggest of them in one go. The measure of the chip: a
+// printer with one AMS unit sends a report of about nine and a half
+// kilobytes, and the second unit made it **12 591 bytes** (21 records
+// measured). The buffer is sixteen kilobytes: the report of two and of three
+// AMS units fits in it with room to spare.
 //
 // The room is not made later, when the first big message comes: the memory
 // of the chip is in pieces by then, and a buffer that has to grow leaves a
 // hole behind every time it moves. A buffer that is made once, while the
 // memory of the chip is still in one piece, takes its room and keeps it.
-#define BUFFER_START 12288
+// The growth of the buffer is a last resort and not a way of life: on the
+// memory of the chip that is in pieces, a buffer that has to grow does not
+// find its room, and the message is thrown away. The buffer has to hold the
+// biggest message from the start.
+//
+// The size is a budget, and not only the message: every byte of this buffer
+// is a byte the stack of the task of the try does not have later, when the
+// radio is up and the memory of the chip is in pieces (the stack of eight
+// kilobytes must fit in what is left at the setup of the MQTT). The four
+// kilobytes above the report of three units are what the budget leaves.
+#define BUFFER_START 16384
 
 // The biggest size the buffer may have.
 //

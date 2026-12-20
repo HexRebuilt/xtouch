@@ -298,6 +298,7 @@ static volatile bool provisionRoomHeld = false;
 // main loop takes it and tells the printer about it.
 XTouchAmsFilamentSetting xtouch_provision_filament;
 volatile bool xtouch_provision_filament_ready = false;
+volatile bool xtouch_provision_filament_sent = false;
 
 // The networks around the device.
 //
@@ -2459,10 +2460,14 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
 
                 xtouch_provision_filament.setting_id[0] = '\0';
 
+                // The answer of the device is waited for: the command goes
+                // out from the main loop, and the main loop says whether it
+                // went to the printer or was kept for it. The answer is
+                // written before the flag is given back, so the answer that
+                // is read here is the answer of this command.
+                xtouch_provision_filament_sent = false;
                 xtouch_provision_filament_ready = true;
 
-                // The browser is told the truth: the device has to take the
-                // filament first.
                 uint32_t deadline = millis() + 2000;
 
                 while (xtouch_provision_filament_ready && (int32_t)(millis() - deadline) < 0)
@@ -2470,24 +2475,47 @@ static void provision_serve_request(XTouchProvisionContext *context, WiFiClient 
                     vTaskDelay(10 / portTICK_PERIOD_MS);
                 }
 
-                if (xtouch_provision_filament_ready)
+                bool taken = !xtouch_provision_filament_ready;
+                bool sent = taken && xtouch_provision_filament_sent;
+
+                if (!taken)
                 {
                     ConsoleError.println(F("[XTouch][Provision] The device did not take the filament"));
                 }
-                else
+                else if (sent)
                 {
                     ConsoleInfo.printf("[XTouch][Provision] The filament %s went into the slot %d of the unit %d\n",
+                                        name, slotId, amsId);
+                }
+                else
+                {
+                    ConsoleInfo.printf("[XTouch][Provision] The filament %s is kept for the slot %d of the unit %d\n",
                                         name, slotId, amsId);
                 }
 
                 // The page is written as it is made: the style of the portal
                 // does not fit in the small buffer of a page that is built in
                 // one piece.
+                //
+                // There are three answers, and the page says which one is
+                // true: the command went to the printer, the command is kept
+                // for the printer (the printer is put on hold while this page
+                // is open), or the device did not take the command at all. A
+                // page that says "written" when nothing was written is a lie,
+                // and the user has to know.
                 if (asJson)
                 {
                     provision_write_page(context, "application/json");
-                    xtouch_ams_json_done_to(provision_page_write, context,
-                                            !xtouch_provision_filament_ready, name);
+                    xtouch_ams_json_done_to(provision_page_write, context, taken, sent, name);
+                }
+                else if (!taken)
+                {
+                    provision_write_error_page(context, 500, "The device did not take the filament.");
+                }
+                else if (!sent)
+                {
+                    provision_write_page(context, "text/html; charset=utf-8");
+                    xtouch_ams_page_kept_to(provision_page_write, context, name);
                 }
                 else
                 {

@@ -279,6 +279,18 @@ them as radio buttons, so the page and the device always show the same list.
 The choice is written to the printer as soon as it is made: the device holds
 it until its next turn in the loop and then sends the command to the printer.
 
+**The page does not lie about the command.** The chip holds **one** secure
+connection at a time, and the printer is put on hold while a browser is on the
+page (above). A command made from the page therefore cannot always reach the
+printer at that moment: the device **keeps** the command and sends it as soon
+as the printer is reached again — usually seconds after the request of the
+browser is done — and the page says so plainly: *"The filament is kept; the
+printer will get it as soon as it is reached again."* The page says *"was
+written to the printer"* only when the command really went. The rules of the
+kept row (the order, the replacement of a slot that waits, the full row) are
+tried without a device (`test/native/pending_filament_test.cpp`,
+`src/xtouch/pending_filament.hpp`).
+
 The colour of a filament is drawn as a **square of that colour** next to the
 name, so the white, the black and the grey can be told apart — a name alone
 is not enough on a small screen.

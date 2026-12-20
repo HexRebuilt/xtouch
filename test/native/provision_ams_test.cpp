@@ -402,6 +402,22 @@ static void test_the_pages_that_are_written_as_they_are_made(void)
           "the page that says something went wrong is written");
     check(strstr(page, "Not saved") != NULL, "the page says what went wrong");
     check(strstr(page, "That slot does not exist.") != NULL, "the page says what the mistake was");
+
+    // The page that says the filament is kept for the printer: the printer is
+    // put on hold while the page is open, so the command could not go out.
+    // The page says what is true, and it does not say that the printer heard
+    // of it.
+    memset(&sink, 0, sizeof(sink));
+    sink.out = page;
+    sink.size = sizeof(page);
+
+    check(xtouch_ams_page_kept_to(sink_write, &sink, "Bambu PLA Basic White"),
+          "the page that says the filament is kept is written");
+    check(strstr(page, "The filament is kept for the printer") != NULL, "the page says what happened");
+    check(strstr(page, "Bambu PLA Basic White") != NULL, "the page says which filament it is");
+    check(strstr(page, "put on hold") != NULL, "the page says why the command waits");
+    check(strstr(page, "written to the printer") == NULL, "the page does not say that it was written");
+    check(strstr(page, "</html>") != NULL, "the page is whole");
 }
 
 // The choices of the filament, as the browser reads them.
@@ -684,9 +700,10 @@ static void test_the_answer_of_the_device(void)
     sink.out = page;
     sink.size = sizeof(page);
 
-    xtouch_ams_json_done_to(sink_write, &sink, true, "Bambu PLA Basic White");
+    xtouch_ams_json_done_to(sink_write, &sink, true, true, "Bambu PLA Basic White");
     check(json_is_well_formed(page), "the answer of the device is a text of JSON");
     check(strstr(page, "\"ok\":true") != NULL, "the answer says that it worked");
+    check(strstr(page, "\"kept\":false") != NULL, "the answer says that nothing was kept");
     check(strstr(page, "\"name\":\"Bambu PLA Basic White\"") != NULL,
           "the answer says which filament it was");
 
@@ -694,9 +711,22 @@ static void test_the_answer_of_the_device(void)
     sink.out = page;
     sink.size = sizeof(page);
 
-    xtouch_ams_json_done_to(sink_write, &sink, false, "The device did not take the filament.");
+    // The command is kept: the printer is put on hold while the page is
+    // open, so the command could not go out. The answer says that it was
+    // kept, and it does not say that it went.
+    xtouch_ams_json_done_to(sink_write, &sink, true, false, "Bambu PLA Basic White");
+    check(json_is_well_formed(page), "the answer of a kept command is a text of JSON");
+    check(strstr(page, "\"ok\":false") != NULL, "the kept answer does not say that it worked");
+    check(strstr(page, "\"kept\":true") != NULL, "the kept answer says that the command waits");
+
+    memset(&sink, 0, sizeof(sink));
+    sink.out = page;
+    sink.size = sizeof(page);
+
+    xtouch_ams_json_done_to(sink_write, &sink, false, false, "The device did not take the filament.");
     check(json_is_well_formed(page), "the answer of a failure is a text of JSON");
     check(strstr(page, "\"ok\":false") != NULL, "the answer says that it did not work");
+    check(strstr(page, "\"kept\":false") != NULL, "the answer of a failure does not say that anything was kept");
     check(strstr(page, "\"error\":") != NULL, "the answer says why");
 
     memset(&sink, 0, sizeof(sink));

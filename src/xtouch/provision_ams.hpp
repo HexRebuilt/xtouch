@@ -863,6 +863,32 @@ static bool xtouch_ams_page_done_to(bool (*write)(void *context, const char *dat
     return !page.full;
 }
 
+// The page that says the filament is kept for the printer.
+//
+// The chip holds one secure connection at a time: the printer is put on hold
+// while a browser is on the page of the setup, so the command could not go
+// out while the page was open. The page says what is true: the device has
+// the command and it goes out when the printer is reached again.
+static bool xtouch_ams_page_kept_to(bool (*write)(void *context, const char *data, size_t length),
+                                    void *context, const char *name)
+{
+    XTouchPortalPage page;
+    xtouch_portal_begin_to(&page, write, context);
+
+    xtouch_ams_head(&page, "xTouch filament");
+
+    xtouch_portal_add(&page, "<h1>The filament is kept for the printer</h1>\n");
+    xtouch_portal_add(&page, "<p class=\"note\">");
+    xtouch_portal_add_escaped(&page, name != NULL ? name : "");
+    xtouch_portal_add(&page, " is kept. The printer is put on hold while this page is open, so the command could not go out now.</p>\n");
+    xtouch_portal_add(&page, "<p>The device sends it as soon as the printer is reached again.</p>\n");
+    xtouch_portal_add(&page, "<p><a class=\"again\" href=\"/ams\">All the slots</a></p>\n");
+    xtouch_portal_add(&page, "<p><a class=\"again\" href=\"/\">Back to the setup</a></p>\n");
+    xtouch_portal_add(&page, "</main>\n</body>\n</html>\n");
+
+    return !page.full;
+}
+
 // The page that says something went wrong.
 static size_t xtouch_ams_page_error(char *out, size_t outLen, const char *message)
 {
@@ -1207,20 +1233,34 @@ static void xtouch_ams_json_level_to(bool (*write)(void *context, const char *da
     xtouch_portal_add(&page, "]}");
 }
 
-// The answer of the device when a filament was written, as the browser reads
+// The answer of the device when a filament was chosen, as the browser reads
 // it.
+//
+// There are three answers, and the browser says which one is true:
+//
+// - the command went to the printer (taken and sent);
+// - the command is kept for the printer (taken, but the printer could not
+//   take it while the page is open): it goes out when the printer is reached
+//   again;
+// - the device did not take the command (not taken).
 static void xtouch_ams_json_done_to(bool (*write)(void *context, const char *data, size_t length),
-                                     void *context, bool ok, const char *name)
+                                     void *context, bool taken, bool sent, const char *name)
 {
     XTouchPortalPage page;
     xtouch_portal_begin_to(&page, write, context);
 
+    bool kept = taken && !sent;
+
     xtouch_portal_add(&page, "{\"ok\":");
-    xtouch_portal_add(&page, ok ? "true" : "false");
+    xtouch_portal_add(&page, sent ? "true" : "false");
+    xtouch_portal_add(&page, ",\"kept\":");
+    xtouch_portal_add(&page, kept ? "true" : "false");
     xtouch_portal_add(&page, ",\"name\":");
     xtouch_portal_add_json(&page, name != NULL ? name : "");
     xtouch_portal_add(&page, ",\"error\":");
-    xtouch_portal_add_json(&page, ok ? "" : (name != NULL ? name : "The filament was not written."));
+    xtouch_portal_add_json(&page, sent ? ""
+                                       : (kept ? "The command is kept for the printer."
+                                               : "The filament was not written."));
     xtouch_portal_add(&page, "}");
 }
 

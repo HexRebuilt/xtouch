@@ -150,6 +150,15 @@ extern "C"
     extern XTouchAmsFilamentSetting xtouch_provision_filament;
     extern volatile bool xtouch_provision_filament_ready;
 
+    // True when the filament command of the portal went to the printer.
+    //
+    // The main loop writes the answer before it gives the flag of the ready
+    // back: the portal waits for the flag, and it reads the answer after it,
+    // so the portal reads the answer of its own command. False says the
+    // command was kept for the printer, because the printer could not take
+    // it while the page of the setup holds the connection.
+    extern volatile bool xtouch_provision_filament_sent;
+
 #ifdef __cplusplus
 } /*extern "C"*/
 #endif

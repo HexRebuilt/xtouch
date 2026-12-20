@@ -335,6 +335,16 @@ g++ -std=c++14 -O1 -Wall \
 
 "$OUT/instance_pair_test"
 
+# The filament commands that the page of the setup kept. The printer is put on
+# hold while a browser is on the page, and a command of the page cannot go out:
+# it is kept and it goes out when the printer is reached again.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    "$ROOT/test/native/pending_filament_test.cpp" \
+    -o "$OUT/pending_filament_test"
+
+"$OUT/pending_filament_test"
+
 # The words of a refusal of the instance. A number is nothing that a user can
 # do anything about.
 g++ -std=c++14 -O1 -Wall \
