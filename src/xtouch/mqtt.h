@@ -127,13 +127,27 @@ String xtouch_mqtt_report_topic;
 #include "cloud.h"
 
 #define XTOUCH_MQTT_SERVER_TIMEOUT 20
-// The watch of the quietness: a printer that says nothing for thirty seconds
-// is a printer that is not there, and the connection is made again. The
-// bridge of the printer pushes its report every second when it is healthy
-// (the measure of the computer against the bridge: one report of thirteen
-// thousand bytes every second, and the answer of the ping in a millisecond),
-// so thirty seconds is thirty missed reports — a printer that is gone.
-#define XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT 30
+// The watch of the quietness: a printer that says nothing for ten seconds is
+// a printer that is not there, and the connection is made again. The bridge
+// of the printer pushes its report every second when it is healthy (the
+// measure of the computer against the bridge: one report of thirteen thousand
+// bytes every second, and the answer of the ping in a millisecond), so ten
+// seconds is ten missed reports — a printer that is gone.
+//
+// The watch was thirty seconds, and the measure of the four hours and a half
+// said the thirty seconds were the largest piece of the dead time: the road
+// dies, the device waits half a minute to notice, then mends, and the screen
+// is dark for the whole of it. Ten seconds is still ten times the beat of the
+// bridge, and it cuts the dead time of every cycle by twenty seconds.
+#define XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT 10
+// The measure for a connection that has not read its first report yet. The
+// first report of the bridge does not always come in the first seconds after
+// the connection is made, and the measure of the device said every connection
+// died with zero reports when the watch was cut to ten seconds — the watch
+// named the road closed before the connection was ever served. The first
+// report is given the old thirty seconds, and the fast ten seconds only watch
+// a connection that has been served and then went quiet.
+#define XTOUCH_MQTT_FIRST_REPORT_TIMEOUT 30
 #define XTOUCH_MQTT_SERVER_JSON_PARSE_SIZE 8192
 
 // The room of the document that reads the message of the printer.
@@ -173,6 +187,13 @@ String xtouch_mqtt_report_topic;
 /* ---------------------------------------------- */
 bool xtouch_mqtt_firstConnectionDone = false;
 unsigned long long xtouch_mqtt_lastPushStatus = 0;
+
+// The moment the connection was made and the number of the reports read on
+// it: the log of the death of a connection says how much service it gave
+// before the road died, so the hunt knows whether the road dies at the first
+// report or after a minute of service.
+unsigned long long xtouch_mqtt_connectedAt = 0;
+uint32_t xtouch_mqtt_pushesThisConnection = 0;
 
 // The number of the tries at the printer that failed in a row. The watch of
 // the deaf link (main.cpp) mends the road sooner on this number than on the
@@ -453,6 +474,7 @@ void xtouch_mqtt_processPushStatus(JsonDocument &incomingJson)
 {
     xtouch_mqtt_lastPushStatus = millis();
     xtouch_mqtt_lastRealPush = millis();
+    xtouch_mqtt_pushesThisConnection++;
 #ifdef XTOUCH_MQTT_TRACE
     // The printer sends its status every second or so. The line is only
     // written when the trace is asked for, so the log of the device stays
@@ -1679,6 +1701,8 @@ bool xtouch_mqtt_connect()
         xtouch_device_flush_pending_filaments();
 
         xtouch_mqtt_lastPushStatus = millis();
+        xtouch_mqtt_connectedAt = millis();
+        xtouch_mqtt_pushesThisConnection = 0;
 
         // The device has made the connection with the printer at least once:
         // the watch of the deaf link (main.cpp) knows there is a printer to
@@ -2280,8 +2304,17 @@ void xtouch_mqtt_loop()
     // (the last report is the zero of the clock), asked a question of a
     // socket that was not there, and said the road was closed when the road
     // was never opened.
+    // The two measures of the watch: a connection that has read a report and
+    // then heard nothing is a road that died in service, and ten seconds name
+    // it; a connection that has not read its first report yet is given the
+    // longer thirty, for the first report is late more often than the measure
+    // of the ten seconds allowed.
+    uint32_t quietTimeoutSeconds = (xtouch_mqtt_pushesThisConnection > 0)
+                                       ? XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT
+                                       : XTOUCH_MQTT_FIRST_REPORT_TIMEOUT;
+
     if (xtouch_pubSubClient.connected()
-        && (millis() - xtouch_mqtt_lastPushStatus) > (XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT * 1000))
+        && (millis() - xtouch_mqtt_lastPushStatus) > ((unsigned long)quietTimeoutSeconds * 1000))
     {
 #ifdef XTOUCH_PROVISION_TRACE
         ConsoleError.printf("[TRACE] the printer is quiet: the last status is %u ms old, "
@@ -2326,6 +2359,22 @@ void xtouch_mqtt_loop()
                           "the ping of the question was answered: %s\n",
                           answered ? "yes — the road is open and the reports stopped"
                                    : "no — the road is closed");
+
+            // The state of the device at the death of the connection: how much
+            // service the connection gave, and the memory and the radio as
+            // they stand at the moment the road is named closed. The hunt of
+            // the dead road reads this: a death with a whole memory and a
+            // strong signal is the radio of the chip, and a death with a
+            // starved memory is the room of the chip.
+            Serial.printf("[XTouch][MQTT] the death of the connection: %u reports were read "
+                          "on it over %u s; the chip has %d bytes free, %d in one piece; "
+                          "%u pieces starved; the signal is %d\n",
+                          (unsigned)xtouch_mqtt_pushesThisConnection,
+                          (unsigned)((millis() - xtouch_mqtt_connectedAt) / 1000),
+                          (int)ESP.getFreeHeap(),
+                          (int)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
+                          (unsigned)xtouch_net_room_starved(),
+                          (int)WiFi.RSSI());
 
             // The connection is cut with the word of goodbye (MQTT DISCONNECT
             // goes out in disconnect()), and the road is left alone: the
