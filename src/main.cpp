@@ -6,6 +6,7 @@
 #include <lwip/tcpip.h>
 #include "xtouch/net_room.hpp"
 #include "xtouch/tls_room.hpp"
+#include "xtouch/reliability.hpp"
 #include "xtouch/debug.h"
 #include "xtouch/paths.h"
 #include "xtouch/eeprom.h"
@@ -588,51 +589,46 @@ static void xtouch_net_heart()
 // a report of the printer, while the radio is made and the printer was heard
 // of at least once. One minute after the radio has asked for the network
 // again, the device starts itself again.
-#define XTOUCH_LINK_DEAF_MS 150000
-#define XTOUCH_LINK_HEAL_WAIT_MS 60000
-
+// The measures of the deaf link and the wait of the heal live in
+// xtouch/reliability.hpp, apart from the radio and the restart, and the
+// decision of every step is xtouch_heal_step — walked by the test of the
+// computer (test/native/reliability_test.cpp). The firmware does the side
+// effects that the decision names: the log of the road, the ask of the radio,
+// and the start of the device again. The decision itself is no longer made
+// here, so a test can hold the ladder to the fire.
 static void xtouch_link_watch()
 {
   static uint32_t healAt = 0;
   static int healStage = 0;
 
-  // The radio that is not made is the work of the old watch (the device
-  // asks for the network again by itself). The ladder of the healing is NOT
-  // given up here: the radio asks for the network again and the radio is
-  // away for a moment, and the ladder waits for the radio to come back —
-  // a ladder that is given up at every flap never reaches its last step.
-  if (WiFi.status() != WL_CONNECTED)
-  {
-    return;
-  }
-
-  // A device that never made the connection with the printer has no deaf
-  // link: the printer may be off, and the radio must not be touched.
-  if (!xtouch_mqtt_heardThePrinter)
-  {
-    healStage = 0;
-    return;
-  }
-
   unsigned long long deafFor = millis() - xtouch_mqtt_lastRealPush;
+  int nextStage = healStage;
 
-  // The road is closed: the tries fail at the TCP connect, and the streak of
-  // the failures says so sooner than the silence of the reports does. The
-  // watch mends the road on either sign.
-  bool deaf = deafFor >= XTOUCH_LINK_DEAF_MS;
-  bool triesFailing = xtouch_mqtt_failStreak >= 2;
+  // The radio that is not made is the work of the old watch (the device asks
+  // for the network again by itself): the ladder waits for the radio to come
+  // back, it does not climb. The decision of every step — the radio, the
+  // printer never heard, the two signs of the deaf link (the silence of the
+  // reports and the streak of the failed tries), the stage, and the wait of
+  // the re-join — is in xtouch_heal_step.
+  xtouch_heal_action_t action = xtouch_heal_step(WiFi.status() == WL_CONNECTED,
+                                                 xtouch_mqtt_heardThePrinter, deafFor,
+                                                 xtouch_mqtt_failStreak, healStage,
+                                                 (uint32_t)(millis() - healAt), &nextStage);
 
-  if (!deaf && !triesFailing)
+  if (action == XTOUCH_HEAL_RESET)
   {
-    // The printer speaks again (or the tries go on): the ladder is given up,
-    // and the next deafness starts at its first step.
-    healStage = 0;
+    // The printer speaks again (or the tries go on, or the printer was never
+    // heard): the ladder is given up, and the next deafness starts at its
+    // first step.
+    healStage = nextStage;
     return;
   }
 
-  if (healStage == 0)
+  if (action == XTOUCH_HEAL_REJOIN)
   {
-    healStage = 1;
+    // The radio is asked for the network again, and the ladder steps to the
+    // wait of the answer.
+    healStage = nextStage;
     healAt = millis();
 
     Serial.printf("[XTouch][Link] the printer is deaf: no report for %u s, the tries "
@@ -657,9 +653,11 @@ static void xtouch_link_watch()
     return;
   }
 
-  if ((int32_t)(millis() - healAt) > XTOUCH_LINK_HEAL_WAIT_MS)
+  if (action == XTOUCH_HEAL_RESTART)
   {
-    healStage = 0;
+    // The minute of the wait is up and the road is still dead: the device
+    // starts again.
+    healStage = nextStage;
 
     Serial.printf("[XTouch][Link] the network again did not bring the printer; every source "
                   "refused %u pieces since the start; the device starts again\n",
@@ -667,6 +665,9 @@ static void xtouch_link_watch()
 
     ESP.restart();
   }
+
+  // XTOUCH_HEAL_IDLE: the road is fine, the radio is down, or the ladder waits
+  // for the radio to bring the printer back. Nothing is done.
 }
 
 void loop()

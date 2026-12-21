@@ -448,6 +448,17 @@ g++ -std=c++14 -O1 -Wall \
 
 "$OUT/net_room_test"
 
+# The rules of the reliability of the device: the watch of the quietness and
+# the ladder of the healing. They are pure, so they are tested without the
+# hardware — and the breakage of the flat ten-second watch is pinned here, so
+# the next hand cannot bring it back by accident.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    "$ROOT/test/native/reliability_test.cpp" \
+    -o "$OUT/reliability_test"
+
+"$OUT/reliability_test"
+
 # The list of the updates is written by a script of the build, so it has a
 # test of its own.
 python3 "$ROOT/test/native/ota_manifest_test.py"

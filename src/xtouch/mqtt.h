@@ -22,6 +22,7 @@
 #include "mqtt_filter.hpp"
 #include "mqtt_state.h"
 #include "net_room.hpp"
+#include "reliability.hpp"
 #include "secure_client.h"
 #include "tls_room.hpp"
 // #include "xtouch/ams-status.hpp"
@@ -127,27 +128,12 @@ String xtouch_mqtt_report_topic;
 #include "cloud.h"
 
 #define XTOUCH_MQTT_SERVER_TIMEOUT 20
-// The watch of the quietness: a printer that says nothing for ten seconds is
-// a printer that is not there, and the connection is made again. The bridge
-// of the printer pushes its report every second when it is healthy (the
-// measure of the computer against the bridge: one report of thirteen thousand
-// bytes every second, and the answer of the ping in a millisecond), so ten
-// seconds is ten missed reports — a printer that is gone.
-//
-// The watch was thirty seconds, and the measure of the four hours and a half
-// said the thirty seconds were the largest piece of the dead time: the road
-// dies, the device waits half a minute to notice, then mends, and the screen
-// is dark for the whole of it. Ten seconds is still ten times the beat of the
-// bridge, and it cuts the dead time of every cycle by twenty seconds.
-#define XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT 10
-// The measure for a connection that has not read its first report yet. The
-// first report of the bridge does not always come in the first seconds after
-// the connection is made, and the measure of the device said every connection
-// died with zero reports when the watch was cut to ten seconds — the watch
-// named the road closed before the connection was ever served. The first
-// report is given the old thirty seconds, and the fast ten seconds only watch
-// a connection that has been served and then went quiet.
-#define XTOUCH_MQTT_FIRST_REPORT_TIMEOUT 30
+// The measures of the watch of the quietness — ten seconds for a connection
+// that has been served, thirty for the first report — and the rules of the
+// ladder of the healing live in xtouch/reliability.hpp, apart from the radio
+// and the screen, so that the test of the computer holds them to the fire. The
+// breakage of the flat ten-second watch, which named every connection closed
+// before its first report came, is pinned in that test.
 #define XTOUCH_MQTT_SERVER_JSON_PARSE_SIZE 8192
 
 // The room of the document that reads the message of the printer.
@@ -2304,17 +2290,15 @@ void xtouch_mqtt_loop()
     // (the last report is the zero of the clock), asked a question of a
     // socket that was not there, and said the road was closed when the road
     // was never opened.
-    // The two measures of the watch: a connection that has read a report and
-    // then heard nothing is a road that died in service, and ten seconds name
-    // it; a connection that has not read its first report yet is given the
-    // longer thirty, for the first report is late more often than the measure
-    // of the ten seconds allowed.
-    uint32_t quietTimeoutSeconds = (xtouch_mqtt_pushesThisConnection > 0)
-                                       ? XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT
-                                       : XTOUCH_MQTT_FIRST_REPORT_TIMEOUT;
-
-    if (xtouch_pubSubClient.connected()
-        && (millis() - xtouch_mqtt_lastPushStatus) > ((unsigned long)quietTimeoutSeconds * 1000))
+    // The two measures of the watch live in xtouch_quiet_fire: a connection
+    // that has read a report and then heard nothing is a road that died in
+    // service (ten seconds), and a connection that has not read its first
+    // report yet is given the longer thirty, for the first report is late more
+    // often than the ten seconds allow. The decision is tested in
+    // reliability_test — the flat ten-second watch that once named every
+    // connection closed before its first report is pinned there.
+    if (xtouch_quiet_fire(xtouch_pubSubClient.connected(), xtouch_mqtt_pushesThisConnection,
+                          millis() - xtouch_mqtt_lastPushStatus))
     {
 #ifdef XTOUCH_PROVISION_TRACE
         ConsoleError.printf("[TRACE] the printer is quiet: the last status is %u ms old, "
