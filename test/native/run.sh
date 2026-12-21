@@ -459,6 +459,19 @@ g++ -std=c++14 -O1 -Wall \
 
 "$OUT/reliability_test"
 
+# The robustness of the reading of the printer: the broken shapes are turned
+# away at the door, the strange shapes are survived, and the room of the units
+# is never written past. The parser is the real one of the firmware.
+g++ -std=c++14 -O1 -Wall \
+    -I"$ROOT/src" \
+    -I"$ARDUINO_JSON" \
+    -DARDUINOJSON_ENABLE_STD_STRING=0 \
+    -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 \
+    "$ROOT/test/native/parse_robustness_test.cpp" \
+    -o "$OUT/parse_robustness_test"
+
+"$OUT/parse_robustness_test"
+
 # The list of the updates is written by a script of the build, so it has a
 # test of its own.
 python3 "$ROOT/test/native/ota_manifest_test.py"
