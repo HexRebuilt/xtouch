@@ -24,9 +24,15 @@
 /* ---------------------------------------------- */
 
 // A connection that has read a report and then heard nothing is a road that
-// died in service, and ten seconds name it: the bridge of the printer pushes
-// its report every second, so ten seconds is ten missed reports.
-#define XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT 10
+// died in service. The ten seconds that named it fast were measured to be too
+// fast: the four hours and a half of the fast watch said the device re-connected
+// twice as often, every re-connection churned the memory of the chip, the pieces
+// that the network starved of climbed to ninety-six, and the restarts climbed
+// with them — the fast watch fed the instability it was meant to reduce. The
+// measure is thirty seconds, the pace of the watch that was proven, until the
+// polling of the REST takes the sustained stream away and the road stops dying
+// under it.
+#define XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT 30
 
 // A connection that has not read its first report yet is given thirty seconds,
 // for the first report of the bridge is late more often than the ten seconds
@@ -34,8 +40,12 @@
 // seconds for its first report and lived.
 #define XTOUCH_MQTT_FIRST_REPORT_TIMEOUT 30
 
-// The measure of the quietness for a connection: ten seconds once it has been
-// served, thirty while it waits for its first report.
+// The measure of the quietness for a connection. The two measures stand apart
+// so that each can be weighed on its own: the first report is given its thirty
+// because the bridge is late with it, and the road that dies in service is
+// given its thirty because the fast ten were measured to feed the churn. Today
+// the two are the same thirty; the structure stays so that each measure can be
+// weighed again on the day the polling of the REST changes the road.
 static inline uint32_t xtouch_quiet_timeout_s(uint32_t pushesThisConnection)
 {
     return (pushesThisConnection > 0) ? XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT

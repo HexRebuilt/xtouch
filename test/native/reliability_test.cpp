@@ -34,15 +34,15 @@ static void check(bool condition, const char *what)
 // the number is stopped here.
 static void testTheMeasures()
 {
-    check(XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT == 10, "the measure of the service is ten seconds");
+    check(XTOUCH_MQTT_SERVER_PUSH_STATUS_TIMEOUT == 30, "the measure of the service is thirty seconds");
     check(XTOUCH_MQTT_FIRST_REPORT_TIMEOUT == 30, "the measure of the first report is thirty seconds");
     check(XTOUCH_LINK_DEAF_MS == 150000, "the printer is deaf at two minutes and a half");
     check(XTOUCH_LINK_HEAL_WAIT_MS == 60000, "the ladder waits a minute for the re-join");
     check(XTOUCH_LINK_FAIL_STREAK == 2, "two failed tries in a row close the road");
 
     check(xtouch_quiet_timeout_s(0) == 30, "a connection that was never served waits thirty seconds");
-    check(xtouch_quiet_timeout_s(1) == 10, "a connection that was served is judged in ten seconds");
-    check(xtouch_quiet_timeout_s(99) == 10, "a connection served many times is still judged in ten seconds");
+    check(xtouch_quiet_timeout_s(1) == 30, "a connection that was served is judged in thirty seconds");
+    check(xtouch_quiet_timeout_s(99) == 30, "a connection served many times is still judged in thirty seconds");
 }
 
 // The watch of the quietness. The corner case that matters most is the first
@@ -63,13 +63,18 @@ static void testTheQuietWatch()
     check(xtouch_quiet_fire(true, 0, 30 * 1000ULL + 1),
           "zero reports past thirty seconds is a road that never opened");
 
-    // ---- A connection that was served: the fast ten seconds judge it. ----
+    // ---- A connection that was served: stabilized at thirty seconds. The fast
+    // ten seconds were measured to feed the churn and the restarts, so the
+    // connection in service is no longer judged at ten — it is judged at thirty,
+    // the pace that was proven, until the polling of the REST changes the road. ----
     check(!xtouch_quiet_fire(true, 1, 10 * 1000ULL),
-          "one report at exactly ten seconds has not passed the measure");
-    check(xtouch_quiet_fire(true, 1, 10 * 1000ULL + 1),
-          "one report past ten seconds is a road that died in service");
-    check(xtouch_quiet_fire(true, 7, 11 * 1000ULL),
-          "seven reports then silence for eleven seconds is a dead road");
+          "a connection in service is NOT judged at ten seconds — the fast watch fed the churn");
+    check(!xtouch_quiet_fire(true, 1, 29 * 1000ULL),
+          "a connection in service at twenty-nine seconds has not passed the measure");
+    check(xtouch_quiet_fire(true, 1, 30 * 1000ULL + 1),
+          "a connection in service past thirty seconds is a road that died");
+    check(xtouch_quiet_fire(true, 7, 31 * 1000ULL),
+          "seven reports then silence for thirty-one seconds is a dead road");
 
     // ---- A connection that is not made is never quiet: the watch waits for a
     // connection before it judges one. ----
